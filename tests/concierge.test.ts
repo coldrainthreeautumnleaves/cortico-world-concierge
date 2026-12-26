@@ -1061,6 +1061,7 @@ describe('Concierge World', () => {
       mediaSessionStale: boolean;
       recentMediaVerifiedSong: string;
       recentMediaLyricHint: string;
+      lastRecognizeAt: number;
       heardMediaContextLines: () => string[];
     };
     internals.recentMediaTitle = '抖音-记录美好生活';
@@ -1089,11 +1090,20 @@ describe('Concierge World', () => {
     // song's lyric fragments must not be treated as a new song.
     internals.recentMediaVerifiedSong = '刚好遇见你 — 李玉刚';
     internals.recentMediaLyricHint = '歌词来源：刚好遇见你 — 李玉刚\n当前歌词：因为不想分离';
+    internals.lastRecognizeAt = Date.now();
     const verified = internals.heardMediaContextLines().join('\n');
     expect(verified).toContain('已经用听歌识曲和歌词核对到的当前歌曲：刚好遇见你 — 李玉刚');
     expect(verified).toContain('歌词参考：歌词来源：刚好遇见你 — 李玉刚');
     expect(verified).toContain('不要把它当成新歌');
     expect(verified).not.toContain('系统媒体会话信息已经停住没更新');
+
+    // Older than the recognition refresh window: the old song's lyrics are not trusted
+    // while the app could already be playing a different song.
+    internals.lastRecognizeAt = Date.now() - 100_000;
+    const outdated = internals.heardMediaContextLines().join('\n');
+    expect(outdated).toContain('但已经超过半分钟没重新核对，可能已经换了歌');
+    expect(outdated).toContain('先别拿这首歌的歌词硬套');
+    expect(outdated).not.toContain('歌词参考：');
   });
 
   it('听声转写设置：可单独填接口、模型和密钥；密钥留空时沿用索引设置密钥', async () => {

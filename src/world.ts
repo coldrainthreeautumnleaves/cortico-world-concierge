@@ -107,6 +107,8 @@ const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
 const MEDIA_POLL_INTERVAL_MS = 800;
 const MEDIA_VIDEO_REPEAT_MS = 30_000;
+/** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
+const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
 const AUDIO_WINDOW_MS = 2_000;
 const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
@@ -1497,7 +1499,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const hasFreshRecognition =
         this.lastRecognizeKey === key &&
         this.lastRecognizedSong !== null &&
-        Date.now() - this.lastRecognizeAt < 180_000;
+        Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS;
       if (!looksLikeSongEarly && !hasFreshRecognition) {
         const screenshotDue =
           isNew || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
@@ -1509,7 +1511,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       let recognizedSong: RecognizedSong | null = null;
       if (!looksLikeSong) {
         const sameRecognizeKey = this.lastRecognizeKey === key;
-        const recognizeStale = Date.now() - this.lastRecognizeAt >= 180_000;
+        const recognizeStale = Date.now() - this.lastRecognizeAt >= MEDIA_RECOGNIZE_REFRESH_MS;
         if (sameRecognizeKey && this.lastRecognizedSong && !recognizeStale) {
           recognizedSong = this.lastRecognizedSong;
         } else if (!sameRecognizeKey || recognizeStale) {
@@ -2036,11 +2038,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private heardMediaContextLines(): string[] {
     const lines: string[] = [];
     const fresh = Date.now() - this.recentMediaAt < 10 * 60_000;
-    if (fresh && this.recentMediaVerifiedSong) {
+    const verifiedFresh =
+      this.recentMediaVerifiedSong !== '' &&
+      Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS + 15_000;
+    if (fresh && verifiedFresh) {
       lines.push(
         `已经用听歌识曲和歌词核对到的当前歌曲：${this.recentMediaVerifiedSong}。下面的听声碎片很可能就是这首歌的歌词，不要把它当成新歌，也别乱猜歌名或编歌名；先和下面的歌词参考对一对。只有明确听到完全不同的另一首歌且持续不符时，才怀疑识曲有误。`,
       );
       if (this.recentMediaLyricHint) lines.push(`歌词参考：${this.recentMediaLyricHint}`);
+    } else if (fresh && this.recentMediaVerifiedSong) {
+      lines.push(
+        `上次识曲结果是 ${this.recentMediaVerifiedSong}，但已经超过半分钟没重新核对，可能已经换了歌；先别拿这首歌的歌词硬套，只回应下面听到的内容，也不要猜新歌名，等下一次识曲核对。`,
+      );
     } else if (this.mediaSessionStale) {
       lines.push(
         '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；不要凭旧标题判断换了什么，更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
