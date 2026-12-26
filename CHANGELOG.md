@@ -1,3 +1,7 @@
+## 0.1.1
+
+- GitHub 与 npm 的简介、README 改用英文；扩展市场（中文界面）通过 `cortico.locales.zh` 显示中文简介。
+
 ## 0.1.0
 
 - 首次发布：Concierge 的第一块功能，记忆与知识库。

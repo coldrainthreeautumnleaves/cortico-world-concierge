@@ -171,4 +171,14 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_remember');
     expect(prompt?.content).toContain('concierge_add_knowledge');
   });
+
+  it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      description: string;
+      cortico: { locales?: Record<string, { displayName?: string; description?: string }> };
+    };
+    expect(/[\u4e00-\u9fff]/.test(pkg.description)).toBe(false);
+    expect(pkg.cortico.locales?.zh?.displayName).toBe('Concierge');
+    expect(pkg.cortico.locales?.zh?.description).toContain('聚合工具箱');
+  });
 });
