@@ -460,6 +460,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 最近一次媒体事件里真正经 Shazam 核对到的歌名（而不是仅凭碎片猜的）。 */
   private recentMediaVerifiedSong = '';
   private recentMediaLyricHint = '';
+  private recentMediaCommentCount = 0;
   /** 已经检测到切换，但当时正在冷却/忙碌没推出去；保留到下一次机会，别让新内容被当成旧的。 */
   private pendingMediaSwitch = false;
   /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
@@ -1595,6 +1596,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ? '系统媒体会话的标题/进度停住没更新，可能已经换了内容；这是刚拍的当前屏幕截图，请以截图里真正的画面和当前听到的内容为准，别按旧标题或刚才聊的话题接。'
             : '系统媒体会话的标题/进度停住没更新，可能已经换了内容；请以当前听到的内容为准，别按旧标题或刚才聊的话题接。'
           : '';
+      const mediaRepeatLine =
+        this.recentMediaCommentCount >= 2
+          ? `这同一首/同一个视频已经陪聊过 ${this.recentMediaCommentCount - 1} 次：别重复之前说过的句式、歌词解读或感叹，这次换个新角度，或只轻轻补一句；别每次都先念一句歌词再解释；「喵呜」只是偶尔用，别每句结尾都加。`
+          : '';
       const prompt = videoLike
         ? screenshotTaken
           ? mediaKind === 'live'
@@ -1603,14 +1608,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           : `没附上可用截图，别假装看见；可以想一下，需要就查一查；这是${liveOrVideo}；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。不要写【thinking】。`
         : recognizedSong
           ? mediaKind === 'live'
-            ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
-            : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
-          : '可以想一下，需要就查一查；同一次输出里把 pet_say（随口接一两句）和 end_turn 两个工具调用一起给出，别分两轮：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽，想接就接半句歌词；别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
+            ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽；别每次都先念一句歌词再解释，别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
+            : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽；别每次都先念一句歌词再解释，别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
+          : '可以想一下，需要就查一查；同一次输出里把 pet_say（随口接一两句）和 end_turn 两个工具调用一起给出，别分两轮：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽；别每次都先念一句歌词再解释，别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
         mediaStaleLine,
+        mediaRepeatLine,
         recognizedSong
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
@@ -1654,7 +1660,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.previousMediaTitle = this.recentMediaTitle;
           this.mediaSwitchedAt = Date.now();
           this.recentAudioTexts = [];
+          this.recentMediaCommentCount = 0;
         }
+        this.recentMediaCommentCount += 1;
         this.recentMediaKey = key;
         this.recentMediaTitle = mediaLabel;
         this.recentMediaKind = mediaKind;
@@ -2058,6 +2066,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const currentName = this.recentMediaTitle ? `，现在是：${this.recentMediaTitle}` : '';
       lines.push(
         `刚换过内容（之前是：${this.previousMediaTitle}${currentName}）；如果上面的识曲/媒体名字和现在是同一个，就说明是同一首、不要说成新歌；确实不同才是真的换了。`,
+      );
+    }
+    if (fresh && this.recentMediaCommentCount >= 3) {
+      lines.push(
+        `同一个媒体已经聊过 ${this.recentMediaCommentCount - 1} 次：别重复之前的句式、歌词解读或感叹，换个角度或只轻轻接半句；「喵呜」只是偶尔用，别每句结尾都加。`,
       );
     }
     return lines;
