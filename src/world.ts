@@ -472,6 +472,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private pendingMediaSwitch = false;
   /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
   private mediaSessionPlaying = false;
+  /** 媒体会话从什么时候开始不再报告播放；消失几秒后就不再拿旧标题/歌词当当前内容。 */
+  private mediaSessionLostAt = 0;
   /** 非直播媒体的进度是否真的在走；抖音推荐流常常一直停在 0:00，标题也固定不变。 */
   private lastObservedMediaPosition = 0;
   private lastObservedMediaPositionAt = 0;
@@ -1427,6 +1429,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return;
       if (!now || !now.title) {
         this.mediaSessionPlaying = false;
+        if (this.mediaSessionLostAt === 0) this.mediaSessionLostAt = Date.now();
         this.lastObservedMediaPositionAt = 0;
         this.mediaSessionStale = false;
         this.pendingMediaSwitch = false;
@@ -1440,6 +1443,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       if (now.status !== 'Playing') {
         this.mediaSessionPlaying = false;
+        if (this.mediaSessionLostAt === 0) this.mediaSessionLostAt = Date.now();
         this.lastObservedMediaPositionAt = 0;
         this.mediaSessionStale = false;
         if (now.status === 'Stopped' || now.status === 'Closed') {
@@ -1450,6 +1454,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         return;
       }
       this.mediaSessionPlaying = true;
+      this.mediaSessionLostAt = 0;
       const roughKind = this.nowPlayingKind(now);
       if (roughKind === 'live' || now.durationSeconds <= 0) {
         this.lastObservedMediaPositionAt = 0;
@@ -1853,7 +1858,6 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioChunks = [];
         this.audioBytes = 0;
         this.audioSilenceBytes = 0;
-        this.audioSilenceBytes = 0;
         try {
           const ok = await speakText(item.text, item.voiceName, item.volume, item.speed, () => {
             try {
@@ -2061,10 +2065,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private heardMediaContextLines(): string[] {
     const lines: string[] = [];
     const fresh = Date.now() - this.recentMediaAt < 10 * 60_000;
+    const sessionLost =
+      !this.mediaSessionPlaying &&
+      this.mediaSessionLostAt > 0 &&
+      Date.now() - this.mediaSessionLostAt > 3_000;
     const verifiedFresh =
       this.recentMediaVerifiedSong !== '' &&
       Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS + 15_000;
-    if (fresh && verifiedFresh) {
+    if (sessionLost) {
+      lines.push(
+        '现在媒体会话没有在播放或没报告内容，当前视频/歌曲无法确认；之前聊的画面、人物、歌曲或话题都属于过去，不要延续上一条回复，也不要猜歌名，只按下面这条听到的回应。',
+      );
+    } else if (fresh && verifiedFresh) {
       lines.push(
         `已经用听歌识曲和歌词核对到的当前歌曲：${this.recentMediaVerifiedSong}。下面的听声碎片很可能就是这首歌的歌词，不要把它当成新歌，也别乱猜歌名或编歌名；先和下面的歌词参考对一对。只有明确听到完全不同的另一首歌且持续不符时，才怀疑识曲有误。`,
       );
@@ -2075,7 +2087,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       );
     } else if (this.mediaSessionStale) {
       lines.push(
-        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；不要凭旧标题判断换了什么，更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
+        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；这很可能是抖音推荐流里的下一个视频了：不要提上一个视频的人物、画面或情节，不要延续上一条回复，也不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
       );
       if (this.recentMediaTitle) {
         lines.push(`旧的媒体记录（可能已经不对应当前内容）：${this.recentMediaTitle}`);

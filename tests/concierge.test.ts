@@ -402,7 +402,7 @@ describe('Concierge World', () => {
       meta: { text: '记小本本：我不吃香菜', via: 'chat' },
     }];
     await world.start(host);
-    await invoke(world, 'saveSettings', { autoMemory: true });
+    await invoke(world, 'saveSettings', { autoMemory: true, voiceEnabled: false });
     world.onTurnEnded();
     await new Promise((resolve) => setTimeout(resolve, 20));
     let state = await invoke(world, 'load');
@@ -435,6 +435,7 @@ describe('Concierge World', () => {
       meta: { text: '今天天气不错', via: 'chat' },
     }];
     await world.start(host);
+    await invoke(world, 'saveSettings', { voiceEnabled: false });
     const tap = world.outputTap();
     tap?.onEvent({
       type: 'response.output_item.done',
@@ -465,7 +466,7 @@ describe('Concierge World', () => {
         meta: { text: '我不吃香菜，以后点菜别放香菜。', via: 'chat' },
       }];
       await world.start(host);
-      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false });
+      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false, voiceEnabled: false });
       let capturedTranscript = '';
       (world as unknown as { distillTranscript: (text: string) => Promise<unknown> }).distillTranscript =
         async (transcript: string) => {
@@ -533,7 +534,7 @@ describe('Concierge World', () => {
         meta: { text: '我最喜欢的水果是芒果。', via: 'chat' },
       }];
       await world.start(host);
-      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false });
+      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false, voiceEnabled: false });
       let capturedTranscript = '';
       (world as unknown as { distillTranscript: (text: string) => Promise<unknown> }).distillTranscript =
         async (transcript: string) => {
@@ -1059,6 +1060,7 @@ describe('Concierge World', () => {
       mediaSwitchedAt: number;
       mediaSessionPlaying: boolean;
       mediaSessionStale: boolean;
+      mediaSessionLostAt: number;
       recentMediaVerifiedSong: string;
       recentMediaLyricHint: string;
       lastRecognizeAt: number;
@@ -1104,6 +1106,16 @@ describe('Concierge World', () => {
     expect(outdated).toContain('但已经超过半分钟没重新核对，可能已经换了歌');
     expect(outdated).toContain('先别拿这首歌的歌词硬套');
     expect(outdated).not.toContain('歌词参考：');
+
+    // Media session disappeared for a while (common with Douyin): do not keep presenting
+    // the old song/video as the current context.
+    internals.recentMediaVerifiedSong = '';
+    internals.mediaSessionPlaying = false;
+    internals.mediaSessionLostAt = Date.now() - 10_000;
+    const lost = internals.heardMediaContextLines().join('\n');
+    expect(lost).toContain('现在媒体会话没有在播放或没报告内容');
+    expect(lost).toContain('不要延续上一条回复');
+    expect(lost).not.toContain('旧的媒体记录');
   });
 
   it('听声转写设置：可单独填接口、模型和密钥；密钥留空时沿用索引设置密钥', async () => {
