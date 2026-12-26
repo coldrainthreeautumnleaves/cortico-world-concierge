@@ -456,6 +456,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private recentMediaAt = 0;
   private previousMediaTitle = '';
   private mediaSwitchedAt = 0;
+  /** 最近一次媒体事件里真正经 Shazam 核对到的歌名（而不是仅凭碎片猜的）。 */
+  private recentMediaVerifiedSong = '';
+  private recentMediaLyricHint = '';
   /** 已经检测到切换，但当时正在冷却/忙碌没推出去；保留到下一次机会，别让新内容被当成旧的。 */
   private pendingMediaSwitch = false;
   /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
@@ -1581,9 +1584,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         }
       }
       const liveVideoPrompt =
-        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看直播：聊此刻真正注意到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。开口前先看清楚画面、想清楚就接（不用反复推演；需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看直播：聊此刻真正注意到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const recordedVideoPrompt =
-        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看视频：说自己的感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。开口前先看清楚画面、想清楚就接（不用反复推演；需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看视频：说自己的感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const liveOrVideo = mediaKind === 'live' ? '直播（实时进行中，不是录播视频）' : '视频（录播或短视频，不是直播）';
       const mediaStaleLine =
         this.mediaSessionStale && videoLike
@@ -1645,8 +1648,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastCompanionKind = 'media';
         const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
         const switchedFromPrevious =
-          this.recentMediaTitle !== '' &&
-          (this.recentMediaKey !== key || contentSwitched || this.recentMediaTitle !== mediaLabel);
+          this.recentMediaTitle !== '' && this.recentMediaTitle !== mediaLabel;
         if (switchedFromPrevious) {
           this.previousMediaTitle = this.recentMediaTitle;
           this.mediaSwitchedAt = Date.now();
@@ -1656,6 +1658,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.recentMediaTitle = mediaLabel;
         this.recentMediaKind = mediaKind;
         this.recentMediaAt = Date.now();
+        this.recentMediaVerifiedSong = recognizedSong
+          ? `${recognizedSong.title}${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}`
+          : '';
+        this.recentMediaLyricHint = lyricBlock ? clip(lyricBlock, 260) : '';
         this.lastMediaKey = key;
         this.pendingMediaSwitch = false;
         this.lastMediaWasVideo = videoLike;
@@ -1880,7 +1886,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const url = /\/embeddings$/.test(baseUrl)
       ? baseUrl.replace(/\/embeddings$/, '/audio/transcriptions')
       : 'https://api.siliconflow.cn/v1/audio/transcriptions';
-    return { url, model: 'FunAudioLLM/SenseVoiceSmall', key };
+    // Qwen3-ASR 实测比 SenseVoiceSmall 更快、歌词/对话更准；可用环境变量换回或指定别的模型。
+    const model = process.env.CONCIERGE_ASR_MODEL?.trim() || 'Qwen/Qwen3-ASR-1.7B';
+    return { url, model, key };
   }
 
   private syncAudioListening(): void {
@@ -1950,7 +1958,20 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.companionPreparing = true;
     this.audioTask = (async () => {
       try {
-      const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
+      let transcript = '';
+      let transcribeError: unknown = null;
+      const models = [config.model, 'FunAudioLLM/SenseVoiceSmall'].filter(
+        (model, index, all) => Boolean(model) && all.indexOf(model) === index,
+      );
+      for (const model of models) {
+        try {
+          transcript = (await transcribeWav(wav, { ...config, model })).replace(/\s+/g, ' ').trim();
+          break;
+        } catch (error) {
+          transcribeError = error;
+        }
+      }
+      if (!transcript && transcribeError) throw transcribeError;
       if (transcript.length < 2) return;
       // 只有音乐符号/标点、或一个没头没尾的英文语气词（如「🎼.」「🎼Yes.」）不值得触发一轮陪聊：
       // 既会让 Coo 每次只能沉默，也会白白消耗 20 秒冷却。
@@ -1974,7 +1995,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
               ...this.heardMediaContextLines(),
-              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。这是此刻环境里的声音，不一定接着刚才那首歌/那个视频：如果内容和上文接不上，就当作换了新内容直接回应这句，别硬说成还是刚才的，也别把两边的歌词/画面混在一起。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },
@@ -1999,14 +2020,20 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 给听声事件补上当前/刚切换的媒体信息，避免抖音等不报标题时 Coo 还按旧内容接话。 */
   private heardMediaContextLines(): string[] {
     const lines: string[] = [];
-    if (this.mediaSessionStale) {
+    const fresh = Date.now() - this.recentMediaAt < 10 * 60_000;
+    if (fresh && this.recentMediaVerifiedSong) {
       lines.push(
-        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前很可能已经换了视频/音乐；不要把下面听到的接到之前聊的歌曲、视频或人物上，只按这一条听到的回应。',
+        `已经用听歌识曲和歌词核对到的当前歌曲：${this.recentMediaVerifiedSong}。下面的听声碎片很可能就是这首歌的歌词，不要把它当成新歌，也别乱猜歌名或编歌名；先和下面的歌词参考对一对。只有明确听到完全不同的另一首歌且持续不符时，才怀疑识曲有误。`,
+      );
+      if (this.recentMediaLyricHint) lines.push(`歌词参考：${this.recentMediaLyricHint}`);
+    } else if (this.mediaSessionStale) {
+      lines.push(
+        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；不要凭旧标题判断换了什么，更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
       );
       if (this.recentMediaTitle) {
         lines.push(`旧的媒体记录（可能已经不对应当前内容）：${this.recentMediaTitle}`);
       }
-    } else if (this.recentMediaTitle && Date.now() - this.recentMediaAt < 10 * 60_000) {
+    } else if (fresh && this.recentMediaTitle) {
       const kind =
         this.recentMediaKind === 'live'
           ? '直播'
@@ -2021,8 +2048,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       lines.push(`最近识别到的媒体：${this.recentMediaTitle}${kind ? `（${kind}）` : ''}${stateNote}`);
     }
     if (this.mediaSwitchedAt && Date.now() - this.mediaSwitchedAt < 180_000) {
+      const currentName = this.recentMediaTitle ? `，现在是：${this.recentMediaTitle}` : '';
       lines.push(
-        `刚刚换过内容${this.previousMediaTitle ? `（之前是：${this.previousMediaTitle}）` : ''}；下面这句听声来自换过之后的内容，不要当成上一首/上一个视频，也不要把两边的歌词和画面接在一起。`,
+        `刚换过内容（之前是：${this.previousMediaTitle}${currentName}）；如果上面的识曲/媒体名字和现在是同一个，就说明是同一首、不要说成新歌；确实不同才是真的换了。`,
       );
     }
     return lines;

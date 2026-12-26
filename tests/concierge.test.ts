@@ -1059,6 +1059,8 @@ describe('Concierge World', () => {
       mediaSwitchedAt: number;
       mediaSessionPlaying: boolean;
       mediaSessionStale: boolean;
+      recentMediaVerifiedSong: string;
+      recentMediaLyricHint: string;
       heardMediaContextLines: () => string[];
     };
     internals.recentMediaTitle = '抖音-记录美好生活';
@@ -1071,9 +1073,9 @@ describe('Concierge World', () => {
     expect(text).toContain('抖音-记录美好生活');
     expect(text).toContain('（视频）');
     expect(text).toContain('媒体会话没在播放或没报告标题');
-    expect(text).toContain('刚刚换过内容');
+    expect(text).toContain('刚换过内容');
     expect(text).toContain('半生雪 — 七叔（叶泽浩）');
-    expect(text).toContain('不要当成上一首/上一个视频');
+    expect(text).toContain('如果上面的识曲/媒体名字和现在是同一个，就说明是同一首、不要说成新歌');
 
     // Douyin feed session freezes its title/timeline while the user keeps swiping videos:
     // do not present the old title as the current media.
@@ -1082,6 +1084,16 @@ describe('Concierge World', () => {
     expect(stale).toContain('系统媒体会话信息已经停住没更新');
     expect(stale).toContain('旧的媒体记录（可能已经不对应当前内容）');
     expect(stale).toContain('只按这一条听到的回应');
+
+    // A Shazam-verified song with lyrics wins over the frozen-session warning: the same
+    // song's lyric fragments must not be treated as a new song.
+    internals.recentMediaVerifiedSong = '刚好遇见你 — 李玉刚';
+    internals.recentMediaLyricHint = '歌词来源：刚好遇见你 — 李玉刚\n当前歌词：因为不想分离';
+    const verified = internals.heardMediaContextLines().join('\n');
+    expect(verified).toContain('已经用听歌识曲和歌词核对到的当前歌曲：刚好遇见你 — 李玉刚');
+    expect(verified).toContain('歌词参考：歌词来源：刚好遇见你 — 李玉刚');
+    expect(verified).toContain('不要把它当成新歌');
+    expect(verified).not.toContain('系统媒体会话信息已经停住没更新');
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
