@@ -160,6 +160,29 @@ const ZH = {
   asrKeySaved: '已保存（留空不改）',
   asrSave: '保存听声设置',
   asrSaved: '听声转写设置已保存。',
+  liveTitle: '直播窗口评论（窗口抓取）',
+  liveDesc: '绑定直播软件窗口（抖音 / 抖音直播伴侣 / B站直播姬等）：用 Windows 窗口抓取只拍这个窗口的评论区做本地 OCR，窗口被遮挡也能读，不用保持前台。先刷新窗口并绑定，再预览整窗拖框选评论区（默认框住右侧互动栏），保存后约每 1.5 秒读一次；首帧只当历史，新评论连续两帧出现才算，由 Coo 自己挑着接话。最小化的窗口读不到。',
+  liveWindowLabel: '选择窗口',
+  liveRefresh: '刷新窗口',
+  liveBind: '绑定窗口',
+  livePreview: '预览并框选评论区',
+  liveSaveCrop: '保存评论区',
+  liveInspect: '检查识别',
+  liveUnbind: '解绑',
+  liveNotBound: '还没绑定直播窗口。绑定后直播评论改为读这个窗口（被遮挡也能读）；看录播视频仍用前台画面弹幕。',
+  liveBoundPrefix: '已绑定：',
+  liveRegionPrefix: '评论区：',
+  liveCropTip: '在预览图上拖一个框，框住右侧评论区（不要框到观众榜、统计和底部输入框），再点「保存评论区」。',
+  liveInspectTitle: '识别到的评论（不会发给 Coo）：',
+  liveRawTitle: 'OCR 原文：',
+  liveIdle: '未运行',
+  liveWatching: '正在读取评论',
+  livePaused: '已暂停（等直播间/开关）',
+  liveError: '读取失败',
+  liveBoundOk: '已绑定直播窗口。',
+  liveCropSaved: '评论区已保存。',
+  liveUnbound: '已解绑直播窗口。',
+  liveLoading: '正在读取…',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -354,6 +377,29 @@ const EN = {
   asrKeySaved: 'Saved (leave blank to keep)',
   asrSave: 'Save hearing settings',
   asrSaved: 'Hearing transcription settings saved.',
+  liveTitle: 'Live window comments (window capture)',
+  liveDesc: 'Bind the live app window (Douyin, Douyin Live Companion, Bilibili Livehime, etc.): Windows window capture grabs only that window\'s comment column and runs local OCR, even when the window is covered — no need to keep it in front. Refresh and bind, then preview the window, drag a box over the comment column (defaults to the right-side interaction bar) and save; it is read about every 1.5 seconds. The first frame is history only; a new comment must appear in two consecutive frames, then Coo picks one or two to answer by itself. Minimized windows cannot be captured.',
+  liveWindowLabel: 'Choose a window',
+  liveRefresh: 'Refresh windows',
+  liveBind: 'Bind window',
+  livePreview: 'Preview & select comments area',
+  liveSaveCrop: 'Save comments area',
+  liveInspect: 'Check recognition',
+  liveUnbind: 'Unbind',
+  liveNotBound: 'No live window bound yet. Once bound, live comments are read from that window (works while covered); recorded videos still use floating danmaku on the foreground screen.',
+  liveBoundPrefix: 'Bound: ',
+  liveRegionPrefix: 'Comments area: ',
+  liveCropTip: 'Drag a box on the preview over the right-side comment column (do not include the viewer ranks, stats or the bottom input), then click "Save comments area".',
+  liveInspectTitle: 'Recognised comments (not sent to Coo):',
+  liveRawTitle: 'OCR raw text:',
+  liveIdle: 'not running',
+  liveWatching: 'reading comments',
+  livePaused: 'paused (waiting for live room/switches)',
+  liveError: 'read failed',
+  liveBoundOk: 'Live window bound.',
+  liveCropSaved: 'Comments area saved.',
+  liveUnbound: 'Live window unbound.',
+  liveLoading: 'Reading…',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -1732,7 +1778,48 @@ function mountMedia(ctx) {
   });
   asrActions.append(asrSaveButton);
   asrCard.append(asrHead, asrFields, asrActions);
-  shell.append(hero, status, card, asrCard);
+
+  const liveCard = node('section', 'concierge-card concierge-live-card');
+  const liveHead = node('div', 'concierge-card-head');
+  const liveBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  liveBadge.append(makeIcon('note'));
+  const liveHeading = node('div', 'concierge-card-heading');
+  liveHeading.append(
+    node('h3', 'concierge-card-title', S.liveTitle),
+    node('p', 'concierge-card-desc', S.liveDesc),
+  );
+  liveHead.append(liveBadge, liveHeading);
+  const liveStatus = node('p', 'concierge-live-status', S.liveNotBound);
+  const liveControls = ui.rowbar();
+  const liveSelect = node('select', 'concierge-voice-select concierge-live-select');
+  liveSelect.setAttribute('aria-label', S.liveWindowLabel);
+  const livePlaceholder = node('option', '', S.liveWindowLabel);
+  livePlaceholder.value = '';
+  liveSelect.append(livePlaceholder);
+  const liveRefreshButton = ui.button(S.liveRefresh, { size: 'sm', onClick: () => void refreshLiveWindows() });
+  const liveBindButton = ui.button(S.liveBind, { size: 'sm', variant: 'primary', onClick: () => void bindLiveWindow() });
+  liveControls.append(liveSelect, liveRefreshButton, liveBindButton);
+  const liveActions = ui.rowbar();
+  const livePreviewButton = ui.button(S.livePreview, { size: 'sm', onClick: () => void previewLiveWindow() });
+  const liveSaveButton = ui.button(S.liveSaveCrop, { size: 'sm', onClick: () => void saveLiveCrop() });
+  const liveInspectButton = ui.button(S.liveInspect, { size: 'sm', onClick: () => void inspectLiveWindow() });
+  const liveUnbindButton = ui.button(S.liveUnbind, { size: 'sm', onClick: () => void unbindLiveWindow() });
+  liveUnbindButton.classList.add('concierge-ghost');
+  liveActions.append(livePreviewButton, liveSaveButton, liveInspectButton, liveUnbindButton);
+  const liveTip = node('p', 'concierge-live-tip', S.liveCropTip);
+  liveTip.hidden = true;
+  const livePreviewWrap = node('div', 'concierge-live-preview');
+  livePreviewWrap.hidden = true;
+  const livePreviewImg = node('img', 'concierge-live-preview-img');
+  livePreviewImg.alt = S.livePreview;
+  livePreviewImg.draggable = false;
+  const liveCropBox = node('div', 'concierge-live-crop');
+  liveCropBox.hidden = true;
+  livePreviewWrap.append(livePreviewImg, liveCropBox);
+  const liveResult = node('pre', 'concierge-live-result');
+  liveResult.hidden = true;
+  liveCard.append(liveHead, liveStatus, liveControls, liveActions, liveTip, livePreviewWrap, liveResult);
+  shell.append(hero, status, card, asrCard, liveCard);
   root.append(shell);
 
   function renderSwitch() {
@@ -1780,11 +1867,200 @@ function mountMedia(ctx) {
     }
   }
 
+  let liveWindows = [];
+  let liveSelection = null;
+  let liveDragStart = null;
+
+  function setLiveStatus(text, bad) {
+    liveStatus.textContent = text;
+    liveStatus.classList.toggle('bad', Boolean(bad));
+  }
+
+  function drawLiveCropBox() {
+    if (!liveSelection || livePreviewWrap.hidden) {
+      liveCropBox.hidden = true;
+      return;
+    }
+    liveCropBox.hidden = false;
+    liveCropBox.style.left = `${liveSelection.x * 100}%`;
+    liveCropBox.style.top = `${liveSelection.y * 100}%`;
+    liveCropBox.style.width = `${liveSelection.width * 100}%`;
+    liveCropBox.style.height = `${liveSelection.height * 100}%`;
+  }
+
+  function previewPoint(event) {
+    const rect = livePreviewWrap.getBoundingClientRect();
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width))),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / Math.max(1, rect.height))),
+    };
+  }
+
+  livePreviewWrap.addEventListener('mousedown', (event) => {
+    if (livePreviewWrap.hidden) return;
+    event.preventDefault();
+    liveDragStart = previewPoint(event);
+    liveSelection = { x: liveDragStart.x, y: liveDragStart.y, width: 0.02, height: 0.02 };
+    drawLiveCropBox();
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (!liveDragStart) return;
+    const point = previewPoint(event);
+    const width = Math.max(0.02, Math.abs(point.x - liveDragStart.x));
+    const height = Math.max(0.02, Math.abs(point.y - liveDragStart.y));
+    liveSelection = {
+      x: Math.max(0, Math.min(1 - width, Math.min(liveDragStart.x, point.x))),
+      y: Math.max(0, Math.min(1 - height, Math.min(liveDragStart.y, point.y))),
+      width: Math.min(1, width),
+      height: Math.min(1, height),
+    };
+    drawLiveCropBox();
+  });
+  window.addEventListener('mouseup', () => {
+    liveDragStart = null;
+  });
+
+  function renderLiveState() {
+    const live = state.live || {};
+    const win = live.window;
+    if (win) {
+      const crop = win.crop || {};
+      const statusMap = {
+        watching: S.liveWatching,
+        paused: S.livePaused,
+        error: S.liveError,
+        idle: S.liveIdle,
+      };
+      const at = live.lastAt ? new Date(live.lastAt).toLocaleTimeString() : '';
+      let text = `${S.liveBoundPrefix}${win.title || win.processName}（${win.processName}） · ${statusMap[live.status] || S.liveIdle}${at ? ' ' + at : ''} · ${S.liveRegionPrefix}${Math.round((crop.x || 0) * 100)}%, ${Math.round((crop.y || 0) * 100)}%, ${Math.round((crop.width || 0) * 100)}% × ${Math.round((crop.height || 0) * 100)}%`;
+      if (live.error) text += ` · ${live.error}`;
+      setLiveStatus(text, live.status === 'error');
+      if (liveSelection == null) liveSelection = crop;
+    } else {
+      setLiveStatus(S.liveNotBound, false);
+      liveSelection = null;
+    }
+    livePreviewButton.disabled = !win;
+    liveSaveButton.disabled = !win;
+    liveInspectButton.disabled = !win;
+    liveUnbindButton.disabled = !win;
+    drawLiveCropBox();
+  }
+
+  async function refreshLiveWindows() {
+    try {
+      const result = await ctx.invoke('liveWindows', []);
+      liveWindows = Array.isArray(result?.windows) ? result.windows : [];
+      liveSelect.innerHTML = '';
+      const placeholder = node('option', '', liveWindows.length ? S.liveWindowLabel : S.liveRefresh);
+      placeholder.value = '';
+      liveSelect.append(placeholder);
+      for (const item of liveWindows) {
+        const option = node('option', '', `${item.title} · ${item.processName} · ${item.width}×${item.height}`);
+        option.value = String(item.hwnd);
+        liveSelect.append(option);
+      }
+      if (state.live?.window) liveSelect.value = String(state.live.window.hwnd);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function bindLiveWindow() {
+    const win = liveWindows.find((item) => String(item.hwnd) === liveSelect.value);
+    if (!win) {
+      setStatus(S.liveWindowLabel, true);
+      return;
+    }
+    try {
+      const target = {
+        hwnd: String(win.hwnd),
+        pid: win.pid,
+        processName: win.processName,
+        title: win.title,
+        startTime: win.startTime,
+      };
+      state = await ctx.invoke('liveBind', [{ target }]);
+      liveSelection = state.live?.window?.crop || null;
+      livePreviewWrap.hidden = true;
+      liveTip.hidden = true;
+      liveResult.hidden = true;
+      renderLiveState();
+      setStatus(S.liveBoundOk);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function previewLiveWindow() {
+    try {
+      setStatus(S.liveLoading);
+      const result = await ctx.invoke('livePreview', []);
+      livePreviewImg.src = result.dataUrl;
+      livePreviewWrap.hidden = false;
+      liveTip.hidden = false;
+      liveSelection = state.live?.window?.crop || null;
+      drawLiveCropBox();
+      setStatus('');
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveLiveCrop() {
+    if (!liveSelection) {
+      setStatus(S.liveCropTip, true);
+      return;
+    }
+    try {
+      state = await ctx.invoke('liveSaveCrop', [{ crop: liveSelection }]);
+      renderLiveState();
+      setStatus(S.liveCropSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function inspectLiveWindow() {
+    try {
+      setStatus(S.liveLoading);
+      const result = await ctx.invoke('liveInspect', []);
+      const parts = [];
+      parts.push(S.liveInspectTitle);
+      const comments = Array.isArray(result?.comments) ? result.comments : [];
+      parts.push(...(comments.length ? comments : ['-']));
+      parts.push('', S.liveRawTitle);
+      const rawLines = Array.isArray(result?.rawLines) ? result.rawLines : [];
+      parts.push(...rawLines);
+      liveResult.textContent = parts.join('\n');
+      liveResult.hidden = false;
+      setStatus('');
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function unbindLiveWindow() {
+    try {
+      state = await ctx.invoke('liveClear', []);
+      livePreviewWrap.hidden = true;
+      liveTip.hidden = true;
+      liveResult.hidden = true;
+      liveSelection = null;
+      renderLiveState();
+      setStatus(S.liveUnbound);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
   async function load() {
     try {
       state = await ctx.invoke('load');
       renderSwitch();
       syncAsrForm();
+      renderLiveState();
+      void refreshLiveWindows();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }

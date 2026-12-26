@@ -17,6 +17,14 @@ import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
 import { cleanOcrText, danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
+import {
+  LiveCommentTracker,
+  classifyLiveComment,
+  feedableLiveComments,
+  formatLiveCommentLine,
+  parseLiveComments,
+} from '../src/live-comments.ts';
+import { normalizeLiveWindowBinding } from '../src/store.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -1291,6 +1299,74 @@ describe('Concierge World', () => {
     expect(wait).toBeLessThanOrEqual(8_600);
     internals.pendingDanmaku = [{ text: '旧弹幕', zone: '上部', lastSeen: Date.now() - 9_000 }];
     expect(internals.danmakuNextDelayMs()).toBe(5_000);
+  });
+
+  it('直播评论解析：合并昵称行与正文、续写行，过滤界面/公告，分类聊天/礼物/关注/进场', () => {
+    const lines = [
+      { text: '0j0 Ethan （ 伊 森 ） ： 我 是 李 峰', x: 84, y: 15, width: 801, height: 30 },
+      { text: '（ - 芥 末 绿 ： 你 别 弄 啊 ， 你 把 它 合 J', x: 84, y: 82, width: 916, height: 28 },
+      { text: '分 解 啊', x: 84, y: 125, width: 169, height: 26 },
+      { text: '- 》 h ： 送 出 了 点 亮 粉 丝 团 ×', x: 104, y: 272, width: 895, height: 29 },
+      { text: '全部评论', x: 80, y: 320, width: 120, height: 24 },
+      { text: '说点什么', x: 80, y: 980, width: 120, height: 24 },
+      { text: '观众A：关注了主播', x: 84, y: 360, width: 400, height: 26 },
+      { text: '小鹿 来了', x: 84, y: 420, width: 200, height: 26 },
+      { text: '欢迎来到直播间，抖音严禁未成年人直播或打赏，谨防网络诈骗', x: 80, y: 500, width: 700, height: 24 },
+      { text: '观众B：这句在提示之后', x: 84, y: 560, width: 400, height: 26 },
+    ];
+    const comments = parseLiveComments(lines);
+    const texts = comments.map((c) => `${c.sender}|${c.text}|${c.kind}`);
+    expect(texts[0]).toBe('0j0 Ethan (伊森)|我是李峰|chat');
+    expect(texts[1]).toBe('芥末绿|你别弄啊,你把它合 J分解啊|chat');
+    expect(texts.some((t) => t.includes('全部评论'))).toBe(false);
+    expect(texts.some((t) => t.includes('说点什么'))).toBe(false);
+    expect(texts.some((t) => t.includes('欢迎来到直播间'))).toBe(false);
+    expect(texts.some((t) => t.includes('提示之后'))).toBe(true);
+    expect(comments.find((c) => c.sender === 'h')?.kind).toBe('gift');
+    expect(comments.find((c) => c.sender === '观众A')?.kind).toBe('follow');
+    expect(classifyLiveComment('小鹿 来了')).toBe('enter');
+    expect(feedableLiveComments(comments).some((c) => c.kind === 'enter')).toBe(false);
+    expect(formatLiveCommentLine({ sender: '南筏', text: '今天打本吗？', raw: '', kind: 'chat' })).toBe(
+      '- 南筏：今天打本吗？（聊天）',
+    );
+  });
+
+  it('直播评论跟踪：首帧只做基线，新评论连续两帧出现才确认，已确认的不重复投递', () => {
+    const base = [
+      { text: '南筏：今天打本吗？', x: 84, y: 80, width: 500, height: 28 },
+      { text: '点心：我看到了', x: 84, y: 130, width: 500, height: 28 },
+    ];
+    const withNew = [...base, { text: '仲夏：去不去会员服？', x: 84, y: 180, width: 500, height: 28 }];
+    const tracker = new LiveCommentTracker();
+    const first = tracker.ingest(base, 1_000);
+    expect(first.baseline).toBe(true);
+    expect(first.fresh).toEqual([]);
+    expect(tracker.ingest(base, 2_000).fresh).toEqual([]);
+    expect(tracker.ingest(withNew, 3_000).fresh).toEqual([]);
+    const confirmed = tracker.ingest(withNew, 4_000);
+    expect(confirmed.fresh).toHaveLength(1);
+    expect(confirmed.fresh[0]?.sender).toBe('仲夏');
+    expect(confirmed.fresh[0]?.text).toBe('去不去会员服?');
+    expect(tracker.ingest(withNew, 5_000).fresh).toEqual([]);
+    // 轻微 OCR 抖动（标点/单字）不应被当成一条新评论。
+    expect(tracker.ingest([...base, { ...withNew[2]!, text: '仲夏：去不去会员服?' }], 6_000).fresh).toEqual([]);
+  });
+
+  it('直播窗口绑定：设置里保存的窗口身份与评论区按比例收拢在 0–1 内', () => {
+    const normalized = normalizeLiveWindowBinding({
+      hwnd: '1049750',
+      pid: 7808,
+      processName: 'douyin',
+      title: '抖音',
+      startTime: '639338868004745461',
+      crop: { x: 0.99, y: -1, width: 0.5, height: 2 },
+    });
+    expect(normalized).toBeTruthy();
+    expect(normalized?.crop.x).toBe(0.95);
+    expect(normalized?.crop.y).toBe(0);
+    expect(normalized?.crop.width).toBeCloseTo(0.05);
+    expect(normalized?.crop.height).toBe(1);
+    expect(normalizeLiveWindowBinding({ hwnd: '', pid: 1 })).toBeNull();
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

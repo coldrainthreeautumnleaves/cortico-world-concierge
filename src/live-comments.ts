@@ -1,0 +1,253 @@
+/**
+ * 直播评论区解析：把窗口 OCR 出来的行整理成评论、分类、两帧确认新评论、相似去重。
+ * 做法参照扩展市场「直播互动助手」（cortico-world-live-comments，MIT，yangcy123456）的
+ * lib/comments.js 并改成 Concierge 自己用的形状；只用 OCR 文本，不依赖直播平台接口。
+ */
+import { cleanOcrText } from './ocr.ts';
+
+export interface LiveOcrLine {
+  text: string;
+  /** 相对裁剪后评论区图片的千分比坐标。 */
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+export type LiveCommentKind = 'chat' | 'gift' | 'follow' | 'enter';
+
+export interface LiveComment {
+  /** 观众昵称；OCR 没认出昵称时为「观众」。 */
+  sender: string;
+  /** 评论正文（OCR 可能有错字）。 */
+  text: string;
+  raw: string;
+  kind: LiveCommentKind;
+  id?: string;
+  at?: number;
+}
+
+export function normalizeLiveText(text: string): string {
+  return cleanOcrText(String(text ?? '')).normalize('NFKC');
+}
+
+const GIFT = /送出|投喂|打赏|礼物|小心心|辣条|灯牌|上舰|大航海|开通|续费|电池|瓜子|火箭|嘉年华|办卡|月卡/;
+const ENTER = /进入直播间|进入了?直播间|来了|回到直播间/;
+const FOLLOW = /关注了?|互粉|粉丝团|点亮|赞了/;
+
+/** 一行互动区文字属于哪一类：普通聊天、礼物、关注、进场。 */
+export function classifyLiveComment(raw: string): LiveCommentKind {
+  const text = String(raw ?? '');
+  if (GIFT.test(text)) return 'gift';
+  if (FOLLOW.test(text)) return 'follow';
+  if (ENTER.test(text)) return 'enter';
+  return 'chat';
+}
+
+/** 栏目名、空状态、输入框占位等界面文字。 */
+const CHROME =
+  /^(直播互动|互动消息|全部消息|全部评论|房间观众|观众榜|贡献榜|在线榜|本场直播|展示本场直播|送礼|暂无|说点什么|请输入)|上舰消息|醒目留言|等显示在/;
+const COUNTER = /^[\s\d¥￥凸·•.,\-+xX×()（）%]*$/;
+const COUNTER_MARK = /[¥￥凸×%]/;
+const INPUT = /^(请输入|说点什么)/;
+const CLOCK = /^[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?$/;
+const chatPrefix = (text: string): boolean => !CLOCK.test(text) && /^.{1,40}[:：]\s*.+$/.test(text);
+
+interface PreparedLine extends LiveOcrLine {
+  raw: string;
+}
+
+function prepareLines(lines: LiveOcrLine[]): PreparedLine[] {
+  const normalized = lines
+    .map((line) => ({ ...line, raw: normalizeLiveText(line.text) }))
+    .filter((line) => line.raw && line.raw.length <= 500);
+  const out: PreparedLine[] = [];
+  let inNotice = false;
+  let lastNotice: PreparedLine | null = null;
+  for (let index = 0; index < normalized.length; index += 1) {
+    const line = normalized[index]!;
+    const raw = line.raw;
+    const yGap = (a: LiveOcrLine, b: LiveOcrLine) =>
+      Number.isFinite(a.y) && Number.isFinite(b.y) ? (b.y as number) - (a.y as number) : NaN;
+    const noticeGap = lastNotice ? yGap(lastNotice, line) : NaN;
+    if (
+      inNotice &&
+      (chatPrefix(raw) ||
+        (Number.isFinite(noticeGap) && noticeGap > Math.max(1, (lastNotice?.height ?? 20) * 2.3)))
+    ) {
+      inNotice = false;
+    }
+    if (!chatPrefix(raw) && /^欢迎来到直播间.*抖音.*严禁/.test(raw)) inNotice = true;
+    if (inNotice) {
+      lastNotice = line;
+      if (/谨防网络诈骗/.test(raw)) inNotice = false;
+      continue;
+    }
+    const next = normalized[index + 1];
+    // 昵称与正文被 OCR/界面拆成相邻两行：合并回一条。
+    if (/^.{1,40}[:：]$/.test(raw) && next && !CHROME.test(next.raw) && !chatPrefix(next.raw)) {
+      const close =
+        !Number.isFinite(line.y) ||
+        !Number.isFinite(next.y) ||
+        Math.abs(yGap(line, next)) <= Math.max(line.height ?? 20, next.height ?? 20) * 2.3;
+      if (close) {
+        out.push({ ...line, raw: raw + next.raw });
+        index += 1;
+        continue;
+      }
+    }
+    if (/^.{1,40}[:：]$/.test(raw)) continue;
+    // 输入框行上的字数计数是界面字。
+    if (
+      /^\d+$/.test(raw) &&
+      Number.isFinite(line.y) &&
+      normalized.some(
+        (other) =>
+          INPUT.test(other.raw) &&
+          Number.isFinite(other.y) &&
+          Math.abs((other.y as number) - (line.y as number)) <= Math.max(other.height ?? 20, line.height ?? 20) * 0.5,
+      )
+    ) {
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+export function parseLiveComments(lines: LiveOcrLine[]): LiveComment[] {
+  const prepared = prepareLines(lines);
+  const rows: LiveComment[] = [];
+  let lastRowY: number | undefined;
+  let lastRowHeight: number | undefined;
+  for (const line of prepared) {
+    const raw = line.raw;
+    const passes =
+      chatPrefix(raw) ||
+      (!CHROME.test(raw) &&
+        !(COUNTER.test(raw) && COUNTER_MARK.test(raw)) &&
+        !/^[-–—·•]+$/.test(raw) &&
+        !/^(全部评论|全部消息|评论区|互动消息|发送|请输入.{0,12}|暂无.{0,12}|说点什么.{0,8}|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$/.test(raw));
+    if (!passes) continue;
+    if (!chatPrefix(raw)) {
+      // 没有昵称前缀的行：只有紧贴在上一条聊天后面的才算换行续写，其它当作无昵称评论。
+      const prev = rows[rows.length - 1];
+      if (
+        prev &&
+        chatPrefix(prev.raw) &&
+        !CHROME.test(raw) &&
+        !INPUT.test(raw) &&
+        !CLOCK.test(raw) &&
+        Number.isFinite(line.y) &&
+        Number.isFinite(lastRowY) &&
+        (line.y as number) - (lastRowY as number) <= Math.max(line.height ?? 20, lastRowHeight ?? 20) * 2.6
+      ) {
+        prev.raw += raw;
+        prev.text += raw;
+        lastRowY = line.y;
+        lastRowHeight = line.height;
+        continue;
+      }
+    }
+    const match = /^(.{1,40}?)[:：]\s*(.+)$/.exec(raw);
+    const sender = (match ? match[1]! : '观众').trim().replace(/^[^\u3400-\u9fffA-Za-z0-9]+/u, '') || '观众';
+    rows.push({
+      sender,
+      text: (match ? match[2]! : raw).trim(),
+      raw,
+      kind: classifyLiveComment(raw),
+    });
+    lastRowY = line.y;
+    lastRowHeight = line.height;
+  }
+  return rows;
+}
+
+const dedupeKey = (row: { raw: string }): string =>
+  normalizeLiveText(row.raw)
+    .toLowerCase()
+    .replace(/[\s，。！？,.!?：:]/g, '');
+
+/** OCR 没有平台消息 ID；用相邻两字组的 Dice 相似度保守去重，避免同一行抖动被当成多条新评论。 */
+function similarKey(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length < 8 || b.length < 8 || Math.abs(a.length - b.length) > 2) return false;
+  const left = new Set<string>();
+  const right = new Set<string>();
+  for (let i = 0; i < a.length - 1; i += 1) left.add(a.slice(i, i + 2));
+  for (let i = 0; i < b.length - 1; i += 1) right.add(b.slice(i, i + 2));
+  let common = 0;
+  for (const item of left) if (right.has(item)) common += 1;
+  return (2 * common) / (left.size + right.size) >= 0.88;
+}
+
+/**
+ * 评论区跟踪：首帧只当历史基线；新评论必须连续两帧都出现（上一帧已见、这一帧才确认），
+ * 这样 OCR 偶尔多读出的噪点行不会被当成新评论投给 Coo。
+ */
+export class LiveCommentTracker {
+  private readonly ttlMs: number;
+  private warm = false;
+  private seen: Array<{ key: string; at: number }> = [];
+  private previous: string[] = [];
+  private seq = 0;
+  private session = Date.now().toString(36);
+
+  constructor(options: { ttlMs?: number } = {}) {
+    this.ttlMs = options.ttlMs ?? 90_000;
+  }
+
+  reset(): void {
+    this.warm = false;
+    this.seen = [];
+    this.previous = [];
+    this.seq = 0;
+    this.session = Date.now().toString(36);
+  }
+
+  ingest(
+    lines: LiveOcrLine[],
+    now = Date.now(),
+  ): { baseline: boolean; visible: LiveComment[]; fresh: LiveComment[] } {
+    const rows = parseLiveComments(lines);
+    const keys = rows.map((row) => dedupeKey(row));
+    this.seen = this.seen.filter((row) => now - row.at < this.ttlMs);
+    if (!this.warm) {
+      this.warm = true;
+      this.seen.push(...keys.map((key) => ({ key, at: now })));
+      this.previous = keys;
+      return { baseline: true, visible: rows, fresh: [] };
+    }
+    const fresh: LiveComment[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      const key = keys[index]!;
+      const old = this.seen.find((entry) => similarKey(entry.key, key));
+      if (old) {
+        old.at = now;
+        continue;
+      }
+      // 新行要连续两帧出现才算：这一帧新见到的先记为 previous，下一帧还在才确认。
+      if (!this.previous.some((prev) => similarKey(prev, key))) continue;
+      this.seen.push({ key, at: now });
+      fresh.push({
+        ...rows[index]!,
+        id: `lc-${this.session}-${++this.seq}`,
+        at: now,
+      });
+    }
+    if (this.seen.length > 5000) this.seen = this.seen.slice(-5000);
+    this.previous = keys;
+    return { baseline: false, visible: rows, fresh };
+  }
+}
+
+/** 给模型看的评论行：带分类标记；进场类不投喂。 */
+export function formatLiveCommentLine(comment: LiveComment): string {
+  const label = comment.kind === 'gift' ? '礼物' : comment.kind === 'follow' ? '关注' : comment.kind === 'enter' ? '进场' : '聊天';
+  return `- ${comment.sender}：${comment.text}（${label}）`;
+}
+
+/** 只投喂聊天/礼物/关注；进场和纯界面行不投喂。 */
+export function feedableLiveComments(comments: LiveComment[]): LiveComment[] {
+  return comments.filter((comment) => comment.kind !== 'enter');
+}

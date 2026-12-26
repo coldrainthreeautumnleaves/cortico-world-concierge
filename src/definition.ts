@@ -36,6 +36,14 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
         },
         trigger: 'piggyback',
       },
+      {
+        type: 'concierge.danmaku',
+        description: {
+          zh: '自动挑弹幕/直播评论：绑定的直播窗口（或前台抖音画面）里新出现的弹幕/评论候选；陪看开着时递给 Coo，由它自己挑一两条接话。',
+          en: 'Auto-picked danmaku/live comments: fresh candidates from the bound live window (or the foreground Douyin screen); delivered to Coo while watching together so it picks one or two to answer by itself.',
+        },
+        trigger: 'flush',
+      },
     ],
   },
 };

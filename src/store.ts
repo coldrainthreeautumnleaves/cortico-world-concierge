@@ -139,6 +139,40 @@ export interface ConciergeSettings {
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
   gameCompanion: boolean;
+  /**
+   * 绑定的直播窗口（抖音/抖音直播伴侣/B站直播姬等）：抓这个窗口的评论区做 OCR，窗口被遮挡也能读。
+   * 没绑定时自动弹幕观察仍走前台抖音整屏截图。
+   */
+  liveWindow: LiveWindowBinding | null;
+}
+
+export interface LiveWindowBinding {
+  hwnd: string;
+  pid: number;
+  processName: string;
+  title: string;
+  startTime: string;
+  /** 评论区在窗口客户区里的相对位置（0–1）。 */
+  crop: { x: number; y: number; width: number; height: number };
+}
+
+export function normalizeLiveWindowBinding(input: unknown): LiveWindowBinding | null {
+  if (!input || typeof input !== 'object') return null;
+  const raw = input as Record<string, unknown>;
+  const hwnd = String(raw.hwnd ?? '').trim();
+  const pid = typeof raw.pid === 'number' && Number.isFinite(raw.pid) ? Math.round(raw.pid) : 0;
+  const processName = typeof raw.processName === 'string' ? raw.processName.trim() : '';
+  const startTime = typeof raw.startTime === 'string' ? raw.startTime.trim() : '';
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  if (!hwnd || pid <= 0 || !processName || !startTime) return null;
+  const cropRaw = (raw.crop && typeof raw.crop === 'object' ? raw.crop : {}) as Record<string, unknown>;
+  const num = (value: unknown, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const x = Math.max(0, Math.min(0.95, num(cropRaw.x, 0.78)));
+  const y = Math.max(0, Math.min(0.95, num(cropRaw.y, 0.3)));
+  const width = Math.max(0.02, Math.min(1 - x, num(cropRaw.width, 0.17)));
+  const height = Math.max(0.02, Math.min(1 - y, num(cropRaw.height, 0.63)));
+  return { hwnd, pid, processName, title, startTime, crop: { x, y, width, height } };
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
@@ -162,6 +196,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   voiceSpeed: 1.5,
   audioListening: false,
   gameCompanion: false,
+  liveWindow: null,
 };
 
 export interface VectorIndexData {
@@ -477,6 +512,7 @@ export class ConciergeStore {
             : 1.5,
         audioListening: parsed.audioListening === true,
         gameCompanion: parsed.gameCompanion === true,
+        liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -515,6 +551,9 @@ export class ConciergeStore {
         : {}),
       ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
       ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
+      ...('liveWindow' in patch
+        ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
+        : {}),
     };
     writeJson(this.settingsFile, next);
     return next;

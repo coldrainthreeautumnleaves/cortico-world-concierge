@@ -1849,3 +1849,76 @@ body:has(.concierge-panel) .pagetab.active {
     animation: none !important;
   }
 }
+
+/* 直播窗口评论：绑定窗口 + 预览框选评论区 */
+.concierge-panel .concierge-live-status {
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 78%, transparent);
+  word-break: break-word;
+}
+.concierge-panel .concierge-live-status.bad {
+  color: var(--bad, #d2483a);
+}
+.concierge-panel .concierge-live-select {
+  flex: 1 1 260px;
+  min-width: 180px;
+  max-width: 100%;
+}
+.concierge-panel .concierge-live-card .concierge-rowbar {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.concierge-panel .concierge-live-tip {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 70%, transparent);
+}
+.concierge-panel .concierge-live-preview {
+  position: relative;
+  display: inline-block;
+  max-width: min(100%, 560px);
+  margin-top: 6px;
+  border: 1px solid var(--line-2, #d0d2d0);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+  background: #000;
+  line-height: 0;
+}
+.concierge-panel .concierge-live-preview[hidden],
+.concierge-panel .concierge-live-crop[hidden],
+.concierge-panel .concierge-live-tip[hidden],
+.concierge-panel .concierge-live-result[hidden] {
+  display: none;
+}
+.concierge-panel .concierge-live-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.concierge-panel .concierge-live-crop {
+  position: absolute;
+  border: 2px solid var(--concierge-tone, #00a870);
+  background: color-mix(in srgb, var(--concierge-tone, #00a870) 16%, transparent);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.concierge-panel .concierge-live-result {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 80%, transparent);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

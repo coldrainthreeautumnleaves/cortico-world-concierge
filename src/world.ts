@@ -90,6 +90,20 @@ import {
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 import { webSearch } from './web-search.ts';
 import { danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
+import {
+  DEFAULT_LIVE_CROP,
+  LiveWindowWorker,
+  type LiveCrop,
+  type LiveWindowInfo,
+  type LiveWindowTarget,
+} from './live-capture.ts';
+import {
+  LiveCommentTracker,
+  feedableLiveComments,
+  formatLiveCommentLine,
+  normalizeLiveText,
+  parseLiveComments,
+} from './live-comments.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -120,6 +134,8 @@ const DANMAKU_PUSH_MAX = 6;
 const DANMAKU_FRESH_MS = 8_000;
 /** 有新弹幕时，距上次自动开口至少 10 秒就能说（其他陪聊仍是 20 秒冷却），避免等冷却等到弹幕飘走。 */
 const DANMAKU_MIN_GAP_MS = 10_000;
+/** 绑定直播窗口读到的评论在互动栏里会停留一会儿：确认后最多等 15 秒就投递，保留“刚出现”的感觉。 */
+const LIVE_WINDOW_PENDING_FRESH_MS = 15_000;
 /** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
 const AUDIO_WINDOW_MS = 4_000;
 const AUDIO_MIN_CAPTURE_MS = 1_000;
@@ -136,6 +152,17 @@ const COMPANION_COOLDOWN_MS = 20_000;
 /** 视频/直播以听声音为主：同一段视频的自动截图最多约 2 分钟看一次（换新视频仍马上看）。 */
 const MEDIA_SCREENSHOT_INTERVAL_MS = 120_000;
 const execFileAsync = promisify(execFile);
+
+function sanitizeLiveCrop(input: unknown): LiveCrop {
+  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const num = (value: unknown, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const x = Math.max(0, Math.min(0.95, num(raw.x, DEFAULT_LIVE_CROP.x)));
+  const y = Math.max(0, Math.min(0.95, num(raw.y, DEFAULT_LIVE_CROP.y)));
+  const width = Math.max(0.02, Math.min(1 - x, num(raw.width, DEFAULT_LIVE_CROP.width)));
+  const height = Math.max(0.02, Math.min(1 - y, num(raw.height, DEFAULT_LIVE_CROP.height)));
+  return { x, y, width, height };
+}
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -472,9 +499,19 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private readonly danmakuSeen = new Map<string, number>();
   /** 同一帧里认出的作者水印名；OCR 不一定每帧都读到 @ 行，记住约 3 分钟，含这个名字的水印/标题行都不是弹幕。 */
   private readonly recentDanmakuAuthors = new Map<string, number>();
-  private pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }> = [];
+  private pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number; source?: 'screen' | 'window' }> = [];
   /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
   private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
+  /** 绑定的直播窗口（WGC 抓窗口 + 评论区 OCR）；窗口被遮挡也能读，不要求在前台。 */
+  private liveWorker: LiveWindowWorker | null = null;
+  private liveCommentTracker = new LiveCommentTracker();
+  private liveWindowTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveWindowPolling = false;
+  private liveWindowStatus: 'idle' | 'watching' | 'paused' | 'error' = 'idle';
+  private liveWindowError = '';
+  private liveWindowLastAt = 0;
+  private liveWindowLastVisible: string[] = [];
+  private liveWindowRawLines: string[] = [];
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
@@ -706,6 +743,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
     this.scheduleMediaCompanion(500);
     this.scheduleDanmakuWatcher(3_000);
+    this.scheduleLiveWindowWatcher(1_500);
     this.syncAudioListening();
     this.syncMediaWatcher();
     this.scheduleGameCompanion(500);
@@ -716,6 +754,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.clearAutoMemoryTimer();
     this.clearMediaTimer();
     this.clearDanmakuTimer();
+    this.clearLiveWindowTimer();
+    this.liveWorker?.dispose();
+    this.liveWorker = null;
     this.stopAudioListening();
     this.clearGameTimer();
     stopNowPlayingWatch();
@@ -1472,7 +1513,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.danmakuPausedAt = 0;
     this.danmakuSeen.clear();
     this.recentDanmakuAuthors.clear();
-    this.pendingDanmaku = [];
+    this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source === 'window');
   }
 
   /** 记录 Coo 刚说出的气泡（去掉表情/标记/标点），用于把屏幕 OCR 读回来的自己的话过滤掉。 */
@@ -1531,6 +1572,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.resetDanmakuWatcherState();
       return;
     }
+    // 绑定了直播窗口并且它正在被使用（直播间）时，评论由窗口抓取那条路负责，避免重复。
+    if (this.liveWindowActive()) return;
     if (this.isConversationBusy()) {
       return;
     }
@@ -1606,52 +1649,170 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         }
       }
       this.pendingDanmaku = this.pendingDanmaku.filter(
-        (item) => now - item.lastSeen <= DANMAKU_FRESH_MS && !this.isSelfSpeechFragment(keyOf(item.text)),
+        (item) =>
+          item.source === 'window'
+            ? now - item.lastSeen <= LIVE_WINDOW_PENDING_FRESH_MS
+            : now - item.lastSeen <= DANMAKU_FRESH_MS && !this.isSelfSpeechFragment(keyOf(item.text)),
       );
       while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
       if (this.pendingDanmaku.length === 0) return;
-      if (
-        this.isConversationBusy() ||
-        this.companionPreparing ||
-        Date.now() - this.lastCompanionAt < DANMAKU_MIN_GAP_MS ||
-        this.companionTurnGamePreferred() ||
-        !this.host ||
-        !this.settings.mediaCompanion
-      ) {
-        return;
-      }
-      const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
-      if (picks.length === 0) return;
-      this.pendingDanmaku = [];
-      this.companionPreparing = true;
-      try {
-        await this.host.pushEvent(
-          {
-            type: 'concierge.danmaku',
-            ts: new Date().toISOString(),
-            source: this.id,
-            origin: 'internal',
-            ephemeral: true,
-            senderKey: 'concierge.danmaku-watch',
-            text: [
-              '【陪看 · 屏幕弹幕（OCR）】',
-            '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
-              ...picks.map((item) => `- ${item.text}（${item.zone}）`),
-              '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
-            ].join('\n'),
-            meta: { lines: picks.map((item) => item.text) },
-          },
-          { trigger: 'flush' },
-        );
-        this.lastCompanionAt = Date.now();
-        this.lastCompanionKind = 'danmaku';
-      } finally {
-        this.companionPreparing = false;
-      }
+      await this.deliverPendingDanmaku('screen');
     } catch {
       // Screen/OCR failures are best-effort; the next poll will try again.
     } finally {
       this.danmakuPolling = false;
+    }
+  }
+
+  /** 把待发弹幕/评论按冷却和忙碌状态递一轮给 Coo；屏幕弹幕与绑定窗口评论共用。 */
+  private async deliverPendingDanmaku(source: 'screen' | 'window'): Promise<void> {
+    if (this.pendingDanmaku.length === 0) return;
+    if (
+      this.isConversationBusy() ||
+      this.companionPreparing ||
+      Date.now() - this.lastCompanionAt < DANMAKU_MIN_GAP_MS ||
+      this.companionTurnGamePreferred() ||
+      !this.host ||
+      !this.settings.mediaCompanion
+    ) {
+      return;
+    }
+    const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
+    if (picks.length === 0) return;
+    this.pendingDanmaku = [];
+    const windowMode = source === 'window';
+    this.companionPreparing = true;
+    try {
+      await this.host.pushEvent(
+        {
+          type: 'concierge.danmaku',
+          ts: new Date().toISOString(),
+          source: this.id,
+          origin: 'internal',
+          ephemeral: true,
+          senderKey: 'concierge.danmaku-watch',
+          text: [
+            windowMode ? '【陪看 · 直播间评论】' : '【陪看 · 屏幕弹幕（OCR）】',
+            windowMode
+              ? '刚刚直播间评论区新出现的评论（从绑定的直播窗口读取，本机 OCR，可能有错字）：'
+              : '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
+            ...picks.map((item) => `- ${item.text}（${item.zone}）`),
+            windowMode
+              ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
+              : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
+          ].join('\n'),
+          meta: { lines: picks.map((item) => item.text), source },
+        },
+        { trigger: 'flush' },
+      );
+      this.lastCompanionAt = Date.now();
+      this.lastCompanionKind = 'danmaku';
+    } finally {
+      this.companionPreparing = false;
+    }
+  }
+
+  private ensureLiveWorker(): LiveWindowWorker {
+    if (!this.liveWorker) this.liveWorker = new LiveWindowWorker();
+    return this.liveWorker;
+  }
+
+  private clearLiveWindowTimer(): void {
+    if (this.liveWindowTimer) {
+      clearTimeout(this.liveWindowTimer);
+      this.liveWindowTimer = null;
+    }
+  }
+
+  private scheduleLiveWindowWatcher(delayMs = 1_500): void {
+    this.clearLiveWindowTimer();
+    if (!this.host) return;
+    const timer = setTimeout(() => {
+      this.liveWindowTimer = null;
+      void this.pollLiveWindowWatcher().finally(() => {
+        if (this.host) this.scheduleLiveWindowWatcher(this.liveWindowNextDelayMs());
+      });
+    }, Math.max(300, delayMs));
+    timer.unref?.();
+    this.liveWindowTimer = timer;
+  }
+
+  private liveWindowNextDelayMs(): number {
+    if (!this.settings.liveWindow) return 5_000;
+    if (this.liveWindowStatus === 'error' || this.liveWindowStatus === 'paused') return 5_000;
+    return 1_500;
+  }
+
+  /** 抖音观看端窗口（不是直播伴侣/直播姬）：只在直播时才用窗口评论；看录播视频时让前台整屏弹幕继续工作。 */
+  private isDouyinViewerWindow(binding: { processName: string; title: string }): boolean {
+    const proc = binding.processName.toLowerCase();
+    return (proc === 'douyin' || proc.startsWith('douyin')) && !/直播伴侣|直播姬|livehime|bilibili/i.test(binding.title);
+  }
+
+  private liveWindowActive(): boolean {
+    const binding = this.settings.liveWindow;
+    if (!binding) return false;
+    if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return false;
+    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind !== 'live') return false;
+    return true;
+  }
+
+  /**
+   * 绑定窗口的直播评论观察：约 1.5 秒抓一次该窗口的评论区（WGC，窗口被遮挡也能读）做 OCR，
+   * 首帧做基线、新评论连续两帧出现才确认，再把新鲜评论交给 Coo 自己挑着接话。
+   */
+  private async pollLiveWindowWatcher(): Promise<void> {
+    if (this.liveWindowPolling) return;
+    const binding = this.settings.liveWindow;
+    if (!this.host || !binding) {
+      this.liveWindowStatus = 'idle';
+      return;
+    }
+    if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) {
+      this.liveWindowStatus = 'paused';
+      return;
+    }
+    if (this.isConversationBusy()) return;
+    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind !== 'live') {
+      this.liveWindowStatus = 'paused';
+      return;
+    }
+    this.liveWindowPolling = true;
+    try {
+      const target: LiveWindowTarget = {
+        hwnd: binding.hwnd,
+        pid: binding.pid,
+        processName: binding.processName,
+        startTime: binding.startTime,
+      };
+      const shot = await this.ensureLiveWorker().capture(target, binding.crop, { ocr: true });
+      const now = Date.now();
+      const ocrLines = shot.ocr?.lines ?? [];
+      const tracked = this.liveCommentTracker.ingest(ocrLines, now);
+      this.liveWindowStatus = 'watching';
+      this.liveWindowError = '';
+      this.liveWindowLastAt = now;
+      this.liveWindowLastVisible = tracked.visible.map(formatLiveCommentLine).slice(-14);
+      this.liveWindowRawLines = ocrLines.map((line) => normalizeLiveText(line.text)).slice(0, 40);
+      this.pendingDanmaku = this.pendingDanmaku.filter(
+        (item) =>
+          now - item.lastSeen <= (item.source === 'window' ? LIVE_WINDOW_PENDING_FRESH_MS : DANMAKU_FRESH_MS) &&
+          !(item.source !== 'window' && this.isSelfSpeechFragment(item.text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase())),
+      );
+      for (const comment of feedableLiveComments(tracked.fresh)) {
+        const label = comment.kind === 'gift' ? '礼物' : comment.kind === 'follow' ? '关注' : '聊天';
+        const text = `${comment.sender}：${comment.text}`;
+        if (!this.pendingDanmaku.some((item) => item.text === text)) {
+          this.pendingDanmaku.push({ text, zone: label, lastSeen: now, source: 'window' });
+        }
+      }
+      while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
+      await this.deliverPendingDanmaku('window');
+    } catch (error) {
+      this.liveWindowStatus = 'error';
+      this.liveWindowError = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.liveWindowPolling = false;
     }
   }
 
@@ -3392,6 +3553,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         capturing: Boolean(this.audioCapture),
         lastError: this.audioCaptureError,
       },
+      live: {
+        window: this.settings.liveWindow,
+        status: this.liveWindowStatus,
+        error: this.liveWindowError,
+        lastAt: this.liveWindowLastAt,
+        visible: this.liveWindowLastVisible,
+        rawLines: this.liveWindowRawLines,
+      },
       index: {
         chunks: index.chunks.length,
         terms: index.termCount,
@@ -3662,6 +3831,107 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.syncAudioListening();
         this.syncMediaWatcher();
         this.scheduleGameCompanion(800);
+        return this.panelStateAndBroadcast();
+      }
+      case 'liveWindows': {
+        const windows = await this.ensureLiveWorker().listWindows();
+        const score = (w: LiveWindowInfo) => {
+          const text = `${w.processName} ${w.title}`.toLowerCase();
+          if (/直播伴侣|直播姬|livehime/.test(text)) return 0;
+          if (/douyin|抖音/.test(text)) return 1;
+          if (/bilibili|哔哩哔哩/.test(text)) return 2;
+          if (/chrome|msedge|firefox|brave/.test(text)) return 3;
+          return 4;
+        };
+        windows.sort((a, b) => score(a) - score(b) || a.title.localeCompare(b.title));
+        return {
+          windows: windows.map((w) => ({
+            hwnd: w.hwnd,
+            pid: w.pid,
+            processName: w.processName,
+            title: w.title,
+            startTime: w.startTime,
+            width: w.width,
+            height: w.height,
+            dpi: w.dpi,
+            minimized: w.minimized,
+          })),
+        };
+      }
+      case 'liveBind': {
+        const rawTarget = recordOf(arg.target);
+        const hwnd = String(rawTarget.hwnd ?? '').trim();
+        const pid = Number(rawTarget.pid ?? 0);
+        const processName = String(rawTarget.processName ?? '').trim();
+        const startTime = String(rawTarget.startTime ?? '').trim();
+        if (!hwnd || !processName || !Number.isFinite(pid) || pid <= 0 || !startTime) {
+          throw new Error('先选一个直播窗口。');
+        }
+        const info = await this.ensureLiveWorker().validate({ hwnd, pid, processName, startTime });
+        this.settings = this.store.writeSettings({
+          liveWindow: {
+            hwnd: info.hwnd,
+            pid: info.pid,
+            processName: info.processName,
+            title: info.title,
+            startTime: info.startTime,
+            crop: sanitizeLiveCrop(arg.crop),
+          },
+        });
+        this.liveCommentTracker.reset();
+        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.liveWindowStatus = 'paused';
+        this.liveWindowError = '';
+        this.liveWindowLastVisible = [];
+        this.liveWindowRawLines = [];
+        this.scheduleLiveWindowWatcher(300);
+        return this.panelStateAndBroadcast();
+      }
+      case 'liveSaveCrop': {
+        const binding = this.settings.liveWindow;
+        if (!binding) throw new Error('还没有绑定直播窗口。');
+        this.settings = this.store.writeSettings({
+          liveWindow: { ...binding, crop: sanitizeLiveCrop(arg.crop) },
+        });
+        this.liveCommentTracker.reset();
+        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.liveWindowStatus = 'paused';
+        this.scheduleLiveWindowWatcher(300);
+        return this.panelStateAndBroadcast();
+      }
+      case 'livePreview': {
+        const binding = this.settings.liveWindow;
+        if (!binding) throw new Error('先绑定直播窗口，再预览。');
+        const shot = await this.ensureLiveWorker().capture(binding, binding.crop, { full: true, preview: true });
+        if (!shot.data) throw new Error('没有拿到窗口预览。');
+        return {
+          dataUrl: `data:${shot.mime};base64,${shot.data}`,
+          width: shot.width,
+          height: shot.height,
+          window: binding,
+        };
+      }
+      case 'liveInspect': {
+        const binding = this.settings.liveWindow;
+        if (!binding) throw new Error('先绑定直播窗口，再检查识别。');
+        const shot = await this.ensureLiveWorker().capture(binding, binding.crop, { ocr: true });
+        const lines = shot.ocr?.lines ?? [];
+        const comments = parseLiveComments(lines);
+        return {
+          comments: comments.slice(-24).map(formatLiveCommentLine),
+          rawLines: lines.map((line) => normalizeLiveText(line.text)).slice(0, 60),
+          width: shot.width,
+          height: shot.height,
+        };
+      }
+      case 'liveClear': {
+        this.settings = this.store.writeSettings({ liveWindow: null });
+        this.liveCommentTracker.reset();
+        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.liveWindowStatus = 'idle';
+        this.liveWindowError = '';
+        this.liveWindowLastVisible = [];
+        this.liveWindowRawLines = [];
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {
