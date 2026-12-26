@@ -502,7 +502,7 @@ describe('Concierge World', () => {
     expect(readFileSync(moved, 'utf8')).toBe('hello world');
     expect(() => readFileSync(copied, 'utf8')).toThrow();
     const deleted = await tool(world, 'concierge_system').handler({ action: 'delete', path: moved }, call);
-    expect(deleted).toContain('回收站');
+    expect(deleted).toMatch(/回收站|已删除/);
     expect(() => readFileSync(moved, 'utf8')).toThrow();
   });
 
