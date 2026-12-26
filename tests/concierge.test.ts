@@ -799,6 +799,28 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive()).toBe(false);
   });
 
+  it('媒体类型：能分辨直播、视频和音乐，直播回放不算直播', () => {
+    const world = makeWorld();
+    const kind = (
+      world as unknown as { nowPlayingKind: (now: Record<string, unknown>, recognized?: unknown) => string }
+    ).nowPlayingKind.bind(world);
+    const base = {
+      title: '',
+      artist: '',
+      album: '',
+      appId: '',
+      status: 'Playing',
+      positionSeconds: 0,
+      durationSeconds: 0,
+    };
+    expect(kind({ ...base, title: '小群群（靓仔）明日之后的抖音直播间 - 抖音直播', appId: 'electron.app.douyin' })).toBe('live');
+    expect(kind({ ...base, title: 'xxx的直播间 - 哔哩哔哩直播', appId: 'bilibili' })).toBe('live');
+    expect(kind({ ...base, title: '直播回放：昨晚的比赛' })).toBe('video');
+    expect(kind({ ...base, title: '抖音-记录美好生活', appId: 'electron.app.douyin' })).toBe('video');
+    expect(kind({ ...base, title: '半生雪', artist: '七叔（叶泽浩）' })).toBe('song');
+    expect(kind({ ...base, title: '某主播直播间' }, { title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' })).toBe('live');
+  });
+
   it('联网搜索：从百度结果页解析标题、摘要和链接', () => {
     const html = [
       '<h3 class="t"><a href="http://www.baidu.com/link?url=abc">给你一瓶<em>魔法药水</em> - 百度百科</a></h3>',
@@ -847,6 +869,7 @@ describe('Concierge World', () => {
     expect(event).toBeTruthy();
     expect(event?.text).toContain('已附当前屏幕截图');
     expect(event?.text).toContain('抖音-记录美好生活');
+    expect(event?.text).toContain('媒体类型：视频（录播或短视频，不是直播）');
     expect(event?.text).not.toContain('歌词来源');
     expect(event?.blobs).toHaveLength(1);
     expect(event?.blobs?.[0]?.mime).toBe('image/jpeg');

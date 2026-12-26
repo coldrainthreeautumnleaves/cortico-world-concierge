@@ -272,7 +272,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_media',
     description:
-      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐或视频）、播到第几秒，也可以直接听系统声音识别正在放的歌（Shazam 音频指纹，不依赖播放器标题）。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它；媒体标题只是抖音/直播站点名、用户问真实歌名时用 recognize。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。',
+      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐/视频/直播，now_playing 会标明媒体类型）、播到第几秒，也可以直接听系统声音识别正在放的歌（Shazam 音频指纹，不依赖播放器标题）。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它；媒体标题只是抖音/直播站点名、用户问真实歌名时用 recognize。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。直播是实时的，别当录播猜剧情或说快进；视频不是直播，别叫错。',
     tags: ['read'],
     parameters: {
       type: 'object',
@@ -999,6 +999,24 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return true;
   }
 
+  /**
+   * 判定当前媒体是直播、视频还是音乐。
+   * 标题/歌手/应用里带「直播/直播间/live」等且不是回放/录播/切片才算直播；
+   * 有歌手且标题不是站点名（或识歌成功）算音乐；剩下的都算视频（录播/短视频）。
+   */
+  private nowPlayingKind(
+    now: NowPlaying,
+    recognizedSong?: RecognizedSong | null,
+  ): 'live' | 'video' | 'song' {
+    const title = now.title.trim();
+    const haystack = `${title} ${now.artist} ${now.album} ${now.appId}`;
+    const replay = /回放|重播|录播|录像|切片|精彩集锦|直播录屏|回看/i.test(title);
+    const live = !replay && /直播|直播间|正在直播|直播中|live\s*(?:room|stream|now)?\b|on\s*air/i.test(haystack);
+    if (live) return 'live';
+    if (this.nowPlayingLooksLikeSong(now) || recognizedSong) return 'song';
+    return 'video';
+  }
+
   private async findNowPlayingLyrics(
     now: NowPlaying,
   ): Promise<{ song: SongInfo; lyric: LyricData } | null> {
@@ -1072,15 +1090,29 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       throw new Error(`读取当前播放失败：${error instanceof Error ? error.message : String(error)}`);
     }
     if (!now) return '现在没有检测到正在播放的音乐或视频。';
+    const kind = this.nowPlayingKind(now);
+    const kindLabel =
+      kind === 'live'
+        ? '媒体类型：直播（实时进行中，不是录播视频）'
+        : kind === 'song'
+          ? '媒体类型：音乐'
+          : '媒体类型：视频（录播或短视频，不是直播）';
     const lines = [
       `${this.mediaStatusLabel(now.status)}：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
+      kindLabel,
       `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
     ];
     if (includeLyric) {
       if (!this.nowPlayingLooksLikeSong(now)) {
-        lines.push(
-          '这看起来是视频或页面（没有可匹配的歌手），没有对应歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。如果用户问正在放什么歌，可以用 action=recognize 直接听系统声音识曲（Shazam）。',
-        );
+        if (kind === 'live') {
+          lines.push(
+            '这是直播：画面和声音是实时发生的，不是录播视频。别猜「接下来剧情会怎样」，也别提快进、换下一集或切换视频；想看画面/弹幕可以用 concierge_look。如果用户问正在放什么歌，可以用 action=recognize 听系统声音识曲（Shazam）。',
+          );
+        } else {
+          lines.push(
+            '这是视频（录播或短视频，不是直播），没有可匹配的歌手和歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。如果用户问正在放什么歌，可以用 action=recognize 直接听系统声音识曲（Shazam）。',
+          );
+        }
       } else {
         const found = await this.findNowPlayingLyrics(now);
         if (found?.lyric) {
@@ -1391,6 +1423,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastRecognizedSong = null;
       }
       const songLike = looksLikeSong || Boolean(recognizedSong);
+      const mediaKind = this.nowPlayingKind(now, recognizedSong);
+      const kindLine =
+        mediaKind === 'live'
+          ? '媒体类型：直播（实时进行中，不是录播视频）'
+          : mediaKind === 'song'
+            ? '媒体类型：音乐'
+            : '媒体类型：视频（录播或短视频，不是直播）';
       const effectiveNow: NowPlaying = recognizedSong
         ? { ...now, title: recognizedSong.title, artist: recognizedSong.artist, album: '', positionSeconds: 0 }
         : now;
@@ -1421,7 +1460,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               bytes: frame.bytes,
               mime: 'image/jpeg',
               name: 'concierge-media-screen.jpg',
-              fallbackText: '当前屏幕截图：正在播放的视频画面（可能包含字幕和弹幕）。',
+              fallbackText: '当前屏幕截图：正在播放的视频或直播画面（可能包含字幕和弹幕）。',
             }];
             screenshotTaken = true;
           }
@@ -1429,16 +1468,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // Screen capture is best-effort; fall back to the text/lyric context.
         }
       }
+      const liveVideoPrompt =
+        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起看直播：聊此刻看到/听到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+      const recordedVideoPrompt =
+        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起看视频：说自己的第一反应、感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+      const liveOrVideo = mediaKind === 'live' ? '直播（实时进行中，不是录播视频）' : '视频（录播或短视频，不是直播）';
       const prompt = videoLike
         ? screenshotTaken
-          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起边刷边聊：只说自己的第一反应、感觉、联想或一个小吐槽（十几到几十个字），偶尔带一个你真的注意到的小细节就好。别当直播解说：不要描述画面、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普、每次都以问句结尾；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
-          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。'
+          ? mediaKind === 'live'
+            ? liveVideoPrompt
+            : recordedVideoPrompt
+          : `没附上可用截图，别假装看见；可以想一下，需要就查一查；这是${liveOrVideo}；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。`
         : recognizedSong
-          ? '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
+          ? mediaKind === 'live'
+            ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
+            : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
           : '可以想一下，需要就查一查；同一条回复里先 pet_say 随口接一两句、再 end_turn 收尾：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽，想接就接半句歌词；别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
+        kindLine,
         recognizedSong
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
@@ -1465,6 +1514,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               album: now.album,
               positionSeconds: now.positionSeconds,
               screenshot: screenshotTaken,
+              kind: mediaKind,
               ...(recognizedSong
                 ? { recognized: { title: recognizedSong.title, artist: recognizedSong.artist, provider: recognizedSong.provider } }
                 : {}),
