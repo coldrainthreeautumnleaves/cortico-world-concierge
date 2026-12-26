@@ -56,7 +56,7 @@ describe('Concierge World', () => {
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'companion', 'system']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 

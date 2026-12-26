@@ -105,9 +105,9 @@ const ZH = {
   companionControlLabel: '操控鼠标键盘',
   companionControlDesc: 'Coo 可以移动、点击、拖拽鼠标，滚动，打字，按快捷键。',
   systemTitle: '系统',
-  systemSub: '系统级文件操作、卸载应用和清理。默认关闭，开启需要你通过红色确认弹窗确认。',
+  systemSub: '陪看能力与系统级操作的开关。系统级操作默认关闭，开启需要你通过红色确认弹窗确认。',
   systemSwitchesTitle: '开关',
-  systemSwitchesDesc: '系统级操作默认关闭；开启前会让你确认风险。',
+  systemSwitchesDesc: '陪看能力按需开关；系统级操作默认关闭，开启前会让你确认风险。',
   systemAdminLabel: '系统级操作',
   systemAdminDesc: '开启后，Coo 在会话里可以使用 concierge_system：修改/移动/删除文件、卸载应用、清理临时文件。关闭时一律拒绝。',
   systemRiskTitle: '高风险操作',
@@ -226,9 +226,9 @@ const EN = {
   companionControlLabel: 'Control mouse and keyboard',
   companionControlDesc: 'Coo can move, click and drag the mouse, scroll, type and press shortcuts.',
   systemTitle: 'System',
-  systemSub: 'System-level file operations, app uninstalls and cleanup. Off by default; turning it on requires your confirmation in a red warning dialog.',
+  systemSub: 'Switches for companion viewing and system-level operations. System-level operations are off by default and require confirmation in a red warning dialog.',
   systemSwitchesTitle: 'Switches',
-  systemSwitchesDesc: 'System-level operations are off by default; you confirm the risk before enabling them.',
+  systemSwitchesDesc: 'Companion abilities can be toggled as needed; system-level operations are off by default and ask you to confirm the risk.',
   systemAdminLabel: 'System-level operations',
   systemAdminDesc: 'When on, Coo can use concierge_system in the conversation: edit/move/delete files, uninstall apps and clean temporary files. When off, everything is refused.',
   systemRiskTitle: 'High-risk operations',
@@ -1239,6 +1239,24 @@ function mountSystem(ctx) {
   head.append(badge, heading);
 
   const list = node('div', 'concierge-switch-list');
+  const companionRows = [
+    { key: 'companionScreen', label: S.companionScreenLabel, desc: S.companionScreenDesc },
+    { key: 'companionMedia', label: S.companionMediaLabel, desc: S.companionMediaDesc },
+    { key: 'companionFiles', label: S.companionFilesLabel, desc: S.companionFilesDesc },
+    { key: 'companionControl', label: S.companionControlLabel, desc: S.companionControlDesc },
+  ];
+  const companionBoxes = {};
+  for (const item of companionRows) {
+    const itemRow = node('div', 'concierge-switch-row');
+    const itemBox = ui.checkbox(item.label, {
+      checked: false,
+      onChange: (checked) => void saveCompanionSwitch(item.key, checked),
+    });
+    itemBox.el.classList.add('concierge-check');
+    companionBoxes[item.key] = itemBox;
+    itemRow.append(itemBox.el, node('p', 'concierge-switch-desc', item.desc));
+    list.append(itemRow);
+  }
   const row = node('div', 'concierge-switch-row');
   const systemBox = ui.checkbox(S.systemAdminLabel, {
     checked: false,
@@ -1304,6 +1322,9 @@ function mountSystem(ctx) {
 
   function renderSwitch() {
     systemBox.setChecked(Boolean(state.settings?.systemAdmin));
+    for (const item of companionRows) {
+      companionBoxes[item.key].setChecked(Boolean(state.settings?.[item.key]));
+    }
   }
 
   function openConfirm() {
@@ -1334,6 +1355,17 @@ function mountSystem(ctx) {
     }
   }
 
+  async function saveCompanionSwitch(key, checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ [key]: checked }]);
+      renderSwitch();
+      setStatus('');
+    } catch (error) {
+      renderSwitch();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
   async function load() {
     try {
       state = await ctx.invoke('load');
@@ -1349,7 +1381,6 @@ function mountSystem(ctx) {
 export default {
   panels: {
     notebook: { mount: mountNotebook },
-    companion: { mount: mountCompanion },
     system: { mount: mountSystem },
   },
 };

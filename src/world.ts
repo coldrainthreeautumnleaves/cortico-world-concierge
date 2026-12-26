@@ -308,18 +308,11 @@ export class ConciergeWorld implements World {
           description: zh ? '一份全局记忆，一个知识库。' : 'One shared memory and one knowledge base.',
         },
         {
-          id: COMPANION_PANEL_ID,
-          title: zh ? '陪看' : 'Together',
-          description: zh
-            ? '打开或关闭陪看能力的开关；在会话里让 Coo 使用它们。'
-            : 'Switches for companion abilities; ask Coo to use them in the conversation.',
-        },
-        {
           id: SYSTEM_PANEL_ID,
           title: zh ? '系统' : 'System',
           description: zh
-            ? '系统级操作开关：修改/移动/删除文件、卸载应用、清理临时文件。默认关闭，开启需红色确认。'
-            : 'Switches for system-level operations: edit/move/delete files, uninstall apps and clean temp files. Off by default; enabling requires red confirmation.',
+            ? '陪看与系统级操作开关：看屏幕/图片视频/本地文件、操控鼠标键盘，以及修改/移动/删除文件、卸载应用、清理。高风险操作默认关闭，开启需红色确认。'
+            : 'Switches for companion viewing and system-level operations: screen/images/videos/files, mouse and keyboard, plus editing/moving/deleting files, uninstalling apps and cleanup. High-risk operations are off by default and require red confirmation.',
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
