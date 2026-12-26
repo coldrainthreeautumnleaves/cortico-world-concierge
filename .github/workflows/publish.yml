@@ -1,0 +1,112 @@
+name: publish
+
+# Publishes to npm through Trusted Publishing (OIDC), so no npm token is stored.
+# One-time setup on npmjs.com for cortico-world-concierge -> Trusted Publisher:
+#   Provider: GitHub Actions
+#   Repository owner: coldrainthreeautumnleaves
+#   Repository name: cortico-world-concierge
+#   Workflow filename: publish.yml
+#   Environment: (leave empty)
+#
+# Pushing a tag v<version> publishes that tag. The workflow can also be run
+# by hand from the Actions tab; it publishes the version in package.json.
+#
+# Keep this file pure ASCII: it is parsed as YAML before anything else runs.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: 'publish-${{ github.ref_name }}'
+  cancel-in-progress: false
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Do not pass registry-url here: setup-node would write a placeholder
+      # token into .npmrc and npm would skip the OIDC exchange.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # npm 11.5.1 is the pinned version that speaks OIDC reliably.
+      - name: Install npm with OIDC support
+        run: npm install -g npm@11.5.1
+
+      - name: Point npm at the public registry
+        run: npm config set registry https://registry.npmjs.org/
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test and typecheck
+        run: |
+          npm test
+          npm run typecheck
+
+      # A tag push must agree with package.json, so a wrong tag never publishes.
+      - name: Verify the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "package.json = $pkg"
+          echo "tag          = $tag"
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error::version mismatch: package.json is $pkg, tag is $tag"
+            exit 1
+          fi
+
+      # OIDC only kicks in when npm finds no stored credential at all.
+      - name: Clear any stored credentials
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NODE_AUTH_TOKEN=" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN=" >> "$GITHUB_ENV"
+          fi
+          for f in "$HOME/.npmrc" "${RUNNER_TEMP:-/tmp}/.npmrc" "$PWD/.npmrc"; do
+            if [ -f "$f" ]; then
+              grep -v -E '^[[:space:]]*(_authToken|_auth|//registry[^:]*:_authToken)' "$f" > "$f.clean" || true
+              mv "$f.clean" "$f"
+            fi
+          done
+          npm config set registry https://registry.npmjs.org/
+
+      # A tag push and a manual dispatch can race for the same version.
+      # The per-version tarball URL is a fresh path: 200 means it is already up.
+      - name: Skip when this version is already on npm
+        id: exists
+        run: |
+          pkg=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          base="${pkg##*/}"
+          if npm view "$pkg@$version" version >/dev/null 2>&1 \
+            || curl -fsSI "https://registry.npmjs.org/${pkg}/-/${base}-${version}.tgz" >/dev/null 2>&1; then
+            echo "::notice::$pkg@$version is already on npm; nothing to publish"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # --provenance is required for OIDC: without it the exchange is skipped.
+      - name: Publish to npm
+        if: steps.exists.outputs.skip != 'true'
+        run: npm publish --access public --provenance
+
+      - name: Show provenance
+        if: success() && steps.exists.outputs.skip != 'true'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "published $(node -p "require('./package.json').name")@$version"
+          npm view "$(node -p "require('./package.json').name")@$version" dist.integrity || true
