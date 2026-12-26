@@ -912,6 +912,24 @@ function mountNotebook(ctx) {
     }
   }
 
+  ctx.stream({
+    message(text) {
+      let message;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (!message || message.type !== 'state' || !message.state) return;
+      state = message.state;
+      if (editingMemoryId) {
+        if (!state.memories.some((memory) => memory.id === editingMemoryId)) editingMemoryId = null;
+        else return;
+      }
+      afterStateChange();
+    },
+  });
+
   render();
   void load();
 }

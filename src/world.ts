@@ -1,7 +1,7 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
 import { fileURLToPath } from 'node:url';
 import type { Language } from 'cortico/core/language.ts';
-import type { ToolDef, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
+import type { ToolDef, World, WorldHost, WorldStreamSocket, WorldWebUiDecl } from 'cortico/core/types.ts';
 import {
   ConciergeStore,
   DOC_CONTENT_MAX_CHARS,
@@ -103,6 +103,8 @@ export class ConciergeWorld implements World {
   /** 自动回忆 / 自动记忆各自处理到的最新用户消息 cursor。 */
   private lastRecallCursor = -1;
   private lastMemoryCursor = -1;
+  /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
+  private readonly streamClients = new Set<WorldStreamSocket>();
 
   constructor(options: ConciergeWorldOptions) {
     this.opts = options;
@@ -131,6 +133,7 @@ export class ConciergeWorld implements World {
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
+      stream: (panel, socket) => this.stream(panel, socket),
       promptDocs: [
         {
           key: 'worlds.concierge.envPrompt',
@@ -152,6 +155,7 @@ export class ConciergeWorld implements World {
           clear: () => {
             this.store.clearMemories();
             this.invalidateIndex();
+            this.broadcastState();
             return zh ? '已清空记忆。' : 'Memories cleared.';
           },
         },
@@ -164,6 +168,7 @@ export class ConciergeWorld implements World {
           clear: () => {
             this.store.clearDocs();
             this.invalidateIndex();
+            this.broadcastState();
             return zh ? '已清空知识库。' : 'Knowledge base cleared.';
           },
         },
@@ -198,6 +203,35 @@ export class ConciergeWorld implements World {
 
   private invalidateIndex(): void {
     this.indexDirty = true;
+  }
+
+  /** 面板推送：连上先发一份当前状态；之后每次写入广播新状态，打开着的面板不用切换页面。 */
+  private stream(panel: string, socket: WorldStreamSocket): void {
+    if (panel !== PANEL_ID) throw new Error(`未知面板：${panel}`);
+    this.streamClients.add(socket);
+    socket.onClose(() => this.streamClients.delete(socket));
+    this.sendState(socket);
+  }
+
+  private sendState(socket: WorldStreamSocket, frame = ''): void {
+    if (!socket.open) return;
+    try {
+      socket.send(frame || JSON.stringify({ type: 'state', state: this.panelState() }));
+    } catch {
+      this.streamClients.delete(socket);
+    }
+  }
+
+  private broadcastState(state?: Record<string, unknown>): void {
+    if (this.streamClients.size === 0) return;
+    const frame = JSON.stringify({ type: 'state', state: state ?? this.panelState() });
+    for (const socket of [...this.streamClients]) this.sendState(socket, frame);
+  }
+
+  private panelStateAndBroadcast(): Record<string, unknown> {
+    const state = this.panelState();
+    this.broadcastState(state);
+    return state;
   }
 
   private ensureIndex(force = false): ConciergeIndex {
@@ -433,7 +467,10 @@ export class ConciergeWorld implements World {
     const candidate = (match[1] ?? '').trim().replace(/^[「“"']+|[」”"']+$/g, '').trim();
     if (candidate.length < 4) return;
     const result = this.store.addMemory(candidate.length > 500 ? candidate.slice(0, 500) : candidate);
-    if (!result.duplicate) this.invalidateIndex();
+    if (!result.duplicate) {
+      this.invalidateIndex();
+      this.broadcastState();
+    }
   }
 
   private searchTool(): ToolDef {
@@ -455,6 +492,7 @@ export class ConciergeWorld implements World {
         const result = this.store.addMemory(args.text);
         if (result.duplicate) return '这条已经记过了，没有重复记。';
         this.invalidateIndex();
+        this.broadcastState();
         return `已记下，现在共有 ${result.count} 条记忆。`;
       },
     };
@@ -467,6 +505,7 @@ export class ConciergeWorld implements World {
         const result = this.store.addDoc(args.title, args.content);
         if (result.duplicate) return `这份内容已经在知识库里了（《${result.item.title}》），没有重复存。`;
         this.invalidateIndex();
+        this.broadcastState();
         return `已存进知识库《${result.item.title}》，现在共有 ${result.count} 篇。`;
       },
     };
@@ -571,19 +610,19 @@ export class ConciergeWorld implements World {
       case 'addMemory':
         this.store.addMemory(arg.text);
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'updateMemory':
         this.store.updateMemory(String(arg.id ?? ''), arg.text);
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'removeMemory':
         this.store.removeMemory(String(arg.id ?? ''));
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'addDoc':
         this.store.addDoc(arg.title, arg.content);
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'getDoc': {
         const doc = this.store.getDoc(String(arg.id ?? ''));
         return { id: doc.id, title: doc.title, content: doc.content, updatedAt: doc.updatedAt };
@@ -591,11 +630,11 @@ export class ConciergeWorld implements World {
       case 'updateDoc':
         this.store.updateDoc(String(arg.id ?? ''), arg.title, arg.content);
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'removeDoc':
         this.store.removeDoc(String(arg.id ?? ''));
         this.invalidateIndex();
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       case 'reindex': {
         this.ensureIndex(true);
         const config = this.embeddingConfig();
@@ -609,13 +648,13 @@ export class ConciergeWorld implements World {
           });
           await this.syncVectorIndex(this.ensureIndex(true));
         }
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       }
       case 'exportData':
         return this.exportState();
       case 'importData': {
         const imported = this.importPayload(arg.payload);
-        return { ...this.panelState(), imported };
+        return { ...this.panelStateAndBroadcast(), imported };
       }
       case 'saveSettings': {
         const embeddingEnabled =
@@ -642,7 +681,7 @@ export class ConciergeWorld implements World {
           }
           this.settings = this.store.readSettings();
         }
-        return this.panelState();
+        return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {
         const url =

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { ToolCallContext } from 'cortico/core/types.ts';
+import type { ToolCallContext, WorldStreamSocket } from 'cortico/core/types.ts';
 import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts';
 import { CONCIERGE } from '../src/definition.ts';
 import type { ConciergeWorld } from '../src/world.ts';
@@ -327,5 +327,73 @@ describe('Concierge World', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('面板推送：连接先收到当前状态，工具/面板/自动记忆写入后即时收到新状态，断开后不再推', async () => {
+    const world = makeWorld();
+    const frames: string[] = [];
+    let onClose: (() => void) | undefined;
+    let alive = true;
+    const socket: WorldStreamSocket = {
+      get open() {
+        return alive;
+      },
+      send(data) {
+        frames.push(data);
+      },
+      close() {
+        alive = false;
+      },
+      onMessage() {},
+      onClose(callback) {
+        onClose = callback;
+      },
+    };
+    const ui = world.webUi('zh');
+    expect(ui.stream).toBeTypeOf('function');
+    ui.stream?.('notebook', socket);
+    expect(frames).toHaveLength(1);
+    const initial = JSON.parse(frames[0]) as { type: string; state: { memories: unknown[] } };
+    expect(initial.type).toBe('state');
+    expect(initial.state.memories).toEqual([]);
+
+    await tool(world, 'concierge_remember').handler({ text: '从聊天写入' }, call);
+    expect(frames).toHaveLength(2);
+    expect((JSON.parse(frames[1]) as { state: { memories: { text: string }[] } }).state.memories[0].text).toBe('从聊天写入');
+
+    await tool(world, 'concierge_add_knowledge').handler({ title: '同步测试', content: '写入的知识资料。' }, call);
+    expect(frames).toHaveLength(3);
+    expect((JSON.parse(frames[2]) as { state: { docs: { title: string }[] } }).state.docs[0].title).toBe('同步测试');
+
+    await invoke(world, 'addMemory', { text: '从面板写入' });
+    expect(frames).toHaveLength(4);
+    expect(
+      (JSON.parse(frames[3]) as { state: { memories: { text: string }[] } }).state.memories.map((entry) => entry.text),
+    ).toContain('从面板写入');
+
+    await invoke(world, 'saveSettings', { autoRecall: false, autoMemory: true });
+    frames.length = 0;
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 1,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：记住：自动写入也要推送',
+      meta: { text: '记住：自动写入也要推送', via: 'chat' },
+    }];
+    await world.start(host);
+    world.onTurnEnded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(frames.length).toBeGreaterThan(0);
+    const last = JSON.parse(frames[frames.length - 1]) as { state: { memories: { text: string }[] } };
+    expect(last.state.memories.map((entry) => entry.text)).toContain('自动写入也要推送');
+
+    const countBeforeClose = frames.length;
+    alive = false;
+    onClose?.();
+    await tool(world, 'concierge_remember').handler({ text: '断开后的写入' }, call);
+    expect(frames).toHaveLength(countBeforeClose);
   });
 });
