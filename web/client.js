@@ -5,10 +5,10 @@
 
 const ZH = {
   heroTitle: '记忆',
-  heroSub: '逐条记住的事，加上一个本地知识库文件；整个 Coo 共用，只存在这台电脑上。',
+  heroSub: '逐条记住的事；索引会自动提取全部记忆生成知识库。整个 Coo 共用，只存在这台电脑上。',
   statMemories: '条记忆',
   statDocs: '知识库字数',
-  searchPlaceholder: '在记忆和知识库里搜一搜…',
+  searchPlaceholder: '在记忆里搜一搜…',
   clear: '清除',
   exportLabel: '导出',
   importLabel: '导入',
@@ -83,7 +83,7 @@ const ZH = {
   noHitDocs: '知识库里没有找到',
   noHitDocsHint: '换个关键词试试。',
   searching: '查找中…',
-  searchSummary: (q, memories, docs) => `搜索「${q}」：记忆 ${memories} 条 · 资料 ${docs} 篇`,
+  searchSummary: (q, memories) => `搜索「${q}」：记忆 ${memories} 条`,
   confirmDelMemory: '删掉这条记忆？',
   confirmDelDoc: '删掉这份资料？',
   confirmDelDocBody: (title) => `《${title}》删掉后就找不回来了。`,
@@ -129,10 +129,10 @@ const ZH = {
 
 const EN = {
   heroTitle: 'Memory',
-  heroSub: 'Facts kept one by one, plus one local knowledge-base file — shared by all of Coo, on this computer only.',
+  heroSub: 'Facts kept one by one; the index builds the knowledge base from all of them. Shared by all of Coo, on this computer only.',
   statMemories: 'memories',
   statDocs: 'knowledge chars',
-  searchPlaceholder: 'Search memories and documents…',
+  searchPlaceholder: 'Search memories…',
   clear: 'Clear',
   exportLabel: 'Export',
   importLabel: 'Import',
@@ -207,7 +207,7 @@ const EN = {
   noHitDocs: 'Nothing found in the knowledge base',
   noHitDocsHint: 'Try another keyword.',
   searching: 'Searching…',
-  searchSummary: (q, memories, docs) => `Search "${q}": ${memories} memories · ${docs} documents`,
+  searchSummary: (q, memories) => `Search "${q}": ${memories} memories`,
   confirmDelMemory: 'Delete this memory?',
   confirmDelDoc: 'Delete this document?',
   confirmDelDocBody: (title) => `"${title}" will be gone for good.`,
@@ -348,7 +348,8 @@ function mountNotebook(ctx) {
   const docStat = node('div', 'concierge-stat');
   const docStatNum = node('span', 'concierge-stat-num', '0');
   docStat.append(docStatNum, node('span', 'concierge-stat-label', S.statDocs));
-  stats.append(memoryStat, docStat);
+  // 界面只统计记忆；知识库是后台派生物，不再单独显示。
+  stats.append(memoryStat);
   heroTop.append(brand, stats);
 
   const searchWrap = node('div', 'concierge-search');
@@ -495,8 +496,9 @@ function mountNotebook(ctx) {
   searchSummary.hidden = true;
   const status = ui.msgline('');
 
-  // ── 卡片：记忆 + 知识库 ───────────────────────────────────────────────────
+  // ── 卡片：只显示记忆；知识库只作为后台索引派生文件，不在界面展示 ─────────────
   const grid = node('div', 'concierge-grid');
+  grid.classList.add('concierge-grid-single');
 
   const memoryCard = node('section', 'concierge-card concierge-memory');
   const memoryHead = node('div', 'concierge-card-head');
@@ -555,7 +557,8 @@ function mountNotebook(ctx) {
   docList.hidden = true;
   knowledgeCard.append(knowledgeHead, knowledgeEditor, docList);
 
-  grid.append(memoryCard, knowledgeCard);
+  // knowledgeCard 保留在内存里供旧代码引用，但不挂进页面，界面只显示记忆。
+  grid.append(memoryCard);
   const memoryList = memoryCard.querySelector('.concierge-list');
 
   // ── 资料编辑视图 ─────────────────────────────────────────────────────────

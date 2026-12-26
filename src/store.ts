@@ -23,6 +23,7 @@ export const DOC_TITLE_MAX_CHARS = 120;
 export const DOC_CONTENT_MAX_CHARS = 200_000;
 export const KNOWLEDGE_FILE_MAX_CHARS = 500_000;
 export const KNOWLEDGE_DOC_ID = 'knowledge-file';
+export const KNOWLEDGE_DERIVED_MARKER = '<!-- generated-from-memories -->';
 
 function readList<T>(file: string): T[] {
   try {
@@ -54,6 +55,29 @@ function cleanMemoryText(value: unknown): string {
   if (!text) throw new Error('记忆内容不能为空。');
   if (Array.from(text).length > MEMORY_MAX_CHARS) throw new Error(`一条记忆最多 ${MEMORY_MAX_CHARS} 个字。`);
   return text;
+}
+
+/** 把一份长资料按段落/句子切成若干条可存进记忆的片段，每条不超过记忆上限。 */
+export function splitForMemory(value: unknown): string[] {
+  let rest = String(value ?? '').replace(/\r\n/g, '\n').trim();
+  if (!rest) return [];
+  const limit = MEMORY_MAX_CHARS - 100;
+  const chunks: string[] = [];
+  while (Array.from(rest).length > limit) {
+    const chars = Array.from(rest);
+    const head = chars.slice(0, limit).join('');
+    let cut = -1;
+    for (const sep of ['\n\n', '\n', '。', '！', '？', '；', '. ', '; ']) {
+      const at = head.lastIndexOf(sep);
+      if (at > 0) cut = Math.max(cut, at + sep.length);
+    }
+    if (cut < Math.floor(limit / 2)) cut = limit;
+    const chunk = chars.slice(0, cut).join('').trim();
+    if (chunk) chunks.push(chunk);
+    rest = chars.slice(cut).join('').trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
 }
 
 function cleanDocContent(value: unknown): string {
@@ -136,6 +160,7 @@ export class ConciergeStore {
     this.settingsFile = join(dataDir, 'concierge-settings.json');
     this.vectorsFile = join(dataDir, 'concierge-vectors.json');
     this.migrateLegacyKnowledge();
+    this.migrateKnowledgeToMemories();
   }
 
   /** 旧版多篇资料 JSON 一次性拼成单个 Markdown 文件；旧文件留着当备份，不删。 */
@@ -149,6 +174,46 @@ export class ConciergeStore {
     } catch {
       // Keep the legacy JSON intact if it cannot be read; the file editor starts empty.
     }
+  }
+
+  /**
+   * 0.8.0 的知识库还是手写文件；0.9.0 起知识库完全由记忆自动生成。
+   * 第一次启动时把旧知识库内容转成记忆条目，避免升级丢内容；之后由索引覆盖成派生文件。
+   */
+  private migrateKnowledgeToMemories(): void {
+    if (!existsSync(this.knowledgeFile)) return;
+    let content: string;
+    try {
+      content = this.readKnowledgeContent();
+    } catch {
+      return;
+    }
+    if (!content.trim() || content.includes(KNOWLEDGE_DERIVED_MARKER)) return;
+    const list = this.listMemories();
+    const seen = new Set(list.map((entry) => entry.text));
+    for (const section of content.split(/\n\n---\n\n/)) {
+      const cleaned = section.replace(/^#{1,6}\s*/gm, '').trim();
+      if (!cleaned) continue;
+      for (const chunk of splitForMemory(cleaned)) {
+        if (seen.has(chunk)) continue;
+        const now = new Date().toISOString();
+        list.push({ id: randomUUID(), text: chunk, createdAt: now, updatedAt: now });
+        seen.add(chunk);
+      }
+    }
+    if (list.length > 0) writeList(this.memoryFile, list);
+    this.syncKnowledgeFromMemories(list);
+  }
+
+  /** 知识库是记忆的派生物：整个文件从当前全部记忆重新生成，一条记忆一个带 id 的段落。 */
+  syncKnowledgeFromMemories(memories: MemoryEntry[] = this.listMemories()): void {
+    const header = `# 记忆知识库\n\n${KNOWLEDGE_DERIVED_MARKER}\n`;
+    if (memories.length === 0) {
+      this.writeKnowledgeContent('');
+      return;
+    }
+    const sections = memories.map((entry) => `<!-- memory:${entry.id} -->\n${entry.text}`);
+    this.writeKnowledgeContent(`${header}\n${sections.join('\n\n')}\n`);
   }
 
   private readKnowledgeContent(): string {
@@ -200,7 +265,7 @@ export class ConciergeStore {
     } catch {
       // keep the fallback timestamp
     }
-    return [{ id: KNOWLEDGE_DOC_ID, title: '知识库文件', content, createdAt: updatedAt, updatedAt }];
+    return [{ id: KNOWLEDGE_DOC_ID, title: '记忆知识库', content, createdAt: updatedAt, updatedAt }];
   }
 
   addMemory(value: unknown): AddResult<MemoryEntry> {

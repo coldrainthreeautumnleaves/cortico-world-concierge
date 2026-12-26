@@ -232,6 +232,10 @@
   align-items: stretch;
 }
 
+.concierge-panel .concierge-grid.concierge-grid-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 1080px) {
   .concierge-panel .concierge-grid {
     grid-template-columns: minmax(0, 1fr);

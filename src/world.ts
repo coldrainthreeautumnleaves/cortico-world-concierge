@@ -24,6 +24,7 @@ import {
   DOC_CONTENT_MAX_CHARS,
   DOC_TITLE_MAX_CHARS,
   MEMORY_MAX_CHARS,
+  splitForMemory,
   type ConciergeSettings,
   type VectorIndexData,
 } from './store.ts';
@@ -106,7 +107,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_add_knowledge',
     description:
-      '把一份完整资料追加到用户的记忆里——知识库现在是一个本地文件，所有资料都写进同一个文件。内容要整份给出，不要先摘要；title 可选，给了会加个小标题。',
+      '把一份完整资料存进用户的记忆（知识库由全部记忆自动索引生成，不单独存资料）。内容要整份给出，不要先摘要；太长会按段落拆成多条记忆；title 可选，会作为第一条的开头。',
     tags: ['write'],
     parameters: {
       type: 'object',
@@ -314,8 +315,8 @@ export class ConciergeWorld implements World {
           id: PANEL_ID,
           title: zh ? '记忆' : 'Memory',
           description: zh
-            ? '一份全局记忆：逐条记住的事 + 一个本地知识库文件。'
-            : 'One shared memory: per-entry facts and a single local knowledge file.',
+            ? '一份全局记忆：逐条记住的事；知识库由索引自动从全部记忆生成。'
+            : 'One shared memory: per-entry facts; the knowledge base is derived from all memories by the index.',
         },
         {
           id: SYSTEM_PANEL_ID,
@@ -332,8 +333,8 @@ export class ConciergeWorld implements World {
           key: 'worlds.concierge.envPrompt',
           title: zh ? 'Concierge · 环境提示词' : 'Concierge · Environment prompt',
           description: zh
-            ? '告诉 Coo 什么时候查、什么时候记、什么时候存资料。'
-            : 'Tells Coo when to search, remember, or add a document.',
+            ? '告诉 Coo 什么时候查、什么时候记、什么时候把资料存成记忆。'
+            : 'Tells Coo when to search, remember, or save a document as memory.',
           path: ENV_PROMPT_FILE,
           role: 'envPrompt',
         },
@@ -351,20 +352,6 @@ export class ConciergeWorld implements World {
             this.scheduleAutoIndex();
             this.broadcastState();
             return zh ? '已清空记忆。' : 'Memories cleared.';
-          },
-        },
-        {
-          key: 'concierge-knowledge',
-          label: zh ? '知识库' : 'Knowledge base',
-          kind: 'disk',
-          location: this.store.knowledgeFile,
-          stat: () => (zh ? `${this.store.listDocs().length} 篇` : `${this.store.listDocs().length} documents`),
-          clear: () => {
-            this.store.clearDocs();
-            this.invalidateIndex();
-            this.scheduleAutoIndex();
-            this.broadcastState();
-            return zh ? '已清空知识库。' : 'Knowledge base cleared.';
           },
         },
       ],
@@ -553,7 +540,10 @@ export class ConciergeWorld implements World {
 
   private ensureIndex(force = false): ConciergeIndex {
     if (!force && !this.indexDirty && this.index) return this.index;
-    const index = buildIndex(this.store.listMemories(), this.store.listDocs());
+    const memories = this.store.listMemories();
+    // 知识库不是独立数据：每次重建索引时都从全部记忆重新生成单文件，删除/修改也会同步。
+    this.store.syncKnowledgeFromMemories(memories);
+    const index = buildIndex(memories, []);
     this.index = index;
     this.indexDirty = false;
     try {
@@ -858,12 +848,38 @@ export class ConciergeWorld implements World {
     return {
       ...CONCIERGE_TOOL_DECLS[2],
       handler: async (args) => {
-        const result = this.store.addDoc(args.title, args.content);
-        if (result.duplicate) return '这份内容已经在知识库文件里了，没有重复存。';
+        const title = String(args.title ?? '').replace(/\s+/g, ' ').trim().slice(0, DOC_TITLE_MAX_CHARS);
+        const chunks = splitForMemory(args.content);
+        if (chunks.length === 0) throw new Error('资料正文不能为空。');
+        let added = 0;
+        let duplicate = 0;
+        const existing = this.store.listMemories().map((entry) => entry.text);
+        chunks.forEach((chunk, position) => {
+          const text = position === 0 && title ? `${title}\n${chunk}` : chunk;
+          // 同一份内容换了个标题再存也算重复，不因为标题前缀不同就多记一条。
+          const alreadyStored =
+            existing.includes(text) ||
+            existing.includes(chunk) ||
+            existing.some((one) => one.endsWith(`\n${chunk}`));
+          if (alreadyStored) {
+            duplicate += 1;
+            return;
+          }
+          const result = this.store.addMemory(text);
+          if (result.duplicate) {
+            duplicate += 1;
+          } else {
+            added += 1;
+            existing.push(text);
+          }
+        });
+        if (added === 0) return '这份内容已经在记忆里了，没有重复存。';
         this.invalidateIndex();
         this.scheduleAutoIndex();
         this.broadcastState();
-        return `已追加到知识库文件（${result.item.title}）。`;
+        return duplicate > 0
+          ? `已存入记忆 ${added} 条（另有 ${duplicate} 条重复，已跳过）；知识库会自动索引。`
+          : `已存入记忆 ${added} 条；知识库会自动索引。`;
       },
     };
   }
@@ -1315,9 +1331,8 @@ export class ConciergeWorld implements World {
       version: 1,
       exportedAt: new Date().toISOString(),
       memories: this.store.listMemories().map(({ text, createdAt, updatedAt }) => ({ text, createdAt, updatedAt })),
-      docs: this.store
-        .listDocs()
-        .map(({ title, content, createdAt, updatedAt }) => ({ title, content, createdAt, updatedAt })),
+      // 知识库是从记忆自动生成的，不再单独备份/恢复；旧版导出里的 docs 会在导入时转成记忆。
+      docs: [],
     };
   }
 
@@ -1345,9 +1360,20 @@ export class ConciergeWorld implements World {
     for (const item of payload.docs) {
       try {
         const entry = recordOf(item);
-        const result = this.store.addDoc(entry.title, entry.content);
-        if (result.duplicate) skipped += 1;
-        else docs += 1;
+        const rawContent = typeof entry === 'string' ? entry : entry.content;
+        const title = typeof entry === 'object' && entry !== null && typeof entry.title === 'string'
+          ? entry.title.replace(/\s+/g, ' ').trim().slice(0, DOC_TITLE_MAX_CHARS)
+          : '';
+        const chunks = splitForMemory(rawContent);
+        if (chunks.length === 0) {
+          skipped += 1;
+          continue;
+        }
+        for (const [position, chunk] of chunks.entries()) {
+          const result = this.store.addMemory(position === 0 && title ? `${title}\n${chunk}` : chunk);
+          if (result.duplicate) skipped += 1;
+          else memories += 1;
+        }
       } catch {
         skipped += 1;
       }

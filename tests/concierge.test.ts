@@ -88,8 +88,7 @@ describe('Concierge World', () => {
     const add = tool(world, 'concierge_add_knowledge');
     const content = '手冲咖啡建议水温在 90 度左右，粉水比 1:15。\n\n注水要慢一点。';
     const first = await add.handler({ content }, call);
-    expect(first).toContain('已追加到知识库文件');
-    expect(first).toContain('手冲咖啡建议水温在 90 度左右');
+    expect(first).toContain('已存入记忆 1 条');
     const dup = await add.handler({ title: '另一个标题', content }, call);
     expect(dup).toContain('没有重复存');
 
@@ -127,31 +126,38 @@ describe('Concierge World', () => {
     expect(state.memories).toEqual([]);
   });
 
-  it('面板：知识库是一个本地 Markdown 文件，可保存、修改、搜索和清空', async () => {
+  it('面板：记忆变更自动生成派生知识库文件；删除只移除被删记忆对应的段落', async () => {
     const world = makeWorld();
-    let state = await invoke(world, 'addDoc', { content: '第一行\n第二行内容' });
+    let state = await invoke(world, 'addMemory', { text: '第一段内容，独特词：鲸落' });
+    const firstId = state.memories[0].id as string;
+    state = await invoke(world, 'addMemory', { text: '第二段内容，独特词：雪豹' });
+    const secondId = state.memories.find((entry: { text: string }) => entry.text.includes('雪豹'))?.id as string;
+    expect(state.memories).toHaveLength(2);
     expect(state.docs).toHaveLength(1);
-    expect(state.docs[0].title).toBe('知识库文件');
+    expect(state.docs[0].title).toBe('记忆知识库');
     expect(state.knowledgeFile.path.endsWith('concierge-knowledge.md')).toBe(true);
-    expect(state.knowledgeFile.content).toContain('第一行');
-    const id = state.docs[0].id as string;
-
-    let doc = await invoke(world, 'getDoc', { id });
-    expect(doc.content).toContain('第二行内容');
-
-    state = await invoke(world, 'updateDoc', { id, title: '新标题', content: '改过了，含独特词：鲸落' });
-    doc = await invoke(world, 'getDoc', { id });
-    expect(doc.content).toContain('鲸落');
+    expect(state.knowledgeFile.content).toContain(`<!-- memory:${firstId} -->`);
+    expect(state.knowledgeFile.content).toContain(`<!-- memory:${secondId} -->`);
+    expect(state.knowledgeFile.content).toContain('第一段内容');
+    expect(state.knowledgeFile.content).toContain('第二段内容');
 
     const hits = await invoke(world, 'search', { query: '鲸落' });
-    expect(hits.docs).toHaveLength(1);
-    expect(hits.docs[0].snippet).toContain('鲸落');
+    expect(hits.memories).toHaveLength(1);
+    expect(hits.memories[0].text).toContain('鲸落');
+    expect(hits.docs).toEqual([]);
 
-    state = await invoke(world, 'saveKnowledgeFile', { content: '整份文件手改\n第二段' });
-    expect(state.knowledgeFile.content).toBe('整份文件手改\n第二段');
-    expect(state.knowledgeFile.chars).toBe(Array.from('整份文件手改\n第二段').length);
+    // 删掉第一条记忆：知识库里只少了那一条对应的段落，另一条还在。
+    state = await invoke(world, 'removeMemory', { id: firstId });
+    expect(state.memories).toHaveLength(1);
+    expect(state.knowledgeFile.content).not.toContain('第一段内容');
+    expect(state.knowledgeFile.content).not.toContain(`<!-- memory:${firstId} -->`);
+    expect(state.knowledgeFile.content).toContain('第二段内容');
+    expect(state.knowledgeFile.content).toContain(`<!-- memory:${secondId} -->`);
+    const onDisk = readFileSync(state.knowledgeFile.path, 'utf8');
+    expect(onDisk).toBe(state.knowledgeFile.content);
 
-    state = await invoke(world, 'removeDoc', { id });
+    state = await invoke(world, 'removeMemory', { id: secondId });
+    expect(state.memories).toEqual([]);
     expect(state.docs).toEqual([]);
     expect(state.knowledgeFile.content).toBe('');
   });
@@ -171,12 +177,51 @@ describe('Concierge World', () => {
     const world = makeWorld();
     const state = await invoke(world, 'load');
     expect(state.docs).toHaveLength(1);
+    expect(state.memories).toHaveLength(2);
+    expect(state.memories.map((entry: { text: string }) => entry.text).join('\n')).toContain('旧条目一');
+    expect(state.memories.map((entry: { text: string }) => entry.text).join('\n')).toContain('旧内容一');
+    expect(state.memories.map((entry: { text: string }) => entry.text).join('\n')).toContain('旧内容二');
     expect(state.knowledgeFile.path.endsWith('concierge-knowledge.md')).toBe(true);
+    expect(state.knowledgeFile.content).toContain('generated-from-memories');
     expect(state.knowledgeFile.content).toContain('旧条目一');
     expect(state.knowledgeFile.content).toContain('旧内容一');
     expect(state.knowledgeFile.content).toContain('旧内容二');
-    expect(state.knowledgeFile.content).toContain('---');
+    expect(state.knowledgeFile.content).not.toContain('---');
     expect(readFileSync(legacyPath, 'utf8')).toContain('旧内容一');
+  });
+
+  it('0.8.0 的单文件知识库在升级时转成记忆，之后知识库变成自动派生文件', async () => {
+    const dataDir = join(scratchDir, 'deployment', 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const oldFile = join(dataDir, 'concierge-knowledge.md');
+    writeFileSync(oldFile, '## 旧标题\n旧文件里的正文内容。\n', 'utf8');
+    const world = makeWorld();
+    const state = await invoke(world, 'load');
+    expect(state.memories).toHaveLength(1);
+    expect(state.memories[0].text).toContain('旧标题');
+    expect(state.memories[0].text).toContain('旧文件里的正文内容');
+    expect(state.knowledgeFile.content).toContain('generated-from-memories');
+    expect(state.knowledgeFile.content).toContain('旧文件里的正文内容');
+
+    const again = makeWorld();
+    const secondState = await invoke(again, 'load');
+    expect(secondState.memories).toHaveLength(1);
+  });
+
+  it('旧版导出里的 docs 会在导入时转成记忆', async () => {
+    const world = makeWorld();
+    const state = await invoke(world, 'importData', {
+      payload: {
+        format: 'concierge-export',
+        version: 1,
+        memories: [],
+        docs: [{ title: '旧资料', content: '旧资料正文。' }],
+      },
+    });
+    expect(state.imported).toEqual({ memories: 1, docs: 0, skipped: 0 });
+    expect(state.memories[0].text).toContain('旧资料');
+    expect(state.memories[0].text).toContain('旧资料正文');
+    expect(state.knowledgeFile.content).toContain('旧资料正文');
   });
 
   it('新建实例后数据还在（本地持久化）', async () => {
@@ -222,19 +267,22 @@ describe('Concierge World', () => {
     expect(pkg.cortico.locales?.zh?.description).toContain('聚合工具箱');
   });
 
-  it('知识库按段落切块进索引，可重建，结果带命中的段落', async () => {
+  it('全部记忆都进索引；知识库是派生文件，不再单独当作文档切块', async () => {
     const world = makeWorld();
     const body = `${'第一段'.repeat(60)}\n\n雪豹住在高山岩石带。\n\n第三段也有内容。`;
     await tool(world, 'concierge_add_knowledge').handler({ title: '动物笔记', content: body }, call);
     let state = await invoke(world, 'load');
-    expect(state.index.chunks).toBeGreaterThanOrEqual(3);
+    expect(state.index.chunks).toBe(0);
     expect(state.index.terms).toBeGreaterThan(0);
+    expect(state.knowledgeFile.content).toContain('雪豹住在高山岩石带');
     const hits = await invoke(world, 'search', { query: '雪豹' });
-    expect(hits.docs).toHaveLength(1);
-    expect(hits.docs[0].snippet).toContain('雪豹');
+    expect(hits.memories).toHaveLength(1);
+    expect(hits.memories[0].text).toContain('雪豹');
+    expect(hits.docs).toEqual([]);
     expect(hits.terms).toContain('雪豹');
     state = await invoke(world, 'reindex');
-    expect(state.index.chunks).toBeGreaterThanOrEqual(3);
+    expect(state.index.chunks).toBe(0);
+    expect(state.knowledgeFile.content).toContain('雪豹住在高山岩石带');
   });
 
   it('导出后再导入：能还原内容，重复导入会跳过', async () => {
@@ -243,22 +291,24 @@ describe('Concierge World', () => {
     await tool(world, 'concierge_add_knowledge').handler({ title: '海边笔记', content: '傍晚的海边有橘子色的天。' }, call);
     const exported = await invoke(world, 'exportData');
     expect(exported.format).toBe('concierge-export');
-    expect(exported.memories).toHaveLength(1);
-    expect(exported.docs).toHaveLength(1);
+    expect(exported.memories).toHaveLength(2);
+    expect(exported.docs).toEqual([]);
 
     let state = await invoke(world, 'load');
-    await invoke(world, 'removeMemory', { id: state.memories[0].id });
-    await invoke(world, 'removeDoc', { id: state.docs[0].id });
+    for (const entry of [...state.memories]) {
+      await invoke(world, 'removeMemory', { id: entry.id });
+    }
+    expect((await invoke(world, 'load')).knowledgeFile.content).toBe('');
     state = await invoke(world, 'importData', { payload: exported });
-    expect(state.imported).toEqual({ memories: 1, docs: 1, skipped: 0 });
-    expect(state.memories[0].text).toBe('我喜欢海边');
-    expect(state.docs[0].title).toBe('知识库文件');
+    expect(state.imported).toEqual({ memories: 2, docs: 0, skipped: 0 });
+    expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('我喜欢海边');
+    expect(state.memories.map((entry: { text: string }) => entry.text).join('\n')).toContain('海边笔记');
     expect(state.knowledgeFile.content).toContain('海边笔记');
     expect(state.knowledgeFile.content).toContain('橘子色');
 
     state = await invoke(world, 'importData', { payload: exported });
     expect(state.imported).toEqual({ memories: 0, docs: 0, skipped: 2 });
-    expect(state.memories).toHaveLength(1);
+    expect(state.memories).toHaveLength(2);
     await expect(invoke(world, 'importData', { payload: { hello: 'world' } })).rejects.toThrow();
   });
 
@@ -399,7 +449,8 @@ describe('Concierge World', () => {
       expect(state.embedding.dim).toBe(3);
 
       const hits = await invoke(world, 'search', { query: '鲸' });
-      expect(hits.docs[0].snippet).toContain('海豚');
+      expect(hits.memories.some((hit: { text: string }) => hit.text.includes('海豚'))).toBe(true);
+      expect(hits.docs).toEqual([]);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
