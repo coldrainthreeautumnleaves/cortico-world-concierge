@@ -1061,8 +1061,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
-  /** 录 8 秒电脑正在播放的声音，用 Shazam 音频指纹识别真实歌名（不依赖播放器标题）。 */
-  private async recognizeSongFromAudio(durationMs = 8_000): Promise<RecognizedSong | null> {
+  /** 录一小段电脑正在播放的声音，用 Shazam 音频指纹识别真实歌名（自动陪聊默认 5 秒，手动识曲 8 秒）。 */
+  private async recognizeSongFromAudio(durationMs = 5_000): Promise<RecognizedSong | null> {
     if (process.platform !== 'win32') return null;
     try {
       const wav = await captureLoopbackWav16k(durationMs);
@@ -1088,7 +1088,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   private async mediaRecognizeSong(): Promise<string> {
-    const found = await this.recognizeSongFromAudio();
+    const found = await this.recognizeSongFromAudio(8_000);
     if (!found) {
       return '没听出来。现在可能是说话、环境声，或者这首歌不在识曲库里；等音乐响一点再让我听一次也可以。';
     }
