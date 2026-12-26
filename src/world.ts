@@ -449,6 +449,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastMediaDuration = 0;
   private lastMediaStatus = '';
   private lastMediaScreenshotAt = 0;
+  /** 最近一次真正推给 Coo 的媒体信息；听声事件会带上它，避免还按上一首/上一个视频接话。 */
+  private recentMediaTitle = '';
+  private recentMediaKind: 'live' | 'video' | 'song' | '' = '';
+  private recentMediaKey = '';
+  private recentMediaAt = 0;
+  private previousMediaTitle = '';
+  private mediaSwitchedAt = 0;
+  /** 已经检测到切换，但当时正在冷却/忙碌没推出去；保留到下一次机会，别让新内容被当成旧的。 */
+  private pendingMediaSwitch = false;
+  /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
+  private mediaSessionPlaying = false;
   private lastRecognizeKey = '';
   private lastRecognizeAt = 0;
   private lastRecognizedSong: RecognizedSong | null = null;
@@ -1397,6 +1408,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return;
       if (!now || !now.title) {
+        this.mediaSessionPlaying = false;
+        this.pendingMediaSwitch = false;
         this.lastMediaKey = '';
         this.lastMediaWasVideo = false;
         this.lastMediaCommentAt = 0;
@@ -1406,10 +1419,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         return;
       }
       if (now.status !== 'Playing') {
-        if (now.status === 'Stopped' || now.status === 'Closed') this.lastMediaKey = '';
+        this.mediaSessionPlaying = false;
+        if (now.status === 'Stopped' || now.status === 'Closed') {
+          this.lastMediaKey = '';
+          this.pendingMediaSwitch = false;
+        }
         this.lastMediaStatus = now.status;
         return;
       }
+      this.mediaSessionPlaying = true;
       const roughKind = this.nowPlayingKind(now);
       const previousPosition = this.lastMediaPosition;
       const previousDuration = this.lastMediaDuration;
@@ -1424,7 +1442,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.lastMediaDuration = now.durationSeconds;
       this.lastMediaStatus = now.status;
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}\u0000${now.appId}`;
-      const isNew = key !== this.lastMediaKey || mediaSwitched;
+      if (mediaSwitched) this.pendingMediaSwitch = true;
+      const contentSwitched = mediaSwitched || this.pendingMediaSwitch;
+      const isNew = key !== this.lastMediaKey || contentSwitched;
       if (mediaSwitched) {
         // Same generic title (e.g. a Douyin feed video) but a new clip/song started within it:
         // treat it as new media and don't reuse the previous recognition result.
@@ -1589,7 +1609,21 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         );
         this.lastCompanionAt = Date.now();
         this.lastCompanionKind = 'media';
+        const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
+        const switchedFromPrevious =
+          this.recentMediaTitle !== '' &&
+          (this.recentMediaKey !== key || contentSwitched || this.recentMediaTitle !== mediaLabel);
+        if (switchedFromPrevious) {
+          this.previousMediaTitle = this.recentMediaTitle;
+          this.mediaSwitchedAt = Date.now();
+          this.recentAudioTexts = [];
+        }
+        this.recentMediaKey = key;
+        this.recentMediaTitle = mediaLabel;
+        this.recentMediaKind = mediaKind;
+        this.recentMediaAt = Date.now();
         this.lastMediaKey = key;
+        this.pendingMediaSwitch = false;
         this.lastMediaWasVideo = videoLike;
         this.lastMediaCommentAt = Date.now();
       } catch {
@@ -1761,7 +1795,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
-          const ok = await speakText(item.text, item.voiceName, item.volume, item.speed);
+          const ok = await speakText(item.text, item.voiceName, item.volume, item.speed, () => {
+            try {
+              this.host?.log?.warn?.('concierge Edge 朗读失败，回退本机语音（音色会不同）', { voice: item.voiceName });
+            } catch {
+              // Logging is best-effort.
+            }
+          });
           if (!ok && this.voicePending.length === 0) {
             try {
               this.host?.log?.warn?.('concierge 朗读失败', { voice: item.voiceName });
@@ -1899,7 +1939,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
+              ...this.heardMediaContextLines(),
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。这是此刻环境里的声音，不一定接着刚才那首歌/那个视频：如果内容和上文接不上，就当作换了新内容直接回应这句，别硬说成还是刚才的，也别把两边的歌词/画面混在一起。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },
@@ -1919,6 +1960,31 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioTask = null;
       }
     })();
+  }
+
+  /** 给听声事件补上当前/刚切换的媒体信息，避免抖音等不报标题时 Coo 还按旧内容接话。 */
+  private heardMediaContextLines(): string[] {
+    const lines: string[] = [];
+    if (this.recentMediaTitle && Date.now() - this.recentMediaAt < 10 * 60_000) {
+      const kind =
+        this.recentMediaKind === 'live'
+          ? '直播'
+          : this.recentMediaKind === 'song'
+            ? '音乐'
+            : this.recentMediaKind === 'video'
+              ? '视频'
+              : '';
+      const stateNote = this.mediaSessionPlaying
+        ? ''
+        : '（现在媒体会话没在播放或没报告标题，可能已经换了别的内容）';
+      lines.push(`最近识别到的媒体：${this.recentMediaTitle}${kind ? `（${kind}）` : ''}${stateNote}`);
+    }
+    if (this.mediaSwitchedAt && Date.now() - this.mediaSwitchedAt < 180_000) {
+      lines.push(
+        `刚刚换过内容${this.previousMediaTitle ? `（之前是：${this.previousMediaTitle}）` : ''}；下面这句听声来自换过之后的内容，不要当成上一首/上一个视频，也不要把两边的歌词和画面接在一起。`,
+      );
+    }
+    return lines;
   }
 
   private captureSpokenMemoryFromTap(event: unknown): void {

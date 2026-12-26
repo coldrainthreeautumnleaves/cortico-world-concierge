@@ -1049,6 +1049,32 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('听声上下文：带出最近媒体和刚切换的提示，避免还按上一首/上一个视频接话', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      recentMediaTitle: string;
+      recentMediaKind: string;
+      recentMediaAt: number;
+      previousMediaTitle: string;
+      mediaSwitchedAt: number;
+      mediaSessionPlaying: boolean;
+      heardMediaContextLines: () => string[];
+    };
+    internals.recentMediaTitle = '抖音-记录美好生活';
+    internals.recentMediaKind = 'video';
+    internals.recentMediaAt = Date.now();
+    internals.previousMediaTitle = '半生雪 — 七叔（叶泽浩）';
+    internals.mediaSwitchedAt = Date.now();
+    internals.mediaSessionPlaying = false;
+    const text = internals.heardMediaContextLines().join('\n');
+    expect(text).toContain('抖音-记录美好生活');
+    expect(text).toContain('（视频）');
+    expect(text).toContain('媒体会话没在播放或没报告标题');
+    expect(text).toContain('刚刚换过内容');
+    expect(text).toContain('半生雪 — 七叔（叶泽浩）');
+    expect(text).toContain('不要当成上一首/上一个视频');
+  });
+
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
     const silent = Buffer.alloc(48_000 * 2 * 2);
     expect(pcmEnergy([silent])).toBe(0);

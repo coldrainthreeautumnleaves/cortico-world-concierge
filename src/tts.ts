@@ -94,13 +94,23 @@ async function speakWithEdge(
     voice,
     lang: 'zh-CN',
     outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-    // Edge 偶尔连接超时/429：6 秒还没开始出声就重试，别让用户等满 20 秒。
-    timeout: 6_000,
+    // Edge 偶尔连接超时/429：5 秒还没开始出声就重试，别让用户等满 20 秒。
+    timeout: 5_000,
     rate: edgeRate(speed),
   };
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  // Edge 在连续使用时会短暂返回 429；隔几百毫秒再连通常就好。
+  // 多次快速重试，避免一遇到 429 就掉到音色完全不同的本机 Huihui 语音。
+  // 总等待仍封顶约 12 秒，不因为重试让用户干等。
+  const retryDelays = [0, 250, 500, 900, 1_400];
+  const edgeStartedAt = Date.now();
+  for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
     if (token !== speechToken) return 'cancelled';
-    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+    if (attempt > 0) {
+      const wait = retryDelays[attempt];
+      if (Date.now() - edgeStartedAt + wait > 13_000) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (token !== speechToken) return 'cancelled';
+    }
     if (token !== speechToken) return 'cancelled';
     let ffplay: ReturnType<typeof spawn> | null = null;
     let iterator: AsyncGenerator<Buffer | unknown> | null = null;
@@ -245,6 +255,7 @@ export async function speakText(
   voiceName = DEFAULT_VOICE,
   volume = 100,
   speed = 1.5,
+  onFallback?: (voiceName: string) => void,
 ): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   const text = cleanSpeechText(raw);
@@ -256,6 +267,11 @@ export async function speakText(
     const outcome = await speakWithEdge(text, voiceName, volume, speed, token);
     if (outcome === 'cancelled' || token !== speechToken) return false;
     if (outcome === 'ok') return true;
+    try {
+      onFallback?.(voiceName);
+    } catch {
+      // Logging must never block speech.
+    }
   }
   return (await speakWithSapi(text, volume, speed, token)) === 'ok';
 }
