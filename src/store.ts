@@ -85,6 +85,8 @@ export interface ConciergeSettings {
   embeddingEnabled: boolean;
   embeddingUrl: string;
   embeddingModel: string;
+  /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
+  companionControl: boolean;
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
@@ -93,6 +95,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   embeddingEnabled: false,
   embeddingUrl: '',
   embeddingModel: '',
+  companionControl: false,
 };
 
 export interface VectorIndexData {
@@ -218,6 +221,7 @@ export class ConciergeStore {
         embeddingEnabled: parsed.embeddingEnabled === true,
         embeddingUrl: typeof parsed.embeddingUrl === 'string' ? parsed.embeddingUrl.trim() : '',
         embeddingModel: typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
+        companionControl: parsed.companionControl === true,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -235,6 +239,7 @@ export class ConciergeStore {
       ...(typeof patch.embeddingEnabled === 'boolean' ? { embeddingEnabled: patch.embeddingEnabled } : {}),
       ...(typeof patch.embeddingUrl === 'string' ? { embeddingUrl: patch.embeddingUrl.trim() } : {}),
       ...(typeof patch.embeddingModel === 'string' ? { embeddingModel: patch.embeddingModel.trim() } : {}),
+      ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;

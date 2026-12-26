@@ -1114,6 +1114,150 @@
   border-top: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 75%, transparent);
 }
 
+/* ── 陪看标签 ─────────────────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-companion-grid {
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 0.95fr);
+}
+
+.concierge-panel .concierge-companion .concierge-card {
+  height: auto;
+  max-height: none;
+  min-height: 548px;
+}
+
+.concierge-panel .concierge-screen-frame {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 360px;
+  overflow: hidden;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--concierge-tone-2) 28%, transparent), transparent 55%),
+    #15161c;
+}
+
+.concierge-panel .concierge-screen-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.concierge-panel .concierge-screen-placeholder {
+  padding: 24px;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.concierge-panel .concierge-companion-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.concierge-panel .concierge-file-stage {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 70%, transparent);
+}
+
+.concierge-panel .concierge-file-img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.concierge-panel .concierge-file-video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: 12px;
+  background: #000;
+}
+
+.concierge-panel .concierge-file-placeholder {
+  padding: 24px;
+  color: var(--ink-dim, #8b8b8f);
+  font-size: 12.5px;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.concierge-panel .concierge-file-name {
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--ink-soft, #5c5c60);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  .concierge-panel .concierge-companion-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── 页签美化（只在这个页面出现时生效）────────────────────────────────────── */
+
+body:has(.concierge-panel) .pagetabs {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  row-gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px 0 2px;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 85%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 66%, transparent);
+}
+
+body:has(.concierge-panel) .pagetabs[data-line]::after {
+  display: none;
+}
+
+body:has(.concierge-panel) .pagetab {
+  padding: 8px 15px;
+  border-radius: 11px;
+  color: var(--ink-soft, #5c5c60);
+  font: 500 13.5px/1.45 var(--sans, inherit);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+body:has(.concierge-panel) .pagetab::after {
+  font: 600 13.5px/1.45 var(--sans, inherit);
+}
+
+body:has(.concierge-panel) .pagetab:hover {
+  color: var(--ink, #1b1a1e);
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 55%, transparent);
+}
+
+body:has(.concierge-panel) .pagetab.active {
+  color: var(--ink, #1b1a1e);
+  font: 600 13.5px/1.45 var(--sans, inherit);
+  background: var(--sheet, #fbfbfb);
+  box-shadow:
+    0 1px 2px rgba(20, 24, 50, 0.08),
+    0 0 0 1px color-mix(in srgb, var(--line, #e3e4e3) 80%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .concierge-panel * {
     transition: none !important;

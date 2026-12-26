@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -47,12 +47,15 @@ describe('Concierge World', () => {
       'concierge_search',
       'concierge_remember',
       'concierge_add_knowledge',
+      'concierge_look',
+      'concierge_files',
+      'concierge_control',
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'companion']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -174,6 +177,9 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_search');
     expect(prompt?.content).toContain('concierge_remember');
     expect(prompt?.content).toContain('concierge_add_knowledge');
+    expect(prompt?.content).toContain('concierge_look');
+    expect(prompt?.content).toContain('concierge_files');
+    expect(prompt?.content).toContain('concierge_control');
   });
 
   it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
@@ -390,6 +396,75 @@ describe('Concierge World', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('陪看工具：看屏返回图片、控制坐标按截图换算、默认未允许操控', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.modelFacts as unknown as { accepts: (mime: string) => boolean }).accepts = () => true;
+    await world.start(host);
+    const calls: Array<{ x: number; y: number }> = [];
+    const fakeDesktop = {
+      captureScreen: async () => ({
+        bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+        width: 1600,
+        height: 1000,
+        screenWidth: 2560,
+        screenHeight: 1600,
+        originX: 0,
+        originY: 0,
+      }),
+      moveMouse: async (x: number, y: number) => void calls.push({ x, y }),
+      clickMouse: async (x: number, y: number) => void calls.push({ x, y }),
+      dragMouse: async () => {},
+      scrollMouse: async () => {},
+      typeText: async () => {},
+      sendKeys: async () => {},
+      close: () => {},
+    };
+    (world as unknown as { desktop: unknown }).desktop = fakeDesktop;
+    const look = (await tool(world, 'concierge_look').handler({ target: 'screen' }, call)) as {
+      text: string;
+      blobs?: Array<{ mime: string }>;
+    };
+    expect(look.text).toContain('1600×1000');
+    expect(look.blobs?.[0]?.mime).toBe('image/jpeg');
+
+    await expect(
+      tool(world, 'concierge_control').handler({ action: 'click', x: 800, y: 500 }, call),
+    ).rejects.toThrow(/允许 Coo 操控电脑/);
+    await invoke(world, 'saveSettings', { companionControl: true });
+    const clicked = await tool(world, 'concierge_control').handler({ action: 'click', x: 800, y: 500 }, call);
+    expect(clicked).toContain('左键单击');
+    expect(calls[0]).toEqual({ x: 1280, y: 800 });
+    await world.stop();
+  });
+
+  it('陪看文件工具：列目录、读文本，图片提示用 concierge_look 看', async () => {
+    const folder = join(scratchDir, 'companion-files');
+    mkdirSync(join(folder, 'sub'), { recursive: true });
+    writeFileSync(join(folder, 'note.txt'), 'hello companion', 'utf8');
+    writeFileSync(join(folder, 'pic.png'), Buffer.from([1, 2, 3]));
+    const world = makeWorld();
+    const listing = (await tool(world, 'concierge_files').handler({ action: 'list', path: folder }, call)) as string;
+    expect(listing).toContain('[dir] sub');
+    expect(listing).toContain('[image] pic.png');
+    expect(listing).toContain('[file] note.txt');
+    const text = (await tool(world, 'concierge_files').handler(
+      { action: 'read', path: join(folder, 'note.txt') },
+      call,
+    )) as string;
+    expect(text).toContain('hello companion');
+    const imageRead = (await tool(world, 'concierge_files').handler(
+      { action: 'read', path: join(folder, 'pic.png') },
+      call,
+    )) as string;
+    expect(imageRead).toContain('concierge_look');
+    const looked = (await tool(world, 'concierge_look').handler(
+      { target: 'file', path: join(folder, 'note.txt') },
+      call,
+    )) as { text: string };
+    expect(looked.text).toContain('hello companion');
   });
 
   it('面板推送：连接先收到当前状态，工具/面板/自动记忆写入后即时收到新状态，断开后不再推', async () => {
