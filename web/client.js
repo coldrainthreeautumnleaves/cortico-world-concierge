@@ -141,13 +141,13 @@ const ZH = {
   mediaTitle: '音视频',
   mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
   mediaSwitchesTitle: '开关',
-  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会马上接话，同一媒体播放中也会约每 10 秒主动搭一句。',
+  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话，同一媒体播放中约每 30 秒才主动搭一句。所有自动陪聊共用 20 秒冷却，说完一句不会马上又说。',
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中也约每 10 秒主动冒一句；视频会附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、科普、开玩笑或安慰。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。你自己聊天时它会先让路。默认关闭，需要时再开。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；视频会附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、科普、开玩笑或安慰。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动陪聊（看/听/游戏）共用 20 秒冷却，说完一句不会马上又说；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
-  mediaAudioDesc: '真正听这台电脑当前播放的声音：约每 2 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
+  mediaAudioDesc: '真正听这台电脑当前播放的声音：约每 2 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。自动搭话和陪看共用 20 秒冷却，不会一直说。默认关；要用时打开。',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -169,6 +169,14 @@ const ZH = {
   voicePreviewing: '试听中…',
   voicePreviewError: '试听失败：',
   voiceVolumeLabel: '音量',
+  voiceSpeedLabel: '语速',
+  voiceSpeedChoices: [
+    { value: '1', label: '1.0× · 原速' },
+    { value: '1.25', label: '1.25×' },
+    { value: '1.5', label: '1.5× · 推荐（跟得上气泡）' },
+    { value: '1.75', label: '1.75× · 快' },
+    { value: '2', label: '2.0× · 极快' },
+  ],
   gameTitle: '游戏',
   gameSub: '打游戏时的陪伴：检测到全屏游戏，Coo 会定时看屏幕，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情。',
   gameSwitchesTitle: '开关',
@@ -315,13 +323,13 @@ const EN = {
   mediaTitle: 'Audio & Video',
   mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
   mediaSwitchesTitle: 'Switches',
-  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up as soon as the song or video changes, and checks in again about every 10 seconds while the same one keeps playing.',
+  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes, and only checks in again about every 30 seconds while the same one keeps playing. All ambient companion chat shares a 20-second cooldown.',
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again about every 10 seconds. For videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, explain, joke or comfort. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. It steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. For videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, explain, joke or comfort. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All ambient companion chat (watch/listen/game) shares a 20-second cooldown so Coo does not talk nonstop; it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
-  mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~2 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
+  mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~2 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Ambient chat shares a 20-second cooldown with video companion comments so Coo does not talk nonstop. Off by default.',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -343,6 +351,14 @@ const EN = {
   voicePreviewing: 'Previewing…',
   voicePreviewError: 'Preview failed: ',
   voiceVolumeLabel: 'Volume',
+  voiceSpeedLabel: 'Speed',
+  voiceSpeedChoices: [
+    { value: '1', label: '1.0× · normal' },
+    { value: '1.25', label: '1.25×' },
+    { value: '1.5', label: '1.5× · recommended (keeps up with bubbles)' },
+    { value: '1.75', label: '1.75× · fast' },
+    { value: '2', label: '2.0× · very fast' },
+  ],
   gameTitle: 'Games',
   gameSub: 'Companionship while gaming: when a fullscreen game is in front, Coo peeks at the screen every so often and reacts like a friend — praise, roast, remind and chat about the story.',
   gameSwitchesTitle: 'Switches',
@@ -1699,7 +1715,7 @@ function mountVoice(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { voiceEnabled: true, voiceName: 'zh-CN-XiaoxiaoNeural', voiceVolume: 100 } };
+  let state = { settings: { voiceEnabled: true, voiceName: 'zh-CN-XiaoxiaoNeural', voiceVolume: 100, voiceSpeed: 1.5 } };
   const shell = node('div', 'concierge-shell concierge-system concierge-voice-panel');
 
   const hero = node('header', 'concierge-hero');
@@ -1782,6 +1798,18 @@ function mountVoice(ctx) {
   volumeRow.append(volumeLabel, volumeRange, volumeValue);
   list.append(volumeRow);
 
+  const speedRow = node('div', 'concierge-switch-row concierge-voice-picker-row concierge-voice-speed-row');
+  const speedLabel = node('label', 'concierge-voice-picker-label', S.voiceSpeedLabel);
+  const speedSelect = node('select', 'concierge-voice-select concierge-voice-speed-select');
+  speedSelect.setAttribute('aria-label', S.voiceSpeedLabel);
+  for (const item of S.voiceSpeedChoices) {
+    const option = node('option', '', item.label);
+    option.value = item.value;
+    speedSelect.append(option);
+  }
+  speedRow.append(speedLabel, speedSelect);
+  list.append(speedRow);
+
   card.append(head, list);
   shell.append(hero, status, card);
   root.append(shell);
@@ -1829,6 +1857,19 @@ function mountVoice(ctx) {
     }
   }
 
+  async function saveSpeed(value) {
+    if (!Number.isFinite(value)) return;
+    try {
+      state = await ctx.invoke('saveSettings', [{ voiceSpeed: value }]);
+      const saved = Number(state.settings?.voiceSpeed ?? value);
+      speedSelect.value = String(saved);
+      setStatus('');
+    } catch (error) {
+      speedSelect.value = String(state.settings?.voiceSpeed ?? 1.5);
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
   async function previewVoice() {
     previewButton.disabled = true;
     setStatus(S.voicePreviewing);
@@ -1843,6 +1884,7 @@ function mountVoice(ctx) {
   }
 
   picker.addEventListener('change', () => void saveVoice(picker.value));
+  speedSelect.addEventListener('change', () => void saveSpeed(Number(speedSelect.value)));
 
   async function load() {
     try {
@@ -1852,6 +1894,9 @@ function mountVoice(ctx) {
       const savedVolume = Number(state.settings?.voiceVolume ?? 100);
       volumeRange.value = String(savedVolume);
       volumeValue.textContent = `${savedVolume}%`;
+      const savedSpeed = Number(state.settings?.voiceSpeed ?? 1.5);
+      speedSelect.value = String(savedSpeed);
+      if (!speedSelect.value) speedSelect.value = '1.5';
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }

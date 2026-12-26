@@ -104,10 +104,12 @@ const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
 const MEDIA_POLL_INTERVAL_MS = 800;
-const MEDIA_VIDEO_REPEAT_MS = 10_000;
+const MEDIA_VIDEO_REPEAT_MS = 30_000;
 const AUDIO_WINDOW_MS = 2_000;
 const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
+/** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
+const COMPANION_COOLDOWN_MS = 20_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -441,8 +443,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastGameCommentAt = 0;
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
   private runPhaseState: RunPhase['state'] = 'idle';
-  /** 气泡朗读串行队列，避免多个气泡叠着念。 */
-  private voiceQueue: Promise<void> = Promise.resolve();
+  /** 朗读队列：一次只念一条；如果气泡来得比朗读快，只保留最新的一条待播，旧的不再补念。 */
+  private voicePending: { text: string; voiceName: string; volume: number; speed: number } | null = null;
+  private voiceRunning: Promise<void> | null = null;
+  /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
+  private lastCompanionAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -1307,10 +1312,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (now.status !== 'Playing') return;
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}`;
       const isNew = key !== this.lastMediaKey;
-      // 音乐/视频都持续陪：同一首/同一个视频每约 10 秒也会再说一句，而不是只换歌才开口。
+      // 音乐/视频都持续陪：同一首/同一个视频每约 30 秒才会再说一句，避免又密又吵。
       const repeatDue = !isNew && Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
+      if (this.companionCooldownActive()) return;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let recognizedSong: RecognizedSong | null = null;
       if (!looksLikeSong) {
@@ -1417,6 +1423,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
           { trigger: 'flush' },
         );
+        this.lastCompanionAt = Date.now();
         this.lastMediaKey = key;
         this.lastMediaWasVideo = videoLike;
         this.lastMediaCommentAt = Date.now();
@@ -1473,6 +1480,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const repeatDue = !isNew && Date.now() - this.lastGameCommentAt >= GAME_REPEAT_MS;
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
+      if (this.companionCooldownActive()) return;
       let blobs: BlobInput[] | undefined;
       let screenshotTaken = false;
       if (this.settings.companionScreen) {
@@ -1515,6 +1523,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
           { trigger: 'flush' },
         );
+        this.lastCompanionAt = Date.now();
         this.lastGameKey = key;
         this.lastGameCommentAt = Date.now();
       } catch {
@@ -1553,27 +1562,43 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     text: string,
     voiceName = this.settings.voiceName,
     volume = this.settings.voiceVolume,
+    speed = this.settings.voiceSpeed,
   ): Promise<void> {
-    const task = this.voiceQueue
-      .then(async () => {
+    this.voicePending = { text, voiceName, volume, speed };
+    if (!this.voiceRunning) this.voiceRunning = this.drainVoiceQueue();
+    return this.voiceRunning;
+  }
+
+  /** 逐条朗读；每说完一条，如果期间来了新气泡，就只念最新的那一条（旧的已被覆盖）。 */
+  private async drainVoiceQueue(): Promise<void> {
+    try {
+      while (this.voicePending) {
+        const item = this.voicePending;
+        this.voicePending = null;
         this.voiceSpeaking = true;
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
-          await speakText(text, voiceName, volume);
+          await speakText(item.text, item.voiceName, item.volume, item.speed);
+        } catch {
+          // Speech failures must never break the conversation.
         } finally {
           if (this.settings.audioListening) {
             await new Promise((resolve) => setTimeout(resolve, 700));
           }
           this.voiceSpeaking = false;
         }
-      })
-      .catch(() => {
-        this.voiceSpeaking = false;
-      });
-    this.voiceQueue = task;
-    return task;
+      }
+    } finally {
+      this.voiceSpeaking = false;
+      this.voiceRunning = null;
+      if (this.voicePending) this.voiceRunning = this.drainVoiceQueue();
+    }
+  }
+
+  private companionCooldownActive(): boolean {
+    return Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
@@ -1644,6 +1669,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.audioChunks = [];
     this.audioBytes = 0;
     if (chunks.length === 0 || pcmEnergy(chunks) < 80) return;
+    // Cool-down is shared with video/game chat: while it is active, don't even spend an ASR call.
+    if (this.companionCooldownActive()) return;
     const config = this.audioTranscribeConfig();
     if (!config) return;
     const wav = pcmToWav16kMono(chunks);
@@ -1653,6 +1680,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (transcript.length < 2) return;
         if (this.recentAudioTexts.includes(transcript)) return;
         if (this.isConversationBusy()) return;
+        if (this.companionCooldownActive()) return;
         this.recentAudioTexts.push(transcript);
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
@@ -1673,6 +1701,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
           { trigger: 'flush' },
         );
+        this.lastCompanionAt = Date.now();
       } catch (error) {
         this.audioCaptureError = error instanceof Error ? error.message : String(error);
         try {
@@ -2818,7 +2847,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           typeof arg.voiceVolume === 'number' && Number.isFinite(arg.voiceVolume)
             ? Math.max(0, Math.min(100, Math.round(arg.voiceVolume)))
             : undefined,
-          audioListening:
+        voiceSpeed:
+          typeof arg.voiceSpeed === 'number' && Number.isFinite(arg.voiceSpeed)
+            ? Math.max(0.5, Math.min(2, arg.voiceSpeed))
+            : undefined,
+        audioListening:
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
           gameCompanion:
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,

@@ -788,6 +788,15 @@ describe('Concierge World', () => {
     expect(result).toMatchObject({ title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' });
   });
 
+  it('自动陪聊冷却：开口后 20 秒内不再自动接话', () => {
+    const world = makeWorld();
+    const internals = world as unknown as { lastCompanionAt: number; companionCooldownActive: () => boolean };
+    internals.lastCompanionAt = Date.now();
+    expect(internals.companionCooldownActive()).toBe(true);
+    internals.lastCompanionAt = Date.now() - 20_500;
+    expect(internals.companionCooldownActive()).toBe(false);
+  });
+
   it('陪听陪看：视频事件会附带当前屏幕截图，不再只靠媒体标题', async () => {
     const world = makeWorld();
     const host = new FakeHost();
@@ -863,6 +872,13 @@ describe('Concierge World', () => {
     expect((await invoke(world, 'load')).settings.voiceVolume).toBe(100);
     await invoke(world, 'saveSettings', { voiceVolume: -10 });
     expect((await invoke(world, 'load')).settings.voiceVolume).toBe(0);
+    expect(after.settings.voiceSpeed).toBe(1.5);
+    await invoke(world, 'saveSettings', { voiceSpeed: 1.25 });
+    expect((await invoke(world, 'load')).settings.voiceSpeed).toBe(1.25);
+    await invoke(world, 'saveSettings', { voiceSpeed: 10 });
+    expect((await invoke(world, 'load')).settings.voiceSpeed).toBe(2);
+    await invoke(world, 'saveSettings', { voiceSpeed: 0.1 });
+    expect((await invoke(world, 'load')).settings.voiceSpeed).toBe(0.5);
     await world.stop();
   });
 

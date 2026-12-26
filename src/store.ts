@@ -129,6 +129,8 @@ export interface ConciergeSettings {
   voiceName: string;
   /** 朗读音量 0–100。 */
   voiceVolume: number;
+  /** 朗读语速倍率 0.5–2.0（1=原速）。 */
+  voiceSpeed: number;
   /** 用 WASAPI 环回真正听系统声音，转成文字后交给 Coo 陪听。默认关。 */
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
@@ -151,6 +153,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   voiceEnabled: true,
   voiceName: 'zh-CN-XiaoxiaoNeural',
   voiceVolume: 100,
+  voiceSpeed: 1.5,
   audioListening: false,
   gameCompanion: false,
 };
@@ -460,6 +463,10 @@ export class ConciergeStore {
           typeof parsed.voiceVolume === 'number' && Number.isFinite(parsed.voiceVolume)
             ? Math.max(0, Math.min(100, Math.round(parsed.voiceVolume)))
             : 100,
+        voiceSpeed:
+          typeof parsed.voiceSpeed === 'number' && Number.isFinite(parsed.voiceSpeed)
+            ? Math.max(0.5, Math.min(2, parsed.voiceSpeed))
+            : 1.5,
         audioListening: parsed.audioListening === true,
         gameCompanion: parsed.gameCompanion === true,
       };
@@ -492,6 +499,9 @@ export class ConciergeStore {
         : {}),
       ...(typeof patch.voiceVolume === 'number' && Number.isFinite(patch.voiceVolume)
         ? { voiceVolume: Math.max(0, Math.min(100, Math.round(patch.voiceVolume))) }
+        : {}),
+      ...(typeof patch.voiceSpeed === 'number' && Number.isFinite(patch.voiceSpeed)
+        ? { voiceSpeed: Math.max(0.5, Math.min(2, patch.voiceSpeed)) }
         : {}),
       ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
       ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
