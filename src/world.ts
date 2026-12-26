@@ -106,7 +106,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_add_knowledge',
     description:
-      '把一份完整资料存进用户的知识库，之后可以检索。内容要整份给出，不要先摘要；title 不给就用正文开头当标题。',
+      '把一份完整资料追加到用户的记忆里——知识库现在是一个本地文件，所有资料都写进同一个文件。内容要整份给出，不要先摘要；title 可选，给了会加个小标题。',
     tags: ['write'],
     parameters: {
       type: 'object',
@@ -312,8 +312,10 @@ export class ConciergeWorld implements World {
       panels: [
         {
           id: PANEL_ID,
-          title: zh ? '记忆与知识库' : 'Memory & Knowledge',
-          description: zh ? '一份全局记忆，一个知识库。' : 'One shared memory and one knowledge base.',
+          title: zh ? '记忆' : 'Memory',
+          description: zh
+            ? '一份全局记忆：逐条记住的事 + 一个本地知识库文件。'
+            : 'One shared memory: per-entry facts and a single local knowledge file.',
         },
         {
           id: SYSTEM_PANEL_ID,
@@ -857,11 +859,11 @@ export class ConciergeWorld implements World {
       ...CONCIERGE_TOOL_DECLS[2],
       handler: async (args) => {
         const result = this.store.addDoc(args.title, args.content);
-        if (result.duplicate) return `这份内容已经在知识库里了（《${result.item.title}》），没有重复存。`;
+        if (result.duplicate) return '这份内容已经在知识库文件里了，没有重复存。';
         this.invalidateIndex();
         this.scheduleAutoIndex();
         this.broadcastState();
-        return `已存进知识库《${result.item.title}》，现在共有 ${result.count} 篇。`;
+        return `已追加到知识库文件（${result.item.title}）。`;
       },
     };
   }
@@ -1294,6 +1296,7 @@ export class ConciergeWorld implements World {
           updatedAt,
         }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      knowledgeFile: this.store.readKnowledgeFile(),
       index: {
         chunks: index.chunks.length,
         terms: index.termCount,
@@ -1398,6 +1401,12 @@ export class ConciergeWorld implements World {
         this.invalidateIndex();
         this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
+      case 'saveKnowledgeFile': {
+        this.store.writeKnowledgeFile(arg.content);
+        this.invalidateIndex();
+        this.scheduleAutoIndex();
+        return this.panelStateAndBroadcast();
+      }
       case 'getDoc': {
         const doc = this.store.getDoc(String(arg.id ?? ''));
         return { id: doc.id, title: doc.title, content: doc.content, updatedAt: doc.updatedAt };

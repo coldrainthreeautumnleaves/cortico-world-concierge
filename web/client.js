@@ -4,10 +4,10 @@
  */
 
 const ZH = {
-  heroTitle: '记忆与知识库',
-  heroSub: '把想让我记住的事和资料放在这里。整个 Coo 共用一份，只存在这台电脑上。',
+  heroTitle: '记忆',
+  heroSub: '逐条记住的事，加上一个本地知识库文件；整个 Coo 共用，只存在这台电脑上。',
   statMemories: '条记忆',
-  statDocs: '篇资料',
+  statDocs: '知识库字数',
   searchPlaceholder: '在记忆和知识库里搜一搜…',
   clear: '清除',
   exportLabel: '导出',
@@ -58,8 +58,11 @@ const ZH = {
   remember: '记下',
   emptyMemory: '还没有记忆',
   emptyMemoryHint: '点上面的「添加记忆」写一句。',
-  knowledgeTitle: '知识库',
-  knowledgeDesc: '存整份资料，需要的时候我按关键词查。',
+  knowledgeTitle: '知识库文件',
+  knowledgeDesc: '一个本地文件，直接在这里修改、删除或移动里面的内容。',
+  saveKnowledgeFile: '保存知识库文件',
+  knowledgeFileSaved: '知识库文件已保存。',
+  knowledgeFilePath: (path) => `保存在：${path}`,
   addDocButton: '添加知识',
   titlePlaceholder: '标题（可不填）',
   contentPlaceholder: '把资料正文贴在这里…',
@@ -125,10 +128,10 @@ const ZH = {
 };
 
 const EN = {
-  heroTitle: 'Memory & Knowledge',
-  heroSub: 'Keep the things worth remembering and the documents worth keeping. One shared copy for all of Coo, on this computer only.',
+  heroTitle: 'Memory',
+  heroSub: 'Facts kept one by one, plus one local knowledge-base file — shared by all of Coo, on this computer only.',
   statMemories: 'memories',
-  statDocs: 'documents',
+  statDocs: 'knowledge chars',
   searchPlaceholder: 'Search memories and documents…',
   clear: 'Clear',
   exportLabel: 'Export',
@@ -179,8 +182,11 @@ const EN = {
   remember: 'Remember',
   emptyMemory: 'No memories yet',
   emptyMemoryHint: 'Click “Add memory” above to write one.',
-  knowledgeTitle: 'Knowledge base',
-  knowledgeDesc: 'Keep whole documents. Coo searches them by keyword when needed.',
+  knowledgeTitle: 'Knowledge file',
+  knowledgeDesc: 'One local file — edit, delete or move anything inside it right here.',
+  saveKnowledgeFile: 'Save knowledge file',
+  knowledgeFileSaved: 'Knowledge file saved.',
+  knowledgeFilePath: (path) => `Saved at: ${path}`,
   addDocButton: 'Add knowledge',
   titlePlaceholder: 'Title (optional)',
   contentPlaceholder: 'Paste the document here…',
@@ -308,6 +314,7 @@ function mountNotebook(ctx) {
   let state = {
     memories: [],
     docs: [],
+    knowledgeFile: { path: '', content: '', chars: 0, updatedAt: '' },
     index: { chunks: 0, terms: 0, builtAt: '' },
     settings: { autoRecall: true, autoMemory: false },
   };
@@ -316,6 +323,7 @@ function mountNotebook(ctx) {
   let searchSeq = 0;
   let editingMemoryId = null;
   let openDoc = null;
+  let knowledgeDirty = false;
 
   const shell = node('div', 'concierge-shell');
 
@@ -521,16 +529,34 @@ function mountNotebook(ctx) {
   const docCount = node('span', 'concierge-count', '0');
   knowledgeHead.append(knowledgeBadge, knowledgeHeadText, docCount);
 
-  const docAddRow = node('div', 'concierge-card-actions');
-  const docAddButton = node('button', 'concierge-add-trigger', `＋ ${S.addDocButton}`);
-  docAddButton.type = 'button';
-  docAddButton.addEventListener('click', () => openDocDialog());
-  docAddRow.append(docAddButton);
-  knowledgeCard.append(knowledgeHead, docAddRow, node('div', 'concierge-list'));
+  const knowledgeChars = node('span', 'concierge-knowledge-chars', S.chars(0));
+  const knowledgeSave = ui.button(S.saveKnowledgeFile, {
+    size: 'sm',
+    variant: 'primary',
+    onClick: () => void saveKnowledgeFile(),
+  });
+  knowledgeSave.classList.add('concierge-primary');
+  const knowledgeMeta = node('div', 'concierge-knowledge-meta');
+  knowledgeMeta.append(knowledgeChars, knowledgeSave);
+  const knowledgeInput = ui.textarea({
+    rows: 14,
+    placeholder: S.contentPlaceholder,
+    onInput: (value) => {
+      knowledgeDirty = true;
+      knowledgeChars.textContent = S.chars(Array.from(value).length);
+    },
+  });
+  knowledgeInput.classList.add('concierge-knowledge-input');
+  knowledgeInput.setAttribute('aria-label', S.knowledgeTitle);
+  const knowledgePath = node('div', 'concierge-knowledge-path', '');
+  const knowledgeEditor = node('div', 'concierge-knowledge-editor');
+  knowledgeEditor.append(knowledgeInput, knowledgeMeta, knowledgePath);
+  const docList = node('div', 'concierge-list concierge-knowledge-results');
+  docList.hidden = true;
+  knowledgeCard.append(knowledgeHead, knowledgeEditor, docList);
 
   grid.append(memoryCard, knowledgeCard);
   const memoryList = memoryCard.querySelector('.concierge-list');
-  const docList = knowledgeCard.querySelector('.concierge-list');
 
   // ── 资料编辑视图 ─────────────────────────────────────────────────────────
   const editor = node('section', 'concierge-editor');
@@ -737,10 +763,8 @@ function mountNotebook(ctx) {
 
   function docHit(hit) {
     const row = node('div', 'concierge-item concierge-doc-item is-search-hit');
-    const actions = node('div', 'concierge-item-actions');
-    actions.append(ghostButton(S.open, () => void openDocById(hit.id)));
     const terms = searchResult?.terms ?? [];
-    row.append(docMain(hit.title, '', terms), actions);
+    row.append(docMain(hit.title, '', terms));
     const snippet = node('div', 'concierge-snippet');
     appendHighlighted(snippet, hit.snippet, terms);
     row.append(snippet);
@@ -749,9 +773,9 @@ function mountNotebook(ctx) {
 
   function render() {
     memoryStatNum.textContent = String(state.memories.length);
-    docStatNum.textContent = String(state.docs.length);
+    docStatNum.textContent = String(state.knowledgeFile?.chars ?? 0);
     memoryCount.textContent = S.countMemories(state.memories.length);
-    docCount.textContent = S.countDocs(state.docs.length);
+    docCount.textContent = S.chars(state.knowledgeFile?.chars ?? 0);
     indexInfo.textContent = S.indexInfo(
       state.index?.chunks ?? 0,
       state.index?.terms ?? 0,
@@ -773,6 +797,13 @@ function mountNotebook(ctx) {
     searchSummary.hidden = inDoc || query.length === 0;
     if (inDoc) return;
 
+    const knowledgeContent = state.knowledgeFile?.content ?? '';
+    if (!knowledgeDirty && document.activeElement !== knowledgeInput && knowledgeInput.value !== knowledgeContent) {
+      knowledgeInput.value = knowledgeContent;
+    }
+    if (!knowledgeDirty) knowledgeChars.textContent = S.chars(Array.from(knowledgeInput.value).length);
+    knowledgePath.textContent = state.knowledgeFile?.path ? S.knowledgeFilePath(state.knowledgeFile.path) : '';
+
     clearSearchButton.hidden = query.length === 0;
     if (query.length > 0) {
       searchSummary.textContent = searchResult
@@ -782,7 +813,8 @@ function mountNotebook(ctx) {
 
     const searching = query.length > 0;
     memoryAddRow.hidden = searching;
-    docAddRow.hidden = searching;
+    knowledgeEditor.hidden = searching;
+    docList.hidden = !searching;
 
     memoryList.replaceChildren();
     if (searching) {
@@ -812,16 +844,26 @@ function mountNotebook(ctx) {
       } else {
         for (const hit of searchResult.docs) docList.append(docHit(hit));
       }
-    } else if (state.docs.length === 0) {
-      docList.append(emptyState(S.emptyDocs, S.emptyDocsHint, 'doc'));
-    } else {
-      for (const doc of state.docs) docList.append(docRow(doc));
     }
   }
 
   function afterStateChange() {
     if (query.length > 0) void refreshSearch();
     else render();
+  }
+
+  async function saveKnowledgeFile() {
+    try {
+      knowledgeSave.disabled = true;
+      state = await ctx.invoke('saveKnowledgeFile', [{ content: knowledgeInput.value }]);
+      knowledgeDirty = false;
+      setStatus(S.knowledgeFileSaved);
+      render();
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    } finally {
+      knowledgeSave.disabled = false;
+    }
   }
 
   async function rebuildIndex() {
@@ -956,6 +998,8 @@ function mountNotebook(ctx) {
   async function load() {
     try {
       state = await ctx.invoke('load');
+      knowledgeDirty = false;
+      knowledgeInput.value = state.knowledgeFile?.content ?? '';
       syncEmbeddingForm();
       render();
     } catch (error) {

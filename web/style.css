@@ -1246,6 +1246,53 @@
   color: var(--ink-soft, #5c5c60);
 }
 
+/* ── 知识库：单个本地文件 ─────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-knowledge-editor {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.concierge-panel .concierge-knowledge-input.field {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 260px;
+  box-sizing: border-box;
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  resize: none;
+}
+
+.concierge-panel .concierge-knowledge-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.concierge-panel .concierge-knowledge-chars {
+  font-size: 11.5px;
+  color: var(--ink-dim, #8b8b8f);
+  font-variant-numeric: tabular-nums;
+}
+
+.concierge-panel .concierge-knowledge-path {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-dim, #8b8b8f);
+  overflow-wrap: anywhere;
+}
+
+.concierge-panel .concierge-knowledge-results {
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+
 .concierge-panel .concierge-system-risk {
   display: flex;
   flex-direction: column;

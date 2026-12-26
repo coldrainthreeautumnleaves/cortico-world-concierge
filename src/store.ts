@@ -1,6 +1,6 @@
 /** Concierge 自己的本地存储：一份记忆、一个知识库，都是普通 JSON 文件。 */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface MemoryEntry {
@@ -21,6 +21,8 @@ export interface KnowledgeDoc {
 export const MEMORY_MAX_CHARS = 2000;
 export const DOC_TITLE_MAX_CHARS = 120;
 export const DOC_CONTENT_MAX_CHARS = 200_000;
+export const KNOWLEDGE_FILE_MAX_CHARS = 500_000;
+export const KNOWLEDGE_DOC_ID = 'knowledge-file';
 
 function readList<T>(file: string): T[] {
   try {
@@ -121,16 +123,68 @@ export interface VectorIndexData {
 export class ConciergeStore {
   readonly memoryFile: string;
   readonly knowledgeFile: string;
+  readonly legacyKnowledgeFile: string;
   readonly indexFile: string;
   readonly settingsFile: string;
   readonly vectorsFile: string;
 
   constructor(readonly dataDir: string) {
     this.memoryFile = join(dataDir, 'concierge-memory.json');
-    this.knowledgeFile = join(dataDir, 'concierge-knowledge.json');
+    this.knowledgeFile = join(dataDir, 'concierge-knowledge.md');
+    this.legacyKnowledgeFile = join(dataDir, 'concierge-knowledge.json');
     this.indexFile = join(dataDir, 'concierge-index.json');
     this.settingsFile = join(dataDir, 'concierge-settings.json');
     this.vectorsFile = join(dataDir, 'concierge-vectors.json');
+    this.migrateLegacyKnowledge();
+  }
+
+  /** 旧版多篇资料 JSON 一次性拼成单个 Markdown 文件；旧文件留着当备份，不删。 */
+  private migrateLegacyKnowledge(): void {
+    if (existsSync(this.knowledgeFile) || !existsSync(this.legacyKnowledgeFile)) return;
+    try {
+      const legacy = readList<KnowledgeDoc>(this.legacyKnowledgeFile);
+      if (legacy.length === 0) return;
+      const content = legacy.map((doc) => `## ${doc.title}\n${doc.content}`).join('\n\n---\n\n');
+      this.writeKnowledgeContent(`${content}\n`);
+    } catch {
+      // Keep the legacy JSON intact if it cannot be read; the file editor starts empty.
+    }
+  }
+
+  private readKnowledgeContent(): string {
+    try {
+      return readFileSync(this.knowledgeFile, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      throw error;
+    }
+  }
+
+  private writeKnowledgeContent(content: string): void {
+    mkdirSync(dirname(this.knowledgeFile), { recursive: true });
+    const tmp = `${this.knowledgeFile}.tmp`;
+    writeFileSync(tmp, content, 'utf8');
+    renameSync(tmp, this.knowledgeFile);
+  }
+
+  readKnowledgeFile(): { path: string; content: string; chars: number; updatedAt: string } {
+    const content = this.readKnowledgeContent();
+    let updatedAt = '';
+    try {
+      updatedAt = statSync(this.knowledgeFile).mtime.toISOString();
+    } catch {
+      // file not created yet
+    }
+    return { path: this.knowledgeFile, content, chars: Array.from(content).length, updatedAt };
+  }
+
+  writeKnowledgeFile(rawContent: unknown): void {
+    const content = String(rawContent ?? '').replace(/\r\n/g, '\n');
+    if (content.includes('\u0000')) throw new Error('知识库文件不能包含二进制内容。');
+    if (content.length > KNOWLEDGE_FILE_MAX_CHARS) {
+      throw new Error(`知识库文件最多 ${KNOWLEDGE_FILE_MAX_CHARS} 个字符。`);
+    }
+    this.writeKnowledgeContent(content);
   }
 
   listMemories(): MemoryEntry[] {
@@ -138,7 +192,15 @@ export class ConciergeStore {
   }
 
   listDocs(): KnowledgeDoc[] {
-    return readList<KnowledgeDoc>(this.knowledgeFile);
+    const content = this.readKnowledgeContent();
+    if (!content.trim()) return [];
+    let updatedAt = new Date().toISOString();
+    try {
+      updatedAt = statSync(this.knowledgeFile).mtime.toISOString();
+    } catch {
+      // keep the fallback timestamp
+    }
+    return [{ id: KNOWLEDGE_DOC_ID, title: '知识库文件', content, createdAt: updatedAt, updatedAt }];
   }
 
   addMemory(value: unknown): AddResult<MemoryEntry> {
@@ -179,47 +241,45 @@ export class ConciergeStore {
 
   addDoc(rawTitle: unknown, rawContent: unknown): AddResult<KnowledgeDoc> {
     const content = cleanDocContent(rawContent);
-    const list = this.listDocs();
-    const duplicate = list.find((one) => one.content === content);
-    if (duplicate) return { item: duplicate, duplicate: true, count: list.length };
+    const existing = this.readKnowledgeContent();
+    if (existing.includes(content)) {
+      const item = this.listDocs()[0];
+      if (item) return { item, duplicate: true, count: 1 };
+    }
     const title = cleanDocTitle(rawTitle, content);
     const now = new Date().toISOString();
-    const doc: KnowledgeDoc = { id: randomUUID(), title, content, createdAt: now, updatedAt: now };
-    list.push(doc);
-    writeList(this.knowledgeFile, list);
-    return { item: doc, duplicate: false, count: list.length };
+    const hasTitle = String(rawTitle ?? '').trim() !== '';
+    const piece = `${hasTitle ? `## ${title}\n` : ''}${content}`.trimEnd();
+    const next = existing.trim() ? `${existing.trimEnd()}\n\n---\n\n${piece}\n` : `${piece}\n`;
+    this.writeKnowledgeContent(next);
+    const doc: KnowledgeDoc = { id: KNOWLEDGE_DOC_ID, title, content: next, createdAt: now, updatedAt: now };
+    return { item: doc, duplicate: false, count: 1 };
   }
 
   getDoc(id: string): KnowledgeDoc {
-    const doc = this.listDocs().find((one) => one.id === id);
-    if (!doc) throw new Error('找不到这份资料，可能已经被删掉了。');
+    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
+    const doc = this.listDocs()[0];
+    if (!doc) throw new Error('知识库文件还是空的。');
     return doc;
   }
 
-  updateDoc(id: string, rawTitle: unknown, rawContent: unknown): KnowledgeDoc {
+  updateDoc(id: string, _rawTitle: unknown, rawContent: unknown): KnowledgeDoc {
+    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
     const content = cleanDocContent(rawContent);
-    const title = cleanDocTitle(rawTitle, content);
-    const list = this.listDocs();
-    const doc = list.find((one) => one.id === id);
-    if (!doc) throw new Error('找不到这份资料，可能已经被删掉了。');
-    if (doc.title !== title || doc.content !== content) {
-      doc.title = title;
-      doc.content = content;
-      doc.updatedAt = new Date().toISOString();
-      writeList(this.knowledgeFile, list);
-    }
+    this.writeKnowledgeContent(`${content}\n`);
+    const doc = this.listDocs()[0];
+    if (!doc) throw new Error('知识库文件写入后读不出来。');
     return doc;
   }
 
   removeDoc(id: string): void {
-    const list = this.listDocs();
-    const next = list.filter((one) => one.id !== id);
-    if (next.length === list.length) throw new Error('找不到这份资料，可能已经被删掉了。');
-    writeList(this.knowledgeFile, next);
+    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
+    if (this.listDocs().length === 0) throw new Error('知识库文件还是空的。');
+    this.writeKnowledgeContent('');
   }
 
   clearDocs(): void {
-    writeList(this.knowledgeFile, []);
+    this.writeKnowledgeContent('');
   }
 
   readSettings(): ConciergeSettings {

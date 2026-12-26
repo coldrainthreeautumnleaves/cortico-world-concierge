@@ -88,7 +88,7 @@ describe('Concierge World', () => {
     const add = tool(world, 'concierge_add_knowledge');
     const content = '手冲咖啡建议水温在 90 度左右，粉水比 1:15。\n\n注水要慢一点。';
     const first = await add.handler({ content }, call);
-    expect(first).toContain('已存进知识库');
+    expect(first).toContain('已追加到知识库文件');
     expect(first).toContain('手冲咖啡建议水温在 90 度左右');
     const dup = await add.handler({ title: '另一个标题', content }, call);
     expect(dup).toContain('没有重复存');
@@ -127,28 +127,56 @@ describe('Concierge World', () => {
     expect(state.memories).toEqual([]);
   });
 
-  it('面板：资料的增改查删与自动标题', async () => {
+  it('面板：知识库是一个本地 Markdown 文件，可保存、修改、搜索和清空', async () => {
     const world = makeWorld();
     let state = await invoke(world, 'addDoc', { content: '第一行\n第二行内容' });
     expect(state.docs).toHaveLength(1);
-    expect(state.docs[0].title).toBe('第一行');
+    expect(state.docs[0].title).toBe('知识库文件');
+    expect(state.knowledgeFile.path.endsWith('concierge-knowledge.md')).toBe(true);
+    expect(state.knowledgeFile.content).toContain('第一行');
     const id = state.docs[0].id as string;
 
     let doc = await invoke(world, 'getDoc', { id });
-    expect(doc.content).toBe('第一行\n第二行内容');
+    expect(doc.content).toContain('第二行内容');
 
     state = await invoke(world, 'updateDoc', { id, title: '新标题', content: '改过了，含独特词：鲸落' });
-    expect(state.docs[0].title).toBe('新标题');
     doc = await invoke(world, 'getDoc', { id });
     expect(doc.content).toContain('鲸落');
 
     const hits = await invoke(world, 'search', { query: '鲸落' });
     expect(hits.docs).toHaveLength(1);
-    expect(hits.docs[0].title).toBe('新标题');
     expect(hits.docs[0].snippet).toContain('鲸落');
+
+    state = await invoke(world, 'saveKnowledgeFile', { content: '整份文件手改\n第二段' });
+    expect(state.knowledgeFile.content).toBe('整份文件手改\n第二段');
+    expect(state.knowledgeFile.chars).toBe(Array.from('整份文件手改\n第二段').length);
 
     state = await invoke(world, 'removeDoc', { id });
     expect(state.docs).toEqual([]);
+    expect(state.knowledgeFile.content).toBe('');
+  });
+
+  it('旧版多篇知识库 JSON 自动合并迁移成一个 Markdown 文件，旧文件保留', async () => {
+    const dataDir = join(scratchDir, 'deployment', 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const legacyPath = join(dataDir, 'concierge-knowledge.json');
+    writeFileSync(
+      legacyPath,
+      JSON.stringify([
+        { id: 'a', title: '旧条目一', content: '旧内容一', createdAt: '', updatedAt: '' },
+        { id: 'b', title: '旧条目二', content: '旧内容二', createdAt: '', updatedAt: '' },
+      ]),
+      'utf8',
+    );
+    const world = makeWorld();
+    const state = await invoke(world, 'load');
+    expect(state.docs).toHaveLength(1);
+    expect(state.knowledgeFile.path.endsWith('concierge-knowledge.md')).toBe(true);
+    expect(state.knowledgeFile.content).toContain('旧条目一');
+    expect(state.knowledgeFile.content).toContain('旧内容一');
+    expect(state.knowledgeFile.content).toContain('旧内容二');
+    expect(state.knowledgeFile.content).toContain('---');
+    expect(readFileSync(legacyPath, 'utf8')).toContain('旧内容一');
   });
 
   it('新建实例后数据还在（本地持久化）', async () => {
@@ -224,7 +252,9 @@ describe('Concierge World', () => {
     state = await invoke(world, 'importData', { payload: exported });
     expect(state.imported).toEqual({ memories: 1, docs: 1, skipped: 0 });
     expect(state.memories[0].text).toBe('我喜欢海边');
-    expect(state.docs[0].title).toBe('海边笔记');
+    expect(state.docs[0].title).toBe('知识库文件');
+    expect(state.knowledgeFile.content).toContain('海边笔记');
+    expect(state.knowledgeFile.content).toContain('橘子色');
 
     state = await invoke(world, 'importData', { payload: exported });
     expect(state.imported).toEqual({ memories: 0, docs: 0, skipped: 2 });
@@ -369,7 +399,7 @@ describe('Concierge World', () => {
       expect(state.embedding.dim).toBe(3);
 
       const hits = await invoke(world, 'search', { query: '鲸' });
-      expect(hits.docs.map((doc: { title: string }) => doc.title)).toContain('海洋');
+      expect(hits.docs[0].snippet).toContain('海豚');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -576,6 +606,7 @@ describe('Concierge World', () => {
         state: {
           memories: { text: string }[];
           docs: { title: string }[];
+          knowledgeFile: { content: string };
           index: { autoStatus: string; autoError: string };
         };
       };
@@ -589,7 +620,8 @@ describe('Concierge World', () => {
 
     await tool(world, 'concierge_add_knowledge').handler({ title: '同步测试', content: '写入的知识资料。' }, call);
     await settle();
-    expect(latestState().state.docs.map((entry) => entry.title)).toContain('同步测试');
+    expect(latestState().state.knowledgeFile.content).toContain('同步测试');
+    expect(latestState().state.knowledgeFile.content).toContain('写入的知识资料');
 
     await invoke(world, 'addMemory', { text: '从面板写入' });
     await settle();
