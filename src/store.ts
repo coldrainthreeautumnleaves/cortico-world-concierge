@@ -145,11 +145,11 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   systemAdmin: false,
   companionControl: false,
   mediaEnabled: true,
-  mediaCompanion: true,
+  mediaCompanion: false,
   voiceEnabled: true,
   voiceName: 'zh-CN-XiaoxiaoNeural',
   audioListening: false,
-  gameCompanion: true,
+  gameCompanion: false,
 };
 
 export interface VectorIndexData {
@@ -447,14 +447,14 @@ export class ConciergeStore {
         systemAdmin: parsed.systemAdmin === true,
         companionControl: parsed.companionControl === true,
         mediaEnabled: parsed.mediaEnabled !== false,
-        mediaCompanion: parsed.mediaCompanion !== false,
+        mediaCompanion: parsed.mediaCompanion === true,
         voiceEnabled: parsed.voiceEnabled !== false,
         voiceName:
           typeof parsed.voiceName === 'string' && parsed.voiceName.trim()
             ? parsed.voiceName.trim()
             : 'zh-CN-XiaoxiaoNeural',
         audioListening: parsed.audioListening === true,
-        gameCompanion: parsed.gameCompanion !== false,
+        gameCompanion: parsed.gameCompanion === true,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {

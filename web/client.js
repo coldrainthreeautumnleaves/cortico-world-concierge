@@ -145,7 +145,7 @@ const ZH = {
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时马上把标题、进度和歌词交给 Coo，同一首/同一个视频播放中也约每 10 秒主动冒一句；视频会附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、科普、开玩笑或安慰。你自己聊天时它会先让路。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中也约每 10 秒主动冒一句；视频会附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、科普、开玩笑或安慰。你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: '真正听这台电脑当前播放的声音：每约 6 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
   voiceTitle: '朗读',
@@ -173,7 +173,7 @@ const ZH = {
   gameSwitchesTitle: '开关',
   gameSwitchesDesc: '关掉后不再自动看游戏画面。',
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时，约每 15 秒看一次当前画面（需要「系统」里的查看屏幕也开着），自动附截图给 Coo 陪玩。',
+  gameEnabledDesc: '前台是全屏游戏时，约每 15 秒看一次当前画面（需要「系统」里的查看屏幕也开着），自动附截图给 Coo 陪玩。默认关闭，需要时再开。',
 };
 
 const EN = {
@@ -318,7 +318,7 @@ const EN = {
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again about every 10 seconds. For videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, explain, joke or comfort. It steps aside while you are chatting.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again about every 10 seconds. For videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, explain, joke or comfort. It steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~6 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
   voiceTitle: 'Voice',
@@ -346,7 +346,7 @@ const EN = {
   gameSwitchesTitle: 'Switches',
   gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
   gameEnabledLabel: 'Game companion',
-  gameEnabledDesc: 'While a fullscreen game is in front, look at the screen about every 15 seconds (requires screen viewing in System) and send Coo a screenshot to react.',
+  gameEnabledDesc: 'While a fullscreen game is in front, look at the screen about every 15 seconds (requires screen viewing in System) and send Coo a screenshot to react. Off by default; turn it on when you want it.',
 };
 
 const ICONS = {
@@ -1608,7 +1608,7 @@ function mountMedia(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { mediaEnabled: true, mediaCompanion: true, audioListening: false } };
+  let state = { settings: { mediaEnabled: true, mediaCompanion: false, audioListening: false } };
   const shell = node('div', 'concierge-shell concierge-system concierge-media-panel');
 
   const hero = node('header', 'concierge-hero');
@@ -1815,7 +1815,7 @@ function mountGame(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { gameCompanion: true } };
+  let state = { settings: { gameCompanion: false } };
   const shell = node('div', 'concierge-shell concierge-system concierge-game-panel');
   const hero = node('header', 'concierge-hero');
   const heroTop = node('div', 'concierge-hero-top');

@@ -635,9 +635,9 @@ describe('Concierge World', () => {
     await expect(media.handler({ action: 'search_video' }, call)).rejects.toThrow('搜什么视频');
     const state = await invoke(world, 'load');
     expect(state.settings.mediaEnabled).toBe(true);
-    expect(state.settings.mediaCompanion).toBe(true);
+    expect(state.settings.mediaCompanion).toBe(false);
     expect(state.settings.audioListening).toBe(false);
-    expect(state.settings.gameCompanion).toBe(true);
+    expect(state.settings.gameCompanion).toBe(false);
   });
 
   it('视频与弹幕：解析 B 站链接、抽弹幕、搜索标题（离线桩）', async () => {
@@ -722,6 +722,7 @@ describe('Concierge World', () => {
       originY: 0,
     });
     await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true });
     await (world as unknown as { pollMediaCompanion: () => Promise<void> }).pollMediaCompanion();
     const event = host.events.find((entry) => entry.type === 'concierge.media');
     expect(event).toBeTruthy();
