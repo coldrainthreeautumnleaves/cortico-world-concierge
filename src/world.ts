@@ -598,6 +598,17 @@ export class ConciergeWorld implements World {
         return this.panelState();
       case 'reindex': {
         this.ensureIndex(true);
+        const config = this.embeddingConfig();
+        if (config) {
+          this.store.writeVectors({
+            url: config.url,
+            model: config.model,
+            dim: 0,
+            vectors: {},
+            updatedAt: new Date().toISOString(),
+          });
+          await this.syncVectorIndex(this.ensureIndex(true));
+        }
         return this.panelState();
       }
       case 'exportData':
@@ -649,20 +660,6 @@ export class ConciergeWorld implements World {
         if (!url || !model) throw new Error('先填 embedding 接口地址和模型名。');
         const [vector] = await embedTexts({ url, model, key }, ['concierge embedding probe']);
         return { ok: true, dim: vector?.length ?? 0 };
-      }
-      case 'rebuildVectors': {
-        const config = this.embeddingConfig();
-        if (!config) throw new Error('还没有启用 embedding 配置。');
-        const index = this.ensureIndex();
-        this.store.writeVectors({
-          url: config.url,
-          model: config.model,
-          dim: 0,
-          vectors: {},
-          updatedAt: new Date().toISOString(),
-        });
-        await this.syncVectorIndex(index);
-        return this.panelState();
       }
       default:
         throw new Error(`未知操作：${method}`);

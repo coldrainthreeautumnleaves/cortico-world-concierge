@@ -13,7 +13,8 @@ const ZH = {
   exportLabel: '导出',
   importLabel: '导入',
   reindex: '重建索引',
-  indexInfo: (chunks, terms) => `索引：${chunks} 块 · ${terms} 词条`,
+  indexInfo: (chunks, terms, vectors) =>
+    `索引：${chunks} 块 · ${terms} 词条${vectors > 0 ? ` · 向量 ${vectors} 条` : ''}`,
   autoRecall: '自动回忆',
   autoMemory: '自动记忆',
   updated: (time) => `更新于 ${time}`,
@@ -24,8 +25,8 @@ const ZH = {
   imported: (r) => `已导入：记忆 ${r.memories} 条 · 资料 ${r.docs} 篇 · 跳过 ${r.skipped} 条。`,
   importFailed: '导入失败：',
   importBadFile: '这不是 Concierge 的导出文件。',
-  embeddingTitle: '向量检索',
-  embeddingDesc: '可选：填一个 OpenAI 兼容的 embeddings 接口，配了会做语义检索；没配就用本地关键词索引。密钥只保存在这台电脑上。',
+  embeddingTitle: '索引设置',
+  embeddingDesc: '索引包含关键词和可选的向量两部分：填一个 OpenAI 兼容的 embeddings 接口就启用向量（语义检索），不配就只用关键词。密钥只保存在这台电脑上。',
   embeddingUrl: '接口地址',
   embeddingUrlPlaceholder: '例如 https://api.example.com/v1',
   embeddingModel: '模型',
@@ -36,10 +37,9 @@ const ZH = {
   embeddingEnable: '启用向量检索',
   embeddingSave: '保存配置',
   embeddingTest: '测试连接',
-  embeddingRebuild: '重建向量索引',
   embeddingOn: '已启用',
   embeddingOff: '未启用',
-  embeddingNone: '还没有向量索引',
+  embeddingNone: '还没有向量数据',
   embeddingState: (n, dim) => `向量索引：${n} 条${dim ? ` · ${dim} 维` : ''}`,
   embeddingTesting: '正在测试连接…',
   embeddingTestOk: (dim) => `连接成功：返回 ${dim} 维向量。`,
@@ -95,7 +95,8 @@ const EN = {
   exportLabel: 'Export',
   importLabel: 'Import',
   reindex: 'Rebuild index',
-  indexInfo: (chunks, terms) => `Index: ${chunks} chunks · ${terms} terms`,
+  indexInfo: (chunks, terms, vectors) =>
+    `Index: ${chunks} chunks · ${terms} terms${vectors > 0 ? ` · ${vectors} vectors` : ''}`,
   autoRecall: 'Auto recall',
   autoMemory: 'Auto memory',
   updated: (time) => `updated ${time}`,
@@ -106,8 +107,8 @@ const EN = {
   imported: (r) => `Imported: ${r.memories} memories · ${r.docs} documents · ${r.skipped} skipped.`,
   importFailed: 'Import failed: ',
   importBadFile: 'This is not a Concierge export file.',
-  embeddingTitle: 'Vector search',
-  embeddingDesc: 'Optional: enter an OpenAI-compatible embeddings endpoint for semantic search. Without one, the local keyword index is used. The key stays on this computer.',
+  embeddingTitle: 'Index settings',
+  embeddingDesc: 'The index has a keyword part and an optional vector part: an OpenAI-compatible embeddings endpoint enables semantic search; without one only keywords are used. The key stays on this computer.',
   embeddingUrl: 'Endpoint',
   embeddingUrlPlaceholder: 'e.g. https://api.example.com/v1',
   embeddingModel: 'Model',
@@ -118,10 +119,9 @@ const EN = {
   embeddingEnable: 'Enable vector search',
   embeddingSave: 'Save settings',
   embeddingTest: 'Test connection',
-  embeddingRebuild: 'Rebuild vector index',
   embeddingOn: 'enabled',
   embeddingOff: 'off',
-  embeddingNone: 'No vector index yet',
+  embeddingNone: 'No vector data yet',
   embeddingState: (n, dim) => `Vector index: ${n} items${dim ? ` · ${dim} dims` : ''}`,
   embeddingTesting: 'Testing connection…',
   embeddingTestOk: (dim) => `Connected: got a ${dim}-dim vector.`,
@@ -352,9 +352,7 @@ function mountNotebook(ctx) {
     variant: 'primary',
     onClick: () => void saveEmbedding(),
   });
-  const embedRebuildButton = ui.button(S.embeddingRebuild, { size: 'sm', onClick: () => void rebuildVectors() });
-  embedRebuildButton.classList.add('concierge-ghost');
-  embedActions.append(embedTestButton, embedSaveButton, embedRebuildButton);
+  embedActions.append(embedTestButton, embedSaveButton);
   const embedInfo = node('span', 'concierge-embed-info', S.embeddingNone);
   const embedFooter = node('div', 'concierge-embed-footer');
   embedFooter.append(embedActions, embedInfo);
@@ -587,7 +585,11 @@ function mountNotebook(ctx) {
     docStatNum.textContent = String(state.docs.length);
     memoryCount.textContent = S.countMemories(state.memories.length);
     docCount.textContent = S.countDocs(state.docs.length);
-    indexInfo.textContent = S.indexInfo(state.index?.chunks ?? 0, state.index?.terms ?? 0);
+    indexInfo.textContent = S.indexInfo(
+      state.index?.chunks ?? 0,
+      state.index?.terms ?? 0,
+      state.embedding?.count ?? 0,
+    );
     autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
     autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
     embedSummary.textContent = `${S.embeddingTitle} · ${state.settings?.embeddingEnabled ? S.embeddingOn : S.embeddingOff}`;
@@ -708,17 +710,6 @@ function mountNotebook(ctx) {
       syncEmbeddingForm();
       setStatus(S.embeddingSaved);
       render();
-    } catch (error) {
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-
-  async function rebuildVectors() {
-    setStatus(S.embeddingRebuilding);
-    try {
-      state = await ctx.invoke('rebuildVectors');
-      setStatus(S.embeddingRebuilt(state.embedding?.count ?? 0));
-      afterStateChange();
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }

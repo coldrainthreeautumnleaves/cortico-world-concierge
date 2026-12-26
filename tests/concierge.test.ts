@@ -318,7 +318,7 @@ describe('Concierge World', () => {
       });
       expect(state.settings.embeddingEnabled).toBe(true);
 
-      state = await invoke(world, 'rebuildVectors');
+      state = await invoke(world, 'reindex');
       expect(state.embedding.count).toBeGreaterThanOrEqual(2);
       expect(state.embedding.dim).toBe(3);
 
