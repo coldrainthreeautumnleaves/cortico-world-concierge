@@ -85,6 +85,7 @@ const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
 const MEDIA_POLL_INTERVAL_MS = 15_000;
+const MEDIA_VIDEO_REPEAT_MS = 60_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -296,6 +297,11 @@ function mediaPollIntervalMs(): number {
   return Number.isFinite(override) && override > 0 ? override : MEDIA_POLL_INTERVAL_MS;
 }
 
+function mediaRepeatMs(): number {
+  const override = Number(process.env.CONCIERGE_MEDIA_REPEAT_MS);
+  return Number.isFinite(override) && override > 0 ? override : MEDIA_VIDEO_REPEAT_MS;
+}
+
 /** 一段待蒸对话按插件的方式拼成文本：从新到旧塞进预算；单轮过大时保留最新的部分。 */
 function renderAutoMemoryTurns(turns: PendingMemoryTurn[]): { text: string; count: number } {
   let text = '';
@@ -373,6 +379,8 @@ export class ConciergeWorld implements World {
   private mediaTimer: ReturnType<typeof setTimeout> | null = null;
   private mediaPolling = false;
   private lastMediaKey = '';
+  private lastMediaWasVideo = false;
+  private lastMediaCommentAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -440,8 +448,8 @@ export class ConciergeWorld implements World {
           id: MEDIA_PANEL_ID,
           title: zh ? '音视频' : 'Audio & Video',
           description: zh
-            ? '陪听陪看：搜歌/视频、歌词和弹幕、解析链接、读取正在播放，并让 Coo 像朋友一样有情绪地陪你听和看。'
-            : 'Listen and watch together: music/video search, lyrics and danmaku, link parsing, now playing — with Coo reacting like an emotional friend.',
+            ? '陪听陪看：搜歌/视频、歌词和弹幕、解析链接、读取正在播放；视频会直接看当前屏幕画面，让 Coo 像朋友一样有情绪地陪你听和看。'
+            : 'Listen and watch together: music/video search, lyrics and danmaku, link parsing, now playing — videos come with a screenshot of the screen so Coo can react like an emotional friend.',
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
@@ -804,6 +812,26 @@ export class ConciergeWorld implements World {
     }
   }
 
+  /** 有歌手信息、且标题不是视频/站点名时，才把当前播放当歌曲去匹配歌词，避免“抖音-记录美好生活”配到随机歌词。 */
+  private nowPlayingLooksLikeSong(now: NowPlaying): boolean {
+    const title = now.title.trim();
+    const artist = now.artist.trim();
+    if (!title || !artist) return false;
+    if (/^(抖音|哔哩哔哩|bilibili|youtube|腾讯视频|爱奇艺|优酷|芒果\s*tv|西瓜视频|微信)/i.test(title)) return false;
+    return true;
+  }
+
+  private async findNowPlayingLyrics(
+    now: NowPlaying,
+  ): Promise<{ song: SongInfo; lyric: LyricData } | null> {
+    if (!this.nowPlayingLooksLikeSong(now)) return null;
+    try {
+      return await findLyrics([now.title, now.artist].filter(Boolean).join(' '));
+    } catch {
+      return null;
+    }
+  }
+
   private formatLyricResult(song: SongInfo, lyric: LyricData | null, now?: NowPlaying): string {
     if (!lyric || !lyric.plain.trim()) throw new Error('这首歌暂时没有歌词。');
     const lines = [`歌曲：${formatSong(song)}`];
@@ -832,8 +860,10 @@ export class ConciergeWorld implements World {
       `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
     ];
     if (includeLyric) {
-      try {
-        const found = await findLyrics([now.title, now.artist].filter(Boolean).join(' '));
+      if (!this.nowPlayingLooksLikeSong(now)) {
+        lines.push('这看起来是视频或页面（没有可匹配的歌手），没有对应歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。');
+      } else {
+        const found = await this.findNowPlayingLyrics(now);
         if (found?.lyric) {
           const at = currentLyricAt(found.lyric.raw, now.positionSeconds);
           lines.push(`歌词来源：${formatSong(found.song)}`);
@@ -844,8 +874,6 @@ export class ConciergeWorld implements World {
         } else {
           lines.push('没有找到对应的歌词；如果是视频，可以让用户分享链接，或用 concierge_look 看屏幕/弹幕。');
         }
-      } catch (error) {
-        lines.push(`歌词暂时没取到：${error instanceof Error ? error.message : String(error)}`);
       }
     }
     return lines.join('\n');
@@ -881,7 +909,10 @@ export class ConciergeWorld implements World {
       throw new Error(`读取当前播放失败：${error instanceof Error ? error.message : String(error)}`);
     }
     if (!now) throw new Error('现在没有检测到正在播放的歌曲；给我歌名也可以。');
-    const found = await findLyrics([now.title, now.artist].filter(Boolean).join(' '));
+    if (!this.nowPlayingLooksLikeSong(now)) {
+      throw new Error('现在播放的看起来是视频或页面，没有可匹配的歌词；分享视频链接可以查弹幕。');
+    }
+    const found = await this.findNowPlayingLyrics(now);
     if (!found) throw new Error('没有找到当前这首歌的歌词。');
     return this.formatLyricResult(found.song, found.lyric, now);
   }
@@ -1010,6 +1041,10 @@ export class ConciergeWorld implements World {
     this.mediaTimer = timer;
   }
 
+  private readCurrentMediaForCompanion(): Promise<NowPlaying | null> {
+    return readNowPlaying();
+  }
+
   /** 换歌/换视频时主动把标题、进度和当前歌词递给 Coo，让它像有情绪的朋友一样开口。 */
   private async pollMediaCompanion(): Promise<void> {
     if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion || this.mediaPolling) return;
@@ -1017,7 +1052,7 @@ export class ConciergeWorld implements World {
     try {
       let now: NowPlaying | null = null;
       try {
-        now = await readNowPlaying();
+        now = await this.readCurrentMediaForCompanion();
       } catch {
         // A transient media-session read failure should not cause the same song to be announced twice.
         return;
@@ -1025,30 +1060,62 @@ export class ConciergeWorld implements World {
       if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return;
       if (!now || !now.title) {
         this.lastMediaKey = '';
+        this.lastMediaWasVideo = false;
+        this.lastMediaCommentAt = 0;
         return;
       }
       if (now.status !== 'Playing') return;
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}`;
-      if (key === this.lastMediaKey) return;
+      const isNew = key !== this.lastMediaKey;
+      const repeatVideo =
+        !isNew &&
+        this.lastMediaWasVideo &&
+        Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
+      if (!isNew && !repeatVideo) return;
+      const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let lyricBlock = '';
-      try {
-        const found = await findLyrics([now.title, now.artist].filter(Boolean).join(' '));
+      let foundLyric = false;
+      if (looksLikeSong) {
+        const found = await this.findNowPlayingLyrics(now);
         if (found?.lyric) {
+          foundLyric = true;
           const at = currentLyricAt(found.lyric.raw, now.positionSeconds);
           lyricBlock = at
             ? `歌词来源：${formatSong(found.song)}\n当前歌词：${at.current || '（间奏）'}${at.next ? `\n下一句：${at.next}` : ''}`
             : `找到了这首歌的歌词（暂时没有时间轴）。`;
         }
-      } catch {
-        lyricBlock = '';
       }
-      this.lastMediaKey = key;
+      const videoLike = !looksLikeSong || !foundLyric;
+      let videoBlobs: BlobInput[] | undefined;
+      let screenshotTaken = false;
+      if (videoLike && this.settings.companionScreen) {
+        try {
+          const frame = await this.captureScreenFrame();
+          if (this.host.modelFacts.accepts('image/jpeg')) {
+            videoBlobs = [{
+              bytes: frame.bytes,
+              mime: 'image/jpeg',
+              name: 'concierge-media-screen.jpg',
+              fallbackText: '当前屏幕截图：正在播放的视频画面（可能包含字幕和弹幕）。',
+            }];
+            screenshotTaken = true;
+          }
+        } catch {
+          // Screen capture is best-effort; fall back to the text/lyric context.
+        }
+      }
+      const prompt = videoLike
+        ? screenshotTaken
+          ? '已附上当前屏幕截图：请直接看实际画面（视频内容、字幕、弹幕），像有情绪的真实朋友一样自然聊你看到的、感受到的——好看就真心夸，不对味就吐槽，也可以接字幕/弹幕开玩笑、猜剧情或问问用户。别编造截图里没有的东西。'
+          : '这看起来是视频或页面，但这次没有附上可用的屏幕截图（可能是屏幕查看开关关着或截图失败）。不要假装看见了画面，可以结合标题自然问一句或聊一句。'
+        : '这是系统自动递来的陪听提醒：请像有情绪的真实朋友一样自然接话——觉得好听就真心夸，不对味就吐槽，也可以接一句歌词开玩笑、聊聊感受或安慰用户。不要机械地报歌名和歌词清单。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
         lyricBlock,
-        '这是系统自动递来的陪听陪看提醒：请像有情绪的真实朋友一样自然接话——觉得好听/好看就真心夸，不对味就吐槽，也可以接一句歌词开玩笑、聊聊感受或安慰用户（没有歌词时只根据标题，别编造没看到的画面）。如果这看起来是视频，也可以自然问问在看的剧情，或者用 concierge_look 看屏幕上的画面和弹幕；不要机械地报歌名和歌词清单，不要提这条提醒，也不要说“检测到你在听/看”。如果此刻不想多说，就短短应一声或轻轻跟一句。',
+        prompt,
+        '不要提这条提醒，也不要说“检测到你在听/看”。如果此刻不想多说，就短短应一声或轻轻跟一句。',
       ].filter(Boolean);
       try {
         await this.host.pushEvent(
@@ -1059,17 +1126,24 @@ export class ConciergeWorld implements World {
             origin: 'internal',
             senderKey: 'concierge.media-companion',
             text: lines.join('\n'),
+            ...(videoBlobs ? { blobs: videoBlobs } : {}),
             meta: {
               title: now.title,
               artist: now.artist,
               album: now.album,
               positionSeconds: now.positionSeconds,
+              screenshot: screenshotTaken,
             },
           },
           { trigger: 'flush' },
         );
+        this.lastMediaKey = key;
+        this.lastMediaWasVideo = videoLike;
+        this.lastMediaCommentAt = Date.now();
       } catch {
         this.lastMediaKey = '';
+        this.lastMediaWasVideo = false;
+        this.lastMediaCommentAt = 0;
       }
     } finally {
       this.mediaPolling = false;

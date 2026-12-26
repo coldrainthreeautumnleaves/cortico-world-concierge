@@ -689,6 +689,44 @@ describe('Concierge World', () => {
     expect(videos[0]).toMatchObject({ bvid: 'BV1GJ411x7h7', title: '【官方 MV】测试' });
   });
 
+  it('陪听陪看：视频事件会附带当前屏幕截图，不再只靠媒体标题', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    (world as unknown as { readCurrentMediaForCompanion: () => Promise<unknown> }).readCurrentMediaForCompanion =
+      async () => ({
+        title: '抖音-记录美好生活',
+        artist: '',
+        album: '',
+        status: 'Playing',
+        positionSeconds: 12,
+        durationSeconds: 180,
+        appId: 'test-player',
+      });
+    (world as unknown as {
+      captureScreenFrame: () => Promise<unknown>;
+    }).captureScreenFrame = async () => ({
+      bytes: Buffer.from('fake-jpeg'),
+      width: 1600,
+      height: 900,
+      screenWidth: 2560,
+      screenHeight: 1600,
+      originX: 0,
+      originY: 0,
+    });
+    await world.start(host);
+    await (world as unknown as { pollMediaCompanion: () => Promise<void> }).pollMediaCompanion();
+    const event = host.events.find((entry) => entry.type === 'concierge.media');
+    expect(event).toBeTruthy();
+    expect(event?.text).toContain('已附上当前屏幕截图');
+    expect(event?.text).toContain('抖音-记录美好生活');
+    expect(event?.text).not.toContain('歌词来源');
+    expect(event?.blobs).toHaveLength(1);
+    expect(event?.blobs?.[0]?.mime).toBe('image/jpeg');
+    expect((event?.blobs?.[0] as unknown as { fallbackText?: string })?.fallbackText).toContain('当前屏幕截图');
+    await world.stop();
+  });
+
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {
     const server = createServer((request, response) => {
       let raw = '';

@@ -145,7 +145,7 @@ const ZH = {
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '检测到换歌或换视频时自动把标题、进度和歌词交给 Coo，让它像真人朋友一样有情绪地夸、吐槽、开玩笑或安慰。',
+  mediaCompanionDesc: '检测到换歌或换视频时自动把标题、进度和歌词交给 Coo；视频会直接附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、开玩笑或安慰。',
 };
 
 const EN = {
@@ -290,7 +290,7 @@ const EN = {
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'When the song or video changes, Coo receives the title, position and lyrics and reacts in character — praise, roast, joke or comfort.',
+  mediaCompanionDesc: 'When the song or video changes, Coo receives the title, position and lyrics; for videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, joke or comfort.',
 };
 
 const ICONS = {
