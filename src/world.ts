@@ -88,6 +88,7 @@ import {
 } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 import { webSearch } from './web-search.ts';
+import { formatOcrForPrompt, ocrImageBytes } from './ocr.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -195,7 +196,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_look',
     description:
-      '看当前电脑屏幕，或看本地的一张图片、本地视频某一秒的画面。用户说“看看我的屏幕 / 这张图是什么意思 / 这个视频 / 弹幕在说什么 / 帮我看看哪里有问题”时用它。按实际看到的内容回答；看不清就说不清，不要编。',
+      '看当前电脑屏幕，或看本地的一张图片、本地视频某一秒的画面。看屏幕时会同时返回本机 OCR 识别出的屏幕文字（含偏左/偏中/偏右的位置），可用来读直播聊天栏/弹幕、字幕和界面文字；如果附了截图也一起看，OCR 有错字时以画面为准。用户说“看看我的屏幕 / 这张图是什么意思 / 这个视频 / 弹幕在说什么 / 帮我看看哪里有问题”时用它。按实际看到的内容回答；看不清就说不清，不要编。',
     tags: ['read', 'snapshot'],
     parameters: {
       type: 'object',
@@ -1580,21 +1581,23 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           return;
         }
       }
-      let videoBlobs: BlobInput[] | undefined;
-      let screenshotTaken = false;
-      if (videoLike && this.settings.companionScreen) {
-        try {
-          const frame = await this.captureScreenFrame(960);
-          if (this.host.modelFacts.accepts('image/jpeg')) {
-            videoBlobs = [{
-              bytes: frame.bytes,
+    let videoBlobs: BlobInput[] | undefined;
+    let screenshotTaken = false;
+    let screenshotOcrText = '';
+    if (videoLike && this.settings.companionScreen) {
+      try {
+        const frame = await this.captureScreenFrame(1600);
+        if (this.host.modelFacts.accepts('image/jpeg')) {
+          videoBlobs = [{
+            bytes: frame.bytes,
               mime: 'image/jpeg',
               name: 'concierge-media-screen.jpg',
               fallbackText: '当前屏幕截图：正在播放的视频或直播画面（可能包含字幕和弹幕）。',
             }];
-            screenshotTaken = true;
-            this.lastMediaScreenshotAt = Date.now();
-          }
+          screenshotTaken = true;
+          this.lastMediaScreenshotAt = Date.now();
+          screenshotOcrText = await this.ocrScreenFrame(frame, 60);
+        }
         } catch {
           // Screen capture is best-effort; fall back to the text/lyric context.
         }
@@ -1610,10 +1613,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ? '系统媒体会话的标题/进度停住没更新，可能已经换了内容；这是刚拍的当前屏幕截图，请以截图里真正的画面和当前听到的内容为准，别按旧标题或刚才聊的话题接。'
             : '系统媒体会话的标题/进度停住没更新，可能已经换了内容；请以当前听到的内容为准，别按旧标题或刚才聊的话题接。'
           : '';
-      const mediaRepeatLine =
+    const mediaRepeatLine =
         this.recentMediaCommentCount >= 2
           ? `这同一首/同一个视频已经陪聊过 ${this.recentMediaCommentCount - 1} 次：别重复之前说过的句式、歌词解读或感叹，这次换个新角度，或只轻轻补一句；别每次都先念一句歌词再解释；「喵呜」只是偶尔用，别每句结尾都加。`
-          : '';
+        : '';
+    const ocrMediaHint = screenshotOcrText
+      ? '下面附了本机屏幕 OCR 文字（可能有错字）：直播右侧聊天栏、或画面上飘过的短句可能是弹幕，可以从中挑一两条自然接话；界面按钮、设置项、视频字幕不要当成弹幕；读不通/看不清就别念，也别编。'
+      : '';
       const prompt = videoLike
         ? screenshotTaken
           ? mediaKind === 'live'
@@ -1631,6 +1637,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         kindLine,
         mediaStaleLine,
         mediaRepeatLine,
+        ocrMediaHint,
+        screenshotOcrText,
         recognizedSong
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
@@ -2620,9 +2628,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           return this.lookAtFile(String(args.path ?? ''), Number(args.at ?? 0));
         }
         this.requireCompanion('screen');
-        const frame = await this.captureScreenFrame();
+        const frame = await this.captureScreenFrame(1920);
+        const ocrText = await this.ocrScreenFrame(frame, 90);
         return this.imageOutcome(
-          `当前屏幕截图：${frame.width}×${frame.height}（原屏幕 ${frame.screenWidth}×${frame.screenHeight}）。concierge_control 的 x/y 使用这张截图的像素坐标。`,
+          `当前屏幕截图：${frame.width}×${frame.height}（原屏幕 ${frame.screenWidth}×${frame.screenHeight}）。concierge_control 的 x/y 使用这张截图的像素坐标。\n\n${ocrText}`,
           frame.bytes,
           'image/jpeg',
           'screen.jpg',
@@ -2730,6 +2739,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const frame = await this.desktop.captureScreen(maxWidth);
     this.lastScreen = frame;
     return frame;
+  }
+
+  /** 对刚拍的屏幕帧做本地 OCR；失败不影响截图本身，只返回不可用说明。 */
+  private async ocrScreenFrame(frame: ScreenFrame, maxLines: number): Promise<string> {
+    try {
+      const ocr = await ocrImageBytes(frame.bytes, 'jpg');
+      return formatOcrForPrompt(ocr, maxLines);
+    } catch (error) {
+      return `屏幕 OCR 不可用：${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   private screenshotPoint(xValue: unknown, yValue: unknown): { x: number; y: number } {

@@ -1,0 +1,113 @@
+/** 本地屏幕文字识别：用 Windows 自带 OCR（中文 zh-Hans-CN），图片只在本机处理。 */
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const OCR_SCRIPT = fileURLToPath(new URL('./ocr.ps1', import.meta.url));
+
+export interface OcrLine {
+  text: string;
+  /** 千分比坐标（相对整张图片宽高，0–1000），方便判断在屏幕左/右/上/下。 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface OcrResult {
+  text: string;
+  lines: OcrLine[];
+}
+
+interface RawOcrLine {
+  text?: unknown;
+  x?: unknown;
+  y?: unknown;
+  width?: unknown;
+  height?: unknown;
+}
+
+interface RawOcrResult {
+  ok?: unknown;
+  error?: unknown;
+  imageWidth?: unknown;
+  imageHeight?: unknown;
+  lines?: unknown;
+}
+
+/** Windows OCR 会在每个中文字之间插空格；还原成正常中文，英文单词间空格保留。 */
+export function cleanOcrText(text: string): string {
+  let value = String(text ?? '').replace(/\s+/g, ' ').trim();
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = value.replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '$1');
+    if (next === value) break;
+    value = next;
+  }
+  return value
+    .replace(/([\u3400-\u9fff])\s+(?=[，。！？、：；（）【】《》“”‘’])/g, '$1')
+    .replace(/([，。！？、：；（）【】《》“”‘’])\s+(?=[\u3400-\u9fff])/g, '$1')
+    .trim();
+}
+
+/** 识别一张图片里的文字；返回按从上到下、从左到右排序的行（含千分比位置）。 */
+export async function ocrImageBytes(bytes: Buffer, extension = 'jpg'): Promise<OcrResult> {
+  if (process.platform !== 'win32') throw new Error('本地 OCR 目前只支持 Windows。');
+  const temp = join(tmpdir(), `concierge-ocr-${randomBytes(6).toString('hex')}.${extension}`);
+  await writeFile(temp, bytes);
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT, temp],
+      { timeout: 25_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
+    );
+    const rawLine = String(stdout ?? '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter(Boolean).pop();
+    if (!rawLine) throw new Error('OCR 没有返回结果。');
+    let parsed: RawOcrResult;
+    try {
+      parsed = JSON.parse(rawLine) as RawOcrResult;
+    } catch {
+      throw new Error('OCR 返回的不是 JSON。');
+    }
+    if (parsed.ok !== true) throw new Error(String(parsed.error ?? 'OCR 识别失败。'));
+    const width = Number(parsed.imageWidth) || 0;
+    const height = Number(parsed.imageHeight) || 0;
+    const rawLines = Array.isArray(parsed.lines) ? (parsed.lines as RawOcrLine[]) : [];
+    const lines: OcrLine[] = [];
+    for (const row of rawLines) {
+      const text = typeof row.text === 'string' ? cleanOcrText(row.text) : '';
+      if (!text) continue;
+      const x = width > 0 ? Math.round((Number(row.x) / width) * 1000) : 0;
+      const y = height > 0 ? Math.round((Number(row.y) / height) * 1000) : 0;
+      const w = width > 0 ? Math.round((Number(row.width) / width) * 1000) : 0;
+      const h = height > 0 ? Math.round((Number(row.height) / height) * 1000) : 0;
+      lines.push({
+        text,
+        x: Number.isFinite(x) ? Math.max(0, Math.min(1000, x)) : 0,
+        y: Number.isFinite(y) ? Math.max(0, Math.min(1000, y)) : 0,
+        width: Number.isFinite(w) ? Math.max(0, Math.min(1000, w)) : 0,
+        height: Number.isFinite(h) ? Math.max(0, Math.min(1000, h)) : 0,
+      });
+    }
+    lines.sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x));
+    return { text: lines.map((line) => line.text).join('\n'), lines };
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+
+/** 把 OCR 结果排成给 Coo 看的文字（文本 + 简单位置，方便区分右侧弹幕区和飘屏弹幕）。 */
+export function formatOcrForPrompt(result: OcrResult, maxLines = 90): string {
+  if (result.lines.length === 0) return '屏幕 OCR：没有识别到文字。';
+  const rows = result.lines.slice(0, maxLines).map((line) => {
+    const hZone = line.x >= 667 ? '偏右' : line.x <= 333 ? '偏左' : '居中';
+    const vZone = line.y <= 220 ? '上部' : line.y >= 780 ? '下部' : '中部';
+    return `${line.text}（${hZone}${vZone}）`;
+  });
+  const more = result.lines.length > maxLines ? `\n（还有 ${result.lines.length - maxLines} 行未列出）` : '';
+  return `屏幕 OCR 文字（本机识别，可能有错；括号是位置，**偏右**通常是直播聊天/弹幕，**上/中部飘过的短句**可能是视频弹幕，字幕和按钮自己分辨）：\n${rows.join('\n')}${more}`;
+}

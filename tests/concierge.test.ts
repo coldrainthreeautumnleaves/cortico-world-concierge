@@ -16,6 +16,7 @@ import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
+import { cleanOcrText, formatOcrForPrompt } from '../src/ocr.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -923,6 +924,8 @@ describe('Concierge World', () => {
       originY: 0,
     });
     (world as unknown as { recognizeSongFromAudio: () => Promise<unknown> }).recognizeSongFromAudio = async () => null;
+    (world as unknown as { ocrScreenFrame: () => Promise<string> }).ocrScreenFrame = async () =>
+      '屏幕 OCR 文字（测试）：主播好厉害';
     await world.start(host);
     await invoke(world, 'saveSettings', { mediaCompanion: true });
     await (world as unknown as { pollMediaCompanion: () => Promise<void> }).pollMediaCompanion();
@@ -931,6 +934,7 @@ describe('Concierge World', () => {
     expect(event?.text).toContain('已附当前屏幕截图');
     expect(event?.text).toContain('抖音-记录美好生活');
     expect(event?.text).toContain('媒体类型：视频（录播或短视频，不是直播）');
+    expect(event?.text).toContain('屏幕 OCR 文字（测试）');
     expect(event?.text).not.toContain('歌词来源');
     expect(event?.blobs).toHaveLength(1);
     expect(event?.blobs?.[0]?.mime).toBe('image/jpeg');
@@ -954,6 +958,7 @@ describe('Concierge World', () => {
     const internals = world as unknown as {
       readCurrentMediaForCompanion: () => Promise<typeof current>;
       captureScreenFrame: () => Promise<unknown>;
+      ocrScreenFrame: () => Promise<string>;
       recognizeSongFromAudio: () => Promise<null>;
       pollMediaCompanion: () => Promise<void>;
       lastCompanionAt: number;
@@ -970,6 +975,7 @@ describe('Concierge World', () => {
       originX: 0,
       originY: 0,
     });
+    internals.ocrScreenFrame = async () => '屏幕 OCR 文字（测试）';
     internals.recognizeSongFromAudio = async () => null;
     await world.start(host);
     await invoke(world, 'saveSettings', { mediaCompanion: true });
@@ -1165,6 +1171,20 @@ describe('Concierge World', () => {
     }
   });
 
+  it('屏幕 OCR 文字：去掉中文之间的多余空格，并按位置标出偏右/偏左/上中部', () => {
+    expect(cleanOcrText('搜 索 你 感 兴 趣 的 内 容')).toBe('搜索你感兴趣的内容');
+    expect(cleanOcrText('deepseek 的 模 型 很 好 用')).toBe('deepseek 的模型很好用');
+    const formatted = formatOcrForPrompt({
+      text: '主 播 好 厉 害\n这 是 弹 幕',
+      lines: [
+        { text: '主播好厉害', x: 800, y: 300, width: 120, height: 30 },
+        { text: '这是弹幕', x: 450, y: 120, width: 120, height: 30 },
+      ],
+    });
+    expect(formatted).toContain('主播好厉害（偏右中部）');
+    expect(formatted).toContain('这是弹幕（居中上部）');
+  });
+
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
     const silent = Buffer.alloc(48_000 * 2 * 2);
     expect(pcmEnergy([silent])).toBe(0);
@@ -1339,6 +1359,8 @@ describe('Concierge World', () => {
       close: () => {},
     };
     (world as unknown as { desktop: unknown }).desktop = fakeDesktop;
+    (world as unknown as { ocrScreenFrame: () => Promise<string> }).ocrScreenFrame = async () =>
+      '屏幕 OCR 文字（测试）';
     await invoke(world, 'saveSettings', { companionScreen: false });
     await expect(tool(world, 'concierge_look').handler({ target: 'screen' }, call)).rejects.toThrow(/开关还没打开/);
     await invoke(world, 'saveSettings', { companionScreen: true });
@@ -1347,6 +1369,7 @@ describe('Concierge World', () => {
       blobs?: Array<{ mime: string }>;
     };
     expect(look.text).toContain('1600×1000');
+    expect(look.text).toContain('屏幕 OCR 文字（测试）');
     expect(look.blobs?.[0]?.mime).toBe('image/jpeg');
 
     await expect(
