@@ -6,7 +6,12 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
   id: 'concierge',
   label: 'Concierge',
   defaults: () => ({ ...CONCIERGE_DEFAULTS }),
-  create: (ctx) => new ConciergeWorld({ dataDir: ctx.dataDir }),
+  create: (ctx) =>
+    new ConciergeWorld({
+      dataDir: ctx.dataDir,
+      secret: (name) => ctx.secret(name),
+      storeSecret: (name, value) => ctx.storeSecret(name, value),
+    }),
   describe: {
     tools: describeTools(CONCIERGE_TOOL_DECLS, {
       concierge_search: {

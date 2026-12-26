@@ -24,6 +24,28 @@ const ZH = {
   imported: (r) => `已导入：记忆 ${r.memories} 条 · 资料 ${r.docs} 篇 · 跳过 ${r.skipped} 条。`,
   importFailed: '导入失败：',
   importBadFile: '这不是 Concierge 的导出文件。',
+  embeddingTitle: '向量检索',
+  embeddingDesc: '可选：填一个 OpenAI 兼容的 embeddings 接口，配了会做语义检索；没配就用本地关键词索引。密钥只保存在这台电脑上。',
+  embeddingUrl: '接口地址',
+  embeddingUrlPlaceholder: '例如 https://api.example.com/v1',
+  embeddingModel: '模型',
+  embeddingModelPlaceholder: '例如 text-embedding-3-small',
+  embeddingKey: '密钥',
+  embeddingKeyPlaceholder: 'API Key（没有可不填）',
+  embeddingKeySaved: '已保存（留空不改）',
+  embeddingEnable: '启用向量检索',
+  embeddingSave: '保存配置',
+  embeddingTest: '测试连接',
+  embeddingRebuild: '重建向量索引',
+  embeddingOn: '已启用',
+  embeddingOff: '未启用',
+  embeddingNone: '还没有向量索引',
+  embeddingState: (n, dim) => `向量索引：${n} 条${dim ? ` · ${dim} 维` : ''}`,
+  embeddingTesting: '正在测试连接…',
+  embeddingTestOk: (dim) => `连接成功：返回 ${dim} 维向量。`,
+  embeddingSaved: '向量检索配置已保存。',
+  embeddingRebuilding: '正在生成向量索引…',
+  embeddingRebuilt: (n) => `向量索引已重建：${n} 条。`,
   memoryTitle: '记忆',
   memoryDesc: '一句话一条，记住关于你的事。',
   memoryPlaceholder: '记一条，比如：我喜欢喝美式',
@@ -84,6 +106,28 @@ const EN = {
   imported: (r) => `Imported: ${r.memories} memories · ${r.docs} documents · ${r.skipped} skipped.`,
   importFailed: 'Import failed: ',
   importBadFile: 'This is not a Concierge export file.',
+  embeddingTitle: 'Vector search',
+  embeddingDesc: 'Optional: enter an OpenAI-compatible embeddings endpoint for semantic search. Without one, the local keyword index is used. The key stays on this computer.',
+  embeddingUrl: 'Endpoint',
+  embeddingUrlPlaceholder: 'e.g. https://api.example.com/v1',
+  embeddingModel: 'Model',
+  embeddingModelPlaceholder: 'e.g. text-embedding-3-small',
+  embeddingKey: 'Key',
+  embeddingKeyPlaceholder: 'API key (optional for local endpoints)',
+  embeddingKeySaved: 'Saved (leave blank to keep)',
+  embeddingEnable: 'Enable vector search',
+  embeddingSave: 'Save settings',
+  embeddingTest: 'Test connection',
+  embeddingRebuild: 'Rebuild vector index',
+  embeddingOn: 'enabled',
+  embeddingOff: 'off',
+  embeddingNone: 'No vector index yet',
+  embeddingState: (n, dim) => `Vector index: ${n} items${dim ? ` · ${dim} dims` : ''}`,
+  embeddingTesting: 'Testing connection…',
+  embeddingTestOk: (dim) => `Connected: got a ${dim}-dim vector.`,
+  embeddingSaved: 'Vector search settings saved.',
+  embeddingRebuilding: 'Building the vector index…',
+  embeddingRebuilt: (n) => `Vector index rebuilt: ${n} items.`,
   memoryTitle: 'Memories',
   memoryDesc: 'One sentence each, facts about you.',
   memoryPlaceholder: 'Remember something, e.g. I like black coffee',
@@ -278,6 +322,45 @@ function mountNotebook(ctx) {
 
   hero.append(heroTop, searchWrap, toolsBar);
 
+  // ── 向量检索（可选）────────────────────────────────────────────────────────
+  const embedDetails = node('details', 'concierge-embed');
+  const embedSummary = node('summary', 'concierge-embed-summary', S.embeddingTitle);
+  const embedBody = node('div', 'concierge-embed-body');
+  embedBody.append(node('p', 'concierge-embed-desc', S.embeddingDesc));
+  const embedUrlInput = ui.input({ placeholder: S.embeddingUrlPlaceholder });
+  embedUrlInput.classList.add('concierge-embed-input');
+  embedUrlInput.setAttribute('aria-label', S.embeddingUrl);
+  const embedModelInput = ui.input({ placeholder: S.embeddingModelPlaceholder });
+  embedModelInput.classList.add('concierge-embed-input');
+  embedModelInput.setAttribute('aria-label', S.embeddingModel);
+  const embedKeyInput = ui.input({ type: 'password', placeholder: S.embeddingKeyPlaceholder });
+  embedKeyInput.classList.add('concierge-embed-input');
+  embedKeyInput.setAttribute('aria-label', S.embeddingKey);
+  const embedFields = node('div', 'concierge-embed-fields');
+  embedFields.append(
+    ui.field(S.embeddingUrl, embedUrlInput),
+    ui.field(S.embeddingModel, embedModelInput),
+    ui.field(S.embeddingKey, embedKeyInput),
+  );
+  const embedEnabledBox = ui.checkbox(S.embeddingEnable, { checked: false });
+  embedEnabledBox.el.classList.add('concierge-check');
+  const embedActions = ui.rowbar();
+  const embedTestButton = ui.button(S.embeddingTest, { size: 'sm', onClick: () => void testEmbedding() });
+  embedTestButton.classList.add('concierge-ghost');
+  const embedSaveButton = ui.button(S.embeddingSave, {
+    size: 'sm',
+    variant: 'primary',
+    onClick: () => void saveEmbedding(),
+  });
+  const embedRebuildButton = ui.button(S.embeddingRebuild, { size: 'sm', onClick: () => void rebuildVectors() });
+  embedRebuildButton.classList.add('concierge-ghost');
+  embedActions.append(embedTestButton, embedSaveButton, embedRebuildButton);
+  const embedInfo = node('span', 'concierge-embed-info', S.embeddingNone);
+  const embedFooter = node('div', 'concierge-embed-footer');
+  embedFooter.append(embedActions, embedInfo);
+  embedBody.append(embedFields, embedEnabledBox.el, embedFooter);
+  embedDetails.append(embedSummary, embedBody);
+
   const searchSummary = node('div', 'concierge-search-summary');
   searchSummary.hidden = true;
   const status = ui.msgline('');
@@ -393,7 +476,7 @@ function mountNotebook(ctx) {
   editorCard.append(docTitleEdit, docContentEdit, editorFooter);
   editor.append(editorTop, editorCard);
 
-  shell.append(hero, searchSummary, status, grid, editor);
+  shell.append(hero, embedDetails, searchSummary, status, grid, editor);
   root.append(shell);
 
   function setStatus(text, bad) {
@@ -507,10 +590,15 @@ function mountNotebook(ctx) {
     indexInfo.textContent = S.indexInfo(state.index?.chunks ?? 0, state.index?.terms ?? 0);
     autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
     autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
+    embedSummary.textContent = `${S.embeddingTitle} · ${state.settings?.embeddingEnabled ? S.embeddingOn : S.embeddingOff}`;
+    embedInfo.textContent = state.embedding?.count
+      ? S.embeddingState(state.embedding.count, state.embedding.dim ?? 0)
+      : S.embeddingNone;
 
     const inDoc = Boolean(openDoc);
     editor.hidden = !inDoc;
     hero.hidden = inDoc;
+    embedDetails.hidden = inDoc;
     grid.hidden = inDoc;
     searchSummary.hidden = inDoc || query.length === 0;
     if (inDoc) return;
@@ -587,6 +675,55 @@ function mountNotebook(ctx) {
     }
   }
 
+  function syncEmbeddingForm() {
+    embedUrlInput.value = state.settings?.embeddingUrl ?? '';
+    embedModelInput.value = state.settings?.embeddingModel ?? '';
+    embedEnabledBox.setChecked(Boolean(state.settings?.embeddingEnabled));
+    embedKeyInput.value = '';
+    embedKeyInput.placeholder = state.settings?.embeddingHasKey ? S.embeddingKeySaved : S.embeddingKeyPlaceholder;
+  }
+
+  async function testEmbedding() {
+    setStatus(S.embeddingTesting);
+    try {
+      const result = await ctx.invoke('embeddingTest', [{
+        embeddingUrl: embedUrlInput.value,
+        embeddingModel: embedModelInput.value,
+        embeddingKey: embedKeyInput.value,
+      }]);
+      setStatus(S.embeddingTestOk(result?.dim ?? 0));
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveEmbedding() {
+    try {
+      state = await ctx.invoke('saveSettings', [{
+        embeddingEnabled: embedEnabledBox.checked,
+        embeddingUrl: embedUrlInput.value,
+        embeddingModel: embedModelInput.value,
+        embeddingKey: embedKeyInput.value,
+      }]);
+      syncEmbeddingForm();
+      setStatus(S.embeddingSaved);
+      render();
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function rebuildVectors() {
+    setStatus(S.embeddingRebuilding);
+    try {
+      state = await ctx.invoke('rebuildVectors');
+      setStatus(S.embeddingRebuilt(state.embedding?.count ?? 0));
+      afterStateChange();
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
   async function exportBackup() {
     try {
       const data = await ctx.invoke('exportData');
@@ -660,6 +797,7 @@ function mountNotebook(ctx) {
   async function load() {
     try {
       state = await ctx.invoke('load');
+      syncEmbeddingForm();
       render();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);

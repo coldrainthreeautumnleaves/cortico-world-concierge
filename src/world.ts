@@ -8,6 +8,7 @@ import {
   DOC_TITLE_MAX_CHARS,
   MEMORY_MAX_CHARS,
   type ConciergeSettings,
+  type VectorIndexData,
 } from './store.ts';
 import {
   buildIndex,
@@ -15,12 +16,17 @@ import {
   highlightTerms,
   searchIndex,
   type ConciergeIndex,
+  type SearchHits,
 } from './search.ts';
+import { cosineSimilarity, embedTexts, type EmbeddingConfig } from './embeddings.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
+const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
+const SEMANTIC_MIN = 0.25;
+const EMBEDDING_BATCH = 32;
 
 export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
@@ -82,6 +88,8 @@ function clip(text: string, max: number): string {
 
 export interface ConciergeWorldOptions {
   dataDir: string;
+  secret?: (name: string) => string;
+  storeSecret?: (name: string, value: string) => void;
 }
 
 export class ConciergeWorld implements World {
@@ -91,11 +99,13 @@ export class ConciergeWorld implements World {
   private settings: ConciergeSettings;
   private index: ConciergeIndex | null = null;
   private indexDirty = true;
+  private readonly opts: ConciergeWorldOptions;
   /** 自动回忆 / 自动记忆各自处理到的最新用户消息 cursor。 */
   private lastRecallCursor = -1;
   private lastMemoryCursor = -1;
 
   constructor(options: ConciergeWorldOptions) {
+    this.opts = options;
     this.store = new ConciergeStore(options.dataDir);
     this.settings = this.store.readSettings();
   }
@@ -203,6 +213,156 @@ export class ConciergeWorld implements World {
     return index;
   }
 
+  private embeddingKey(): string {
+    try {
+      return this.opts.secret?.(EMBEDDING_KEY_NAME) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  private embeddingConfig(): EmbeddingConfig | null {
+    if (!this.settings.embeddingEnabled) return null;
+    const url = this.settings.embeddingUrl.trim();
+    const model = this.settings.embeddingModel.trim();
+    if (!url || !model) return null;
+    return { url, model, key: this.embeddingKey() };
+  }
+
+  private vectorInfo(): { count: number; dim: number; updatedAt: string } {
+    const data = this.store.readVectors();
+    return {
+      count: data ? Object.keys(data.vectors).length : 0,
+      dim: data?.dim ?? 0,
+      updatedAt: data?.updatedAt ?? '',
+    };
+  }
+
+  /** Refresh the local vector cache for the current chunks/memories; embeddings come only from the user's endpoint. */
+  private async syncVectorIndex(
+    index: ConciergeIndex,
+  ): Promise<{ data: VectorIndexData; config: EmbeddingConfig } | null> {
+    const config = this.embeddingConfig();
+    if (!config) return null;
+    const needed = new Map<string, string>();
+    for (const chunk of index.chunks) needed.set(`c:${chunk.docId}:${chunk.seq}`, chunk.text);
+    const memoryTexts = new Map(this.store.listMemories().map((memory) => [memory.id, memory.text]));
+    for (const entry of index.memories) needed.set(`m:${entry.id}`, memoryTexts.get(entry.id) ?? '');
+    const saved = this.store.readVectors();
+    const sameConfig = saved && saved.url === config.url && saved.model === config.model;
+    const vectors: Record<string, number[]> = {};
+    if (saved && sameConfig) {
+      for (const key of needed.keys()) {
+        const vec = saved.vectors[key];
+        if (Array.isArray(vec) && vec.length > 0) vectors[key] = vec;
+      }
+    }
+    const missing = [...needed.entries()].filter(([key]) => !vectors[key]);
+    for (let i = 0; i < missing.length; i += EMBEDDING_BATCH) {
+      const batch = missing.slice(i, i + EMBEDDING_BATCH);
+      const returned = await embedTexts(
+        config,
+        batch.map(([, text]) => (text || ' ').slice(0, 6000)),
+      );
+      returned.forEach((vector, position) => {
+        const key = batch[position]?.[0];
+        if (key) vectors[key] = vector;
+      });
+    }
+    const data: VectorIndexData = {
+      url: config.url,
+      model: config.model,
+      dim: Object.values(vectors)[0]?.length ?? 0,
+      vectors,
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.writeVectors(data);
+    return { data, config };
+  }
+
+  /** Keyword index first; when embeddings are configured, semantic hits fuse in by rank. */
+  private async hybridSearch(query: string, limit: number): Promise<SearchHits> {
+    const index = this.ensureIndex();
+    const memories = this.store.listMemories();
+    const docs = this.store.listDocs();
+    const keyword = searchIndex(index, memories, docs, query, limit);
+    if (!this.embeddingConfig()) return keyword;
+    let semantic: SearchHits | null = null;
+    try {
+      const synced = await this.syncVectorIndex(index);
+      if (!synced) return keyword;
+      const [queryVec] = await embedTexts(synced.config, [query]);
+      if (!queryVec) return keyword;
+      const memoryById = new Map(memories.map((memory) => [memory.id, memory]));
+      const memoryRanked = index.memories
+        .map((entry) => ({
+          id: entry.id,
+          score: cosineSimilarity(queryVec, synced.data.vectors[`m:${entry.id}`] ?? []),
+        }))
+        .filter((entry) => entry.score >= SEMANTIC_MIN && memoryById.has(entry.id))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+      const bestDocs = new Map<string, { score: number; chunk: (typeof index.chunks)[number] }>();
+      for (const chunk of index.chunks) {
+        const vec = synced.data.vectors[`c:${chunk.docId}:${chunk.seq}`];
+        if (!vec) continue;
+        const score = cosineSimilarity(queryVec, vec);
+        if (score < SEMANTIC_MIN) continue;
+        const previous = bestDocs.get(chunk.docId);
+        if (!previous || score > previous.score) bestDocs.set(chunk.docId, { score, chunk });
+      }
+      const docById = new Map(docs.map((doc) => [doc.id, doc]));
+      const docRanked = Array.from(bestDocs.entries())
+        .filter(([id]) => docById.has(id))
+        .sort((a, b) => b[1].score - a[1].score)
+        .slice(0, limit);
+      semantic = {
+        memories: memoryRanked.map((entry) => ({
+          memory: memoryById.get(entry.id)!,
+          score: entry.score,
+        })),
+        docs: docRanked.map(([id, matched]) => ({
+          doc: docById.get(id)!,
+          score: matched.score,
+          snippet: matched.chunk.text.replace(/\s+/g, ' ').slice(0, 240),
+        })),
+      };
+    } catch {
+      return keyword;
+    }
+    if (!semantic || (semantic.memories.length === 0 && semantic.docs.length === 0)) return keyword;
+    const fusedMemories = new Map<string, { hit: SearchHits['memories'][number]; score: number }>();
+    keyword.memories.forEach((hit, rank) => {
+      fusedMemories.set(hit.memory.id, { hit, score: 1 / (60 + rank + 1) });
+    });
+    semantic.memories.forEach((hit, rank) => {
+      const score = 1 / (60 + rank + 1);
+      const existing = fusedMemories.get(hit.memory.id);
+      if (existing) existing.score += score;
+      else fusedMemories.set(hit.memory.id, { hit, score });
+    });
+    const fusedDocs = new Map<string, { hit: SearchHits['docs'][number]; score: number }>();
+    keyword.docs.forEach((hit, rank) => {
+      fusedDocs.set(hit.doc.id, { hit, score: 1 / (60 + rank + 1) });
+    });
+    semantic.docs.forEach((hit, rank) => {
+      const score = 1 / (60 + rank + 1);
+      const existing = fusedDocs.get(hit.doc.id);
+      if (existing) existing.score += score;
+      else fusedDocs.set(hit.doc.id, { hit, score });
+    });
+    return {
+      memories: [...fusedMemories.values()]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map((entry) => entry.hit),
+      docs: [...fusedDocs.values()]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map((entry) => entry.hit),
+    };
+  }
+
   /** 从事件库最近的一段里取最后一条新的用户消息（桌宠气泡/对话页、控制台对话）。 */
   private latestUserMessage(afterCursor: number): { cursor: number; text: string } | null {
     const host = this.host;
@@ -282,13 +442,7 @@ export class ConciergeWorld implements World {
       handler: async (args) => {
         const query = typeof args.query === 'string' ? args.query.trim() : '';
         if (!query) throw new Error('query 不能为空。');
-        const hits = searchIndex(
-          this.ensureIndex(),
-          this.store.listMemories(),
-          this.store.listDocs(),
-          query,
-          SEARCH_LIMIT,
-        );
+        const hits = await this.hybridSearch(query, SEARCH_LIMIT);
         return formatSearchResults(query, hits);
       },
     };
@@ -339,7 +493,8 @@ export class ConciergeWorld implements World {
         terms: index.termCount,
         builtAt: index.builtAt,
       },
-      settings: this.settings,
+      settings: { ...this.settings, embeddingHasKey: this.embeddingKey() !== '' },
+      embedding: this.vectorInfo(),
     };
   }
 
@@ -398,13 +553,7 @@ export class ConciergeWorld implements World {
         return this.panelState();
       case 'search': {
         const query = typeof arg.query === 'string' ? arg.query.trim() : '';
-        const hits = searchIndex(
-          this.ensureIndex(),
-          this.store.listMemories(),
-          this.store.listDocs(),
-          query,
-          20,
-        );
+        const hits = await this.hybridSearch(query, 20);
         return {
           memories: hits.memories.map((hit) => ({
             id: hit.memory.id,
@@ -457,12 +606,64 @@ export class ConciergeWorld implements World {
         const imported = this.importPayload(arg.payload);
         return { ...this.panelState(), imported };
       }
-      case 'saveSettings':
+      case 'saveSettings': {
+        const embeddingEnabled =
+          typeof arg.embeddingEnabled === 'boolean' ? arg.embeddingEnabled : this.settings.embeddingEnabled;
+        const embeddingUrl =
+          typeof arg.embeddingUrl === 'string' ? arg.embeddingUrl.trim() : this.settings.embeddingUrl;
+        const embeddingModel =
+          typeof arg.embeddingModel === 'string' ? arg.embeddingModel.trim() : this.settings.embeddingModel;
+        if (embeddingEnabled && (!embeddingUrl || !embeddingModel)) {
+          throw new Error('启用 embedding 之前，先填接口地址和模型名。');
+        }
         this.settings = this.store.writeSettings({
           autoRecall: typeof arg.autoRecall === 'boolean' ? arg.autoRecall : undefined,
           autoMemory: typeof arg.autoMemory === 'boolean' ? arg.autoMemory : undefined,
+          embeddingEnabled,
+          embeddingUrl,
+          embeddingModel,
         });
+        if (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '') {
+          try {
+            this.opts.storeSecret?.(EMBEDDING_KEY_NAME, arg.embeddingKey.trim());
+          } catch (error) {
+            throw new Error(`embedding 密钥保存失败：${error instanceof Error ? error.message : String(error)}`);
+          }
+          this.settings = this.store.readSettings();
+        }
         return this.panelState();
+      }
+      case 'embeddingTest': {
+        const url =
+          typeof arg.embeddingUrl === 'string' && arg.embeddingUrl.trim()
+            ? arg.embeddingUrl.trim()
+            : this.settings.embeddingUrl;
+        const model =
+          typeof arg.embeddingModel === 'string' && arg.embeddingModel.trim()
+            ? arg.embeddingModel.trim()
+            : this.settings.embeddingModel;
+        const key =
+          typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim()
+            ? arg.embeddingKey.trim()
+            : this.embeddingKey();
+        if (!url || !model) throw new Error('先填 embedding 接口地址和模型名。');
+        const [vector] = await embedTexts({ url, model, key }, ['concierge embedding probe']);
+        return { ok: true, dim: vector?.length ?? 0 };
+      }
+      case 'rebuildVectors': {
+        const config = this.embeddingConfig();
+        if (!config) throw new Error('还没有启用 embedding 配置。');
+        const index = this.ensureIndex();
+        this.store.writeVectors({
+          url: config.url,
+          model: config.model,
+          dim: 0,
+          vectors: {},
+          updatedAt: new Date().toISOString(),
+        });
+        await this.syncVectorIndex(index);
+        return this.panelState();
+      }
       default:
         throw new Error(`未知操作：${method}`);
     }

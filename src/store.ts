@@ -81,24 +81,41 @@ export interface ConciergeSettings {
   autoRecall: boolean;
   /** 开启后，把用户明确说「记住…」的话自动存进记忆。默认关。 */
   autoMemory: boolean;
+  /** 可选：OpenAI 兼容的 embeddings 接口，用来做语义检索。 */
+  embeddingEnabled: boolean;
+  embeddingUrl: string;
+  embeddingModel: string;
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   autoRecall: true,
   autoMemory: false,
+  embeddingEnabled: false,
+  embeddingUrl: '',
+  embeddingModel: '',
 };
+
+export interface VectorIndexData {
+  url: string;
+  model: string;
+  dim: number;
+  vectors: Record<string, number[]>;
+  updatedAt: string;
+}
 
 export class ConciergeStore {
   readonly memoryFile: string;
   readonly knowledgeFile: string;
   readonly indexFile: string;
   readonly settingsFile: string;
+  readonly vectorsFile: string;
 
   constructor(readonly dataDir: string) {
     this.memoryFile = join(dataDir, 'concierge-memory.json');
     this.knowledgeFile = join(dataDir, 'concierge-knowledge.json');
     this.indexFile = join(dataDir, 'concierge-index.json');
     this.settingsFile = join(dataDir, 'concierge-settings.json');
+    this.vectorsFile = join(dataDir, 'concierge-vectors.json');
   }
 
   listMemories(): MemoryEntry[] {
@@ -196,6 +213,9 @@ export class ConciergeStore {
       return {
         autoRecall: parsed.autoRecall !== false,
         autoMemory: parsed.autoMemory === true,
+        embeddingEnabled: parsed.embeddingEnabled === true,
+        embeddingUrl: typeof parsed.embeddingUrl === 'string' ? parsed.embeddingUrl.trim() : '',
+        embeddingModel: typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -210,6 +230,9 @@ export class ConciergeStore {
       ...this.readSettings(),
       ...(typeof patch.autoRecall === 'boolean' ? { autoRecall: patch.autoRecall } : {}),
       ...(typeof patch.autoMemory === 'boolean' ? { autoMemory: patch.autoMemory } : {}),
+      ...(typeof patch.embeddingEnabled === 'boolean' ? { embeddingEnabled: patch.embeddingEnabled } : {}),
+      ...(typeof patch.embeddingUrl === 'string' ? { embeddingUrl: patch.embeddingUrl.trim() } : {}),
+      ...(typeof patch.embeddingModel === 'string' ? { embeddingModel: patch.embeddingModel.trim() } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;
@@ -217,5 +240,19 @@ export class ConciergeStore {
 
   writeIndex(index: unknown): void {
     writeJson(this.indexFile, index);
+  }
+
+  readVectors(): VectorIndexData | null {
+    try {
+      const parsed = JSON.parse(readFileSync(this.vectorsFile, 'utf8')) as VectorIndexData;
+      if (parsed && typeof parsed === 'object' && parsed.vectors && typeof parsed.vectors === 'object') return parsed;
+    } catch {
+      // No vector index yet (or it is unreadable): it will be rebuilt when needed.
+    }
+    return null;
+  }
+
+  writeVectors(data: VectorIndexData): void {
+    writeJson(this.vectorsFile, data);
   }
 }

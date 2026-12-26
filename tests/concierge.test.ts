@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { ToolCallContext } from 'cortico/core/types.ts';
 import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts';
 import { CONCIERGE } from '../src/definition.ts';
@@ -279,5 +281,51 @@ describe('Concierge World', () => {
     const state = await invoke(world, 'load');
     expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('我喜欢雨天');
     expect(state.settings.autoMemory).toBe(true);
+  });
+
+  it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {
+    const server = createServer((request, response) => {
+      let raw = '';
+      request.on('data', (chunk) => { raw += chunk; });
+      request.on('end', () => {
+        const payload = JSON.parse(raw) as { input: string[] };
+        const data = payload.input.map((text, index) => ({
+          index,
+          embedding: /海豚|海洋|鲸/.test(text) ? [1, 0, 0] : /雨/.test(text) ? [0, 0, 1] : [0, 1, 0],
+        }));
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ data }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const url = `http://127.0.0.1:${port}/v1`;
+    try {
+      const world = makeWorld();
+      await tool(world, 'concierge_add_knowledge').handler(
+        { title: '海洋', content: '海豚在蓝色的大海里游泳。' },
+        call,
+      );
+      await tool(world, 'concierge_remember').handler({ text: '我喜欢雨天' }, call);
+
+      const tested = await invoke(world, 'embeddingTest', { embeddingUrl: url, embeddingModel: 'stub-embed' });
+      expect(tested.dim).toBe(3);
+
+      let state = await invoke(world, 'saveSettings', {
+        embeddingEnabled: true,
+        embeddingUrl: url,
+        embeddingModel: 'stub-embed',
+      });
+      expect(state.settings.embeddingEnabled).toBe(true);
+
+      state = await invoke(world, 'rebuildVectors');
+      expect(state.embedding.count).toBeGreaterThanOrEqual(2);
+      expect(state.embedding.dim).toBe(3);
+
+      const hits = await invoke(world, 'search', { query: '鲸' });
+      expect(hits.docs.map((doc: { title: string }) => doc.title)).toContain('海洋');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
