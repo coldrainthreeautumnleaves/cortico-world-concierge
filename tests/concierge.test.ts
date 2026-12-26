@@ -48,6 +48,8 @@ describe('Concierge World', () => {
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
+    expect(ui.label).toBe('聚合管理');
+    expect(world.webUi('en').label).toBe('Concierge');
     expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
@@ -178,7 +180,7 @@ describe('Concierge World', () => {
       cortico: { locales?: Record<string, { displayName?: string; description?: string }> };
     };
     expect(/[\u4e00-\u9fff]/.test(pkg.description)).toBe(false);
-    expect(pkg.cortico.locales?.zh?.displayName).toBe('Concierge');
+    expect(pkg.cortico.locales?.zh?.displayName).toBe('聚合管理');
     expect(pkg.cortico.locales?.zh?.description).toContain('聚合工具箱');
   });
 });

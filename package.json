@@ -39,7 +39,7 @@
     "tags": [],
     "locales": {
       "zh": {
-        "displayName": "Concierge",
+        "displayName": "聚合管理",
         "description": "Concierge：给 Coopanion 桌宠的聚合工具箱。第一版是本地记忆与知识库：一份全局记忆、一个知识库、关键词检索，数据只存本机。"
       }
     }

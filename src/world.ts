@@ -92,7 +92,7 @@ export class ConciergeWorld implements World {
   webUi(language?: Language): WorldWebUiDecl {
     const zh = isChinese(language);
     return {
-      label: 'Concierge',
+      label: zh ? '聚合管理' : 'Concierge',
       panels: [
         {
           id: PANEL_ID,
