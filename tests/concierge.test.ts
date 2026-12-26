@@ -515,6 +515,63 @@ describe('Concierge World', () => {
     }
   });
 
+  it('上下文交接（压缩）后会立刻蒸馏待整理对话，不用等 30 分钟静默', async () => {
+    const world = makeWorld();
+    try {
+      const host = new FakeHost();
+      (host.store as unknown as { latestCursor: () => number }).latestCursor = () => 10;
+      (host.store as unknown as { range: () => unknown[] }).range = () => [{
+        cursor: 12,
+        ts: new Date().toISOString(),
+        type: 'desktop-pet.message',
+        source: 'desktop-pet',
+        origin: 'internal',
+        text: '用户：我最喜欢的水果是芒果。',
+        meta: { text: '我最喜欢的水果是芒果。', via: 'chat' },
+      }];
+      await world.start(host);
+      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false });
+      let capturedTranscript = '';
+      (world as unknown as { distillTranscript: (text: string) => Promise<unknown> }).distillTranscript =
+        async (transcript: string) => {
+          capturedTranscript = transcript;
+          return {
+            ok: true,
+            worth: true,
+            title: '喜欢的水果',
+            summary: '小冷最喜欢的水果是芒果。',
+            keywords: ['水果', '芒果'],
+          };
+        };
+      world.onRunPhase({ state: 'delivering', running: [], enteredAt: new Date().toISOString() });
+      const tap = world.outputTap();
+      tap?.onEvent({
+        type: 'response.output_item.done',
+        item: {
+          type: 'function_call',
+          name: 'pet_say',
+          arguments: JSON.stringify({ script: '【开心】芒果好吃！' }),
+        },
+      } as never);
+      world.onTurnEnded();
+      let state: any = await invoke(world, 'load');
+      expect(state.autoMemory.pendingTurns).toBe(1);
+      expect(state.memories).toEqual([]);
+      world.onRunPhase({ state: 'handoff', running: [], enteredAt: new Date().toISOString() });
+      world.onRunPhase({ state: 'idle', running: [], enteredAt: new Date().toISOString() });
+      for (let i = 0; i < 100; i += 1) {
+        if (state.memories.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        state = await invoke(world, 'load');
+      }
+      expect(capturedTranscript).toContain('我最喜欢的水果是芒果。');
+      expect(state.memories.map((entry: { text: string }) => entry.text).join('\n')).toContain('小冷最喜欢的水果是芒果');
+      expect(state.autoMemory.pendingTurns).toBe(0);
+    } finally {
+      await world.stop();
+    }
+  });
+
   it('自动蒸馏复用 Coopanion 当前模型端点，解析 JSON 结果', async () => {
     let capturedPath = '';
     let capturedAuth = '';

@@ -1,10 +1,11 @@
 /** 音乐解析与陪听：网易云 / QQ 音乐搜索、歌词、分享链接解析，以及 Windows 当前播放。 */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const NOW_PLAYING_SCRIPT = fileURLToPath(new URL('./now-playing.ps1', import.meta.url));
+const NOW_PLAYING_WATCH_SCRIPT = fileURLToPath(new URL('./now-playing-watch.ps1', import.meta.url));
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36';
 
@@ -424,17 +425,10 @@ export async function parseMusicLink(
   throw new Error('目前只支持网易云音乐和 QQ 音乐的歌曲线链接。');
 }
 
-/** 读取 Windows 媒体会话（Windows 10+ 的“正在播放”），拿歌名、歌手、进度。 */
-export async function readNowPlaying(): Promise<NowPlaying | null> {
-  if (process.platform !== 'win32') return null;
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', NOW_PLAYING_SCRIPT],
-    { timeout: 15_000, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'utf8' },
-  );
-  const raw = String(stdout ?? '').replace(/^\uFEFF/, '').trim();
-  if (!raw) return null;
-  const line = raw.split(/\r?\n/).filter(Boolean).pop() ?? '';
+function parseNowPlayingRaw(raw: string): NowPlaying | null {
+  const clean = raw.replace(/^\uFEFF/, '').trim();
+  if (!clean) return null;
+  const line = clean.split(/\r?\n/).filter(Boolean).pop() ?? '';
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -454,6 +448,108 @@ export async function readNowPlaying(): Promise<NowPlaying | null> {
     durationSeconds: typeof record.durationSeconds === 'number' ? record.durationSeconds : 0,
     appId: textOf(record.appId),
   };
+}
+
+interface NowPlayingWatch {
+  child: ReturnType<typeof spawn>;
+  latest: NowPlaying | null;
+  latestAt: number;
+  ready: boolean;
+  buffer: string;
+  waiters: Array<(ready: boolean) => void>;
+}
+
+let nowPlayingWatch: NowPlayingWatch | null = null;
+
+/**
+ * 常驻探测：每约 0.4 秒读一次系统媒体会话并通过 stdout 输出 JSON 行。
+ * 一次 PowerShell 启动约 1 秒，之前每轮陪看轮询都要重新启动，既慢又费 CPU；常驻后读取几乎是瞬时的。
+ */
+export function startNowPlayingWatch(): void {
+  if (process.platform !== 'win32' || nowPlayingWatch) return;
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', NOW_PLAYING_WATCH_SCRIPT, String(process.pid)],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  } catch {
+    return;
+  }
+  const state: NowPlayingWatch = { child, latest: null, latestAt: 0, ready: false, buffer: '', waiters: [] };
+  nowPlayingWatch = state;
+  const stdout = child.stdout;
+  if (stdout) {
+    stdout.setEncoding('utf8');
+    stdout.on('data', (chunk: string) => {
+      state.buffer += chunk;
+      let index: number;
+      while ((index = state.buffer.indexOf('\n')) >= 0) {
+        const line = state.buffer.slice(0, index).trim();
+        state.buffer = state.buffer.slice(index + 1);
+        if (!line) continue;
+        state.latest = parseNowPlayingRaw(line);
+        state.latestAt = Date.now();
+        state.ready = true;
+        for (const waiter of state.waiters.splice(0)) waiter(true);
+      }
+    });
+  }
+  child.stderr?.resume();
+  const fail = () => {
+    if (nowPlayingWatch !== state) return;
+    nowPlayingWatch = null;
+    for (const waiter of state.waiters.splice(0)) waiter(false);
+  };
+  child.on('exit', fail);
+  child.on('error', fail);
+  child.unref?.();
+}
+
+/** 停掉常驻探测进程（扩展停止或关掉陪听陪看时调用）。 */
+export function stopNowPlayingWatch(): void {
+  const state = nowPlayingWatch;
+  nowPlayingWatch = null;
+  if (!state) return;
+  for (const waiter of state.waiters.splice(0)) waiter(false);
+  try {
+    state.child.kill();
+  } catch {
+    // The process may already be gone.
+  }
+}
+
+/** 读取 Windows 媒体会话（Windows 10+ 的“正在播放”），拿歌名、歌手、进度。 */
+export async function readNowPlaying(): Promise<NowPlaying | null> {
+  if (process.platform !== 'win32') return null;
+  const watch = nowPlayingWatch;
+  if (watch) {
+    if (watch.ready && Date.now() - watch.latestAt < 5000) return watch.latest;
+    const fresh = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(ok);
+      };
+      timer = setTimeout(() => {
+        const index = watch.waiters.indexOf(finish);
+        if (index >= 0) watch.waiters.splice(index, 1);
+        finish(false);
+      }, 2500);
+      watch.waiters.push(finish);
+    });
+    if (fresh && watch.ready) return watch.latest;
+  }
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', NOW_PLAYING_SCRIPT],
+    { timeout: 15_000, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+  );
+  return parseNowPlayingRaw(String(stdout ?? ''));
 }
 
 export function formatClock(seconds: number): string {

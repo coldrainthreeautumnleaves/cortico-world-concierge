@@ -56,6 +56,8 @@ import {
   parseMusicLink,
   readNowPlaying,
   searchMusic,
+  startNowPlayingWatch,
+  stopNowPlayingWatch,
   type LyricData,
   type MusicPlatform,
   type NowPlaying,
@@ -99,9 +101,9 @@ const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
-const MEDIA_POLL_INTERVAL_MS = 2_000;
+const MEDIA_POLL_INTERVAL_MS = 800;
 const MEDIA_VIDEO_REPEAT_MS = 10_000;
-const AUDIO_WINDOW_MS = 3_000;
+const AUDIO_WINDOW_MS = 2_000;
 const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
 const execFileAsync = promisify(execFile);
@@ -410,9 +412,11 @@ export class ConciergeWorld implements World {
   private lastMemoryCursor = -1;
   /** 会话结束后的自动记忆：待蒸轮次、静默计时和当前正在聊的这一轮。 */
   private autoMemoryState: AutoMemoryState;
-  private autoMemoryTimer: ReturnType<typeof setTimeout> | null = null;
-  private autoMemoryDigesting = false;
-  private currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = null;
+private autoMemoryTimer: ReturnType<typeof setTimeout> | null = null;
+private autoMemoryDigesting = false;
+private autoMemoryFlushAfterHandoff = false;
+private autoMemoryFlushQueued = false;
+private currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = null;
   /** 音乐陪听：当前歌只自动开口一次，换歌才重新触发。 */
   private mediaTimer: ReturnType<typeof setTimeout> | null = null;
   private mediaPolling = false;
@@ -572,6 +576,7 @@ export class ConciergeWorld implements World {
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
     this.scheduleMediaCompanion(500);
     this.syncAudioListening();
+    this.syncMediaWatcher();
     this.scheduleGameCompanion(500);
   }
 
@@ -581,6 +586,7 @@ export class ConciergeWorld implements World {
     this.clearMediaTimer();
     this.stopAudioListening();
     this.clearGameTimer();
+    stopNowPlayingWatch();
     this.host = undefined;
     this.lastScreen = null;
     this.desktop.close();
@@ -609,7 +615,12 @@ export class ConciergeWorld implements World {
     } else {
       if (this.settings.mediaEnabled && this.settings.mediaCompanion) this.scheduleMediaCompanion(250);
       if (this.settings.gameCompanion) this.scheduleGameCompanion(250);
+      if (this.autoMemoryFlushAfterHandoff) {
+        this.autoMemoryFlushAfterHandoff = false;
+        this.flushAutoMemorySoon();
+      }
     }
+    if (phase.state === 'handoff') this.autoMemoryFlushAfterHandoff = true;
     if (phase.state === 'delivering' && phase.round === undefined) {
       this.scheduleTurnRecall();
       this.beginAutoMemoryTurn();
@@ -865,7 +876,29 @@ export class ConciergeWorld implements World {
       if (this.host && this.settings.autoMemory && this.autoMemoryState.pendingTurns.length > 0) {
         this.scheduleAutoMemoryIdle(this.autoMemoryState.lastError ? 0 : 50);
       }
+      if (this.autoMemoryFlushQueued) {
+        this.autoMemoryFlushQueued = false;
+        this.flushAutoMemorySoon();
+      }
     }
+  }
+
+  /** 上下文压缩（交接）后，立刻把待蒸对话蒸馏进长期记忆，别等 30 分钟静默把细节忘掉。 */
+  private flushAutoMemorySoon(): void {
+    if (!this.host || !this.settings.autoMemory) return;
+    this.finishAutoMemoryTurn();
+    if (this.autoMemoryState.pendingTurns.length === 0) return;
+    if (this.autoMemoryDigesting) {
+      this.autoMemoryFlushQueued = true;
+      return;
+    }
+    this.clearAutoMemoryTimer();
+    const timer = setTimeout(() => {
+      this.autoMemoryTimer = null;
+      void this.runAutoMemoryDigest();
+    }, 150);
+    timer.unref?.();
+    this.autoMemoryTimer = timer;
   }
 
   private autoMemoryStatus(): Record<string, unknown> {
@@ -1190,6 +1223,13 @@ export class ConciergeWorld implements World {
     }, Math.max(100, delayMs));
     timer.unref?.();
     this.mediaTimer = timer;
+  }
+
+  /** 陪听陪看开着时用常驻 PowerShell 探测媒体会话，读取从约 1 秒降到几乎瞬时。 */
+  private syncMediaWatcher(): void {
+    const wanted = Boolean(this.host && this.settings.mediaEnabled && this.settings.mediaCompanion);
+    if (wanted) startNowPlayingWatch();
+    else stopNowPlayingWatch();
   }
 
   private readCurrentMediaForCompanion(): Promise<NowPlaying | null> {
@@ -2705,6 +2745,7 @@ export class ConciergeWorld implements World {
         }
         this.scheduleMediaCompanion(800);
         this.syncAudioListening();
+        this.syncMediaWatcher();
         this.scheduleGameCompanion(800);
         return this.panelStateAndBroadcast();
       }
