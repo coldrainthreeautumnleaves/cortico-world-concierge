@@ -792,11 +792,18 @@ describe('Concierge World', () => {
 
   it('自动陪聊冷却：开口后 20 秒内不再自动接话', () => {
     const world = makeWorld();
-    const internals = world as unknown as { lastCompanionAt: number; companionCooldownActive: () => boolean };
+    const internals = world as unknown as {
+      lastCompanionAt: number;
+      companionPreparing: boolean;
+      companionCooldownActive: () => boolean;
+    };
     internals.lastCompanionAt = Date.now();
     expect(internals.companionCooldownActive()).toBe(true);
     internals.lastCompanionAt = Date.now() - 20_500;
     expect(internals.companionCooldownActive()).toBe(false);
+    internals.companionPreparing = true;
+    expect(internals.companionCooldownActive()).toBe(true);
+    internals.companionPreparing = false;
   });
 
   it('媒体类型：能分辨直播、视频和音乐，直播回放不算直播', () => {

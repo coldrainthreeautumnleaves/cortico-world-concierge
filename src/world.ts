@@ -464,6 +464,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private voiceRunning: Promise<void> | null = null;
   /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
   private lastCompanionAt = 0;
+  /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
+  private companionPreparing = false;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -1374,6 +1376,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async pollMediaCompanion(): Promise<void> {
     if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion || this.mediaPolling) return;
     this.mediaPolling = true;
+    let claimed = false;
     try {
       if (this.isConversationBusy()) return;
       let now: NowPlaying | null = null;
@@ -1398,6 +1401,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
+      this.companionPreparing = true;
+      claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let recognizedSong: RecognizedSong | null = null;
       if (!looksLikeSong) {
@@ -1469,9 +1474,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         }
       }
       const liveVideoPrompt =
-        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起看直播：聊此刻看到/听到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像跟熟人一起看直播：聊此刻真正注意到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const recordedVideoPrompt =
-        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起看视频：说自己的第一反应、感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像跟熟人一起看视频：说自己的感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const liveOrVideo = mediaKind === 'live' ? '直播（实时进行中，不是录播视频）' : '视频（录播或短视频，不是直播）';
       const prompt = videoLike
         ? screenshotTaken
@@ -1532,6 +1537,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastMediaCommentAt = 0;
       }
     } finally {
+      if (claimed) this.companionPreparing = false;
       this.mediaPolling = false;
       if (this.host && this.settings.mediaEnabled && this.settings.mediaCompanion && !this.isConversationBusy()) {
         this.scheduleMediaCompanion();
@@ -1561,6 +1567,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async pollGameCompanion(): Promise<void> {
     if (!this.host || !this.settings.gameCompanion || this.gamePolling) return;
     this.gamePolling = true;
+    let claimed = false;
     try {
       if (this.isConversationBusy()) return;
       let fg: ForegroundState | null = null;
@@ -1580,6 +1587,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
+      this.companionPreparing = true;
+      claimed = true;
       let blobs: BlobInput[] | undefined;
       let screenshotTaken = false;
       if (this.settings.companionScreen) {
@@ -1630,6 +1639,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastGameCommentAt = 0;
       }
     } finally {
+      if (claimed) this.companionPreparing = false;
       this.gamePolling = false;
       if (this.host && this.settings.gameCompanion && !this.isConversationBusy()) this.scheduleGameCompanion();
     }
@@ -1697,7 +1707,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   private companionCooldownActive(): boolean {
-    return Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
+    return this.companionPreparing || Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
@@ -1773,13 +1783,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const config = this.audioTranscribeConfig();
     if (!config) return;
     const wav = pcmToWav16kMono(chunks);
+    this.companionPreparing = true;
     this.audioTask = (async () => {
       try {
         const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
         if (transcript.length < 2) return;
         if (this.recentAudioTexts.includes(transcript)) return;
         if (this.isConversationBusy()) return;
-        if (this.companionCooldownActive()) return;
         this.recentAudioTexts.push(transcript);
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
@@ -1794,7 +1804,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口接一两句、再 end_turn 收尾：像在旁边听着的熟人，有话就接个梗、说自己的感受或联想；没听清/只是杂音/无关就别硬回（只调用 end_turn）。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再决定接不接；同一条回复里先 pet_say 说一两句、再 end_turn 收尾：像在旁边听着的熟人，有话就接个梗、说自己的感受或联想；没听清/只是杂音/无关就别硬回（只调用 end_turn）。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },
@@ -1809,6 +1819,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // Logging is best-effort.
         }
       } finally {
+        this.companionPreparing = false;
         this.audioTask = null;
       }
     })();
