@@ -1415,6 +1415,372 @@ body:has(.concierge-panel) .pagetab.active {
     0 0 0 1px color-mix(in srgb, var(--line, #e3e4e3) 80%, transparent);
 }
 
+/* ── 界面美化：记忆页 / 系统页 ─────────────────────────────────────────────── */
+
+.concierge-panel {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.concierge-panel .concierge-shell {
+  gap: 18px;
+}
+
+.concierge-panel .concierge-hero {
+  padding: 26px 28px 22px;
+  border-color: color-mix(in srgb, var(--line, #e3e4e3) 82%, transparent);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 26px 52px -42px rgba(20, 24, 60, 0.42);
+}
+
+.concierge-panel .concierge-mark {
+  width: 50px;
+  height: 50px;
+  border-radius: 16px;
+  box-shadow:
+    0 16px 26px -16px color-mix(in srgb, var(--concierge-tone) 72%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -10px 16px -12px rgba(0, 0, 0, 0.25);
+}
+
+.concierge-panel .concierge-heading {
+  margin-bottom: 6px;
+  font-size: 27px;
+  letter-spacing: -0.025em;
+}
+
+.concierge-panel .concierge-sub {
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.concierge-panel .concierge-stat {
+  min-width: 96px;
+  padding: 12px 17px 11px;
+  border-color: color-mix(in srgb, var(--concierge-tone) 16%, var(--line, #e3e4e3));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 82%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 12px 24px -22px color-mix(in srgb, var(--concierge-tone) 55%, transparent);
+}
+
+.concierge-panel .concierge-stat-num {
+  background: linear-gradient(135deg, var(--concierge-tone-2), var(--concierge-tone));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-size: 28px;
+}
+
+.concierge-panel .concierge-search {
+  margin-top: 22px;
+  padding: 6px 8px 6px 15px;
+  border-color: color-mix(in srgb, var(--line-2, #d0d2d0) 78%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 96%, transparent);
+  box-shadow:
+    inset 0 1px 2px rgba(20, 24, 50, 0.03),
+    0 10px 22px -22px rgba(20, 24, 60, 0.35);
+}
+
+.concierge-panel .concierge-search-input.field {
+  padding: 8px 2px;
+  font-size: 14px;
+}
+
+.concierge-panel .concierge-tools {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 70%, transparent);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 55%, transparent);
+  font-size: 12px;
+}
+
+.concierge-panel .concierge-tools-group {
+  gap: 7px 11px;
+}
+
+.concierge-panel .concierge-auto-index {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 62%, transparent);
+  font-size: 11px;
+}
+
+.concierge-panel .concierge-memory-status {
+  padding: 2px 9px;
+}
+
+.concierge-panel .concierge-card {
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--sheet, #fbfbfb) 96%, var(--sheet-2, #f2f3f2)), var(--sheet, #fbfbfb));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 22px 42px -38px rgba(20, 24, 60, 0.42);
+}
+
+.concierge-panel .concierge-memory {
+  padding: 22px 24px 24px;
+}
+
+.concierge-panel .concierge-card-head {
+  gap: 13px;
+}
+
+.concierge-panel .concierge-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.concierge-panel .concierge-card-title {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.concierge-panel .concierge-count {
+  margin-top: 6px;
+  padding: 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--concierge-tone) 15%, transparent);
+  letter-spacing: 0.01em;
+}
+
+.concierge-panel .concierge-add-trigger {
+  min-height: 42px;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--concierge-tone) 30%, var(--line, #e3e4e3));
+  border-radius: 13px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--concierge-tone) 4%, var(--sheet, #fbfbfb)), color-mix(in srgb, var(--sheet-2, #f2f3f2) 42%, transparent));
+  color: color-mix(in srgb, var(--concierge-tone) 58%, var(--ink, #1b1a1e));
+  font-size: 13.5px;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s ease;
+}
+
+.concierge-panel .concierge-add-trigger:hover {
+  border-color: color-mix(in srgb, var(--concierge-tone) 55%, var(--line, #e3e4e3));
+  background: color-mix(in srgb, var(--concierge-tone) 8%, var(--sheet, #fbfbfb));
+  color: color-mix(in srgb, var(--concierge-tone) 75%, var(--ink, #1b1a1e));
+  transform: translateY(-1px);
+}
+
+.concierge-panel .concierge-list {
+  gap: 10px;
+}
+
+.concierge-panel .concierge-memory-item {
+  padding: 15px 16px 12px 22px;
+  border-color: color-mix(in srgb, var(--line, #e3e4e3) 72%, transparent);
+  border-radius: 16px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--concierge-tone) 4%, var(--sheet, #fbfbfb)), var(--sheet, #fbfbfb) 58%);
+  box-shadow: 0 12px 24px -24px rgba(20, 24, 60, 0.35);
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.concierge-panel .concierge-memory-item:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--concierge-tone) 30%, var(--line, #e3e4e3));
+  box-shadow: 0 16px 30px -24px color-mix(in srgb, var(--concierge-tone) 42%, rgba(0, 0, 0, 0.3));
+}
+
+.concierge-panel .concierge-memory-item::before {
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, var(--concierge-tone-2), var(--concierge-tone));
+  opacity: 0.7;
+}
+
+.concierge-panel .concierge-memory-item .concierge-text {
+  font-size: 14px;
+  line-height: 1.72;
+}
+
+.concierge-panel .concierge-item-actions {
+  gap: 6px;
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
+}
+
+.concierge-panel .concierge-memory-item:hover .concierge-item-actions,
+.concierge-panel .concierge-memory-item:focus-within .concierge-item-actions {
+  opacity: 1;
+}
+
+.concierge-panel .btn.concierge-ghost {
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.concierge-panel .btn.concierge-ghost:hover {
+  background: color-mix(in srgb, var(--concierge-tone) 8%, var(--sheet-2, #f2f3f2));
+}
+
+/* 系统页：每项做成独立开关卡片，复选框改成轻量胶囊开关 */
+
+.concierge-panel .concierge-system-card {
+  height: auto;
+  max-height: none;
+  padding: 24px;
+}
+
+.concierge-panel .concierge-switch-list {
+  gap: 8px;
+}
+
+.concierge-panel .concierge-switch-row {
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 76%, transparent);
+  border-radius: 15px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--sheet, #fbfbfb) 92%, var(--sheet-2, #f2f3f2)), color-mix(in srgb, var(--sheet-2, #f2f3f2) 48%, transparent));
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.concierge-panel .concierge-switch-row:first-child,
+.concierge-panel .concierge-switch-row:last-child {
+  padding: 13px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 76%, transparent);
+}
+
+.concierge-panel .concierge-switch-row:hover {
+  border-color: color-mix(in srgb, var(--concierge-tone) 24%, var(--line, #e3e4e3));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--concierge-tone) 4%, var(--sheet, #fbfbfb)), color-mix(in srgb, var(--sheet-2, #f2f3f2) 48%, transparent));
+}
+
+.concierge-panel .concierge-switch-row .concierge-check {
+  gap: 10px;
+}
+
+.concierge-panel .concierge-switch-desc {
+  padding-left: 0;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.concierge-panel .concierge-check > input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-dim, #8b8b8f) 28%, var(--sheet-2, #f2f3f2));
+  box-shadow: inset 0 1px 2px rgba(20, 24, 50, 0.12);
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.concierge-panel .concierge-check > input[type="checkbox"]::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(20, 24, 50, 0.22);
+  transition: transform 0.18s ease;
+}
+
+.concierge-panel .concierge-check > input[type="checkbox"]:checked {
+  background: linear-gradient(135deg, var(--concierge-tone-2), var(--concierge-tone));
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.12),
+    0 4px 10px -6px color-mix(in srgb, var(--concierge-tone) 65%, transparent);
+}
+
+.concierge-panel .concierge-check > input[type="checkbox"]:checked::before {
+  transform: translateX(16px);
+}
+
+.concierge-panel .concierge-check > input[type="checkbox"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--concierge-tone-2) 58%, transparent);
+  outline-offset: 2px;
+}
+
+.concierge-panel .concierge-switch-row .concierge-check > input[type="checkbox"] {
+  width: 42px;
+  height: 24px;
+}
+
+.concierge-panel .concierge-switch-row .concierge-check > input[type="checkbox"]::before {
+  width: 20px;
+  height: 20px;
+}
+
+.concierge-panel .concierge-switch-row .concierge-check > input[type="checkbox"]:checked::before {
+  transform: translateX(18px);
+}
+
+/* 页签再精修一点：更轻的轨道、更清晰的激活层 */
+
+body:has(.concierge-panel) .pagetabs {
+  padding: 6px;
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--sheet-2, #f2f3f2) 78%, transparent), color-mix(in srgb, var(--sheet-2, #f2f3f2) 48%, transparent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+body:has(.concierge-panel) .pagetab {
+  border-radius: 12px;
+}
+
+body:has(.concierge-panel) .pagetab.active {
+  background: var(--sheet, #fbfbfb);
+  box-shadow:
+    0 2px 6px rgba(20, 24, 50, 0.07),
+    0 0 0 1px color-mix(in srgb, var(--line, #e3e4e3) 85%, transparent);
+}
+
+@keyframes concierge-panel-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.concierge-panel .concierge-hero,
+.concierge-panel .concierge-card {
+  animation: concierge-panel-rise 0.28s ease both;
+}
+
+.concierge-panel .concierge-card {
+  animation-delay: 0.04s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .concierge-panel * {
     transition: none !important;

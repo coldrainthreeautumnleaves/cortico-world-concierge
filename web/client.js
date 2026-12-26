@@ -19,6 +19,14 @@ const ZH = {
   autoIndexing: '自动索引中…',
   autoIndexFailed: '自动索引失败',
   autoIndexFailedDetail: (error) => `自动索引失败：${error}`,
+  autoMemoryIdle: '自动记忆 · 待命',
+  autoMemoryPending: (count) => `自动记忆 · ${count} 段待整理`,
+  autoMemoryPendingHint: (minutes) => `会话静默满 ${minutes} 分钟自动整理；也可以点「立即整理」`,
+  autoMemoryDigesting: '自动记忆 · 整理中…',
+  autoMemoryFailed: '自动记忆 · 上次整理失败',
+  autoMemoryDone: '自动记忆 · 上次已整理',
+  autoMemoryNow: '立即整理',
+  autoMemoryRunError: '自动整理失败：',
   indexSettingsButton: '索引设置',
   autoRecall: '自动回忆',
   autoMemory: '自动记忆',
@@ -143,6 +151,14 @@ const EN = {
   autoIndexing: 'Auto-indexing…',
   autoIndexFailed: 'Auto-index failed',
   autoIndexFailedDetail: (error) => `Auto-index failed: ${error}`,
+  autoMemoryIdle: 'Auto memory · standby',
+  autoMemoryPending: (count) => `Auto memory · ${count} turns waiting`,
+  autoMemoryPendingHint: (minutes) => `Filed ${minutes} minutes after the conversation goes quiet, or run now`,
+  autoMemoryDigesting: 'Auto memory · filing…',
+  autoMemoryFailed: 'Auto memory · last run failed',
+  autoMemoryDone: 'Auto memory · last run filed',
+  autoMemoryNow: 'File now',
+  autoMemoryRunError: 'Auto memory failed: ',
   indexSettingsButton: 'Index settings',
   autoRecall: 'Auto recall',
   autoMemory: 'Auto memory',
@@ -315,6 +331,7 @@ function mountNotebook(ctx) {
     memories: [],
     docs: [],
     knowledgeFile: { path: '', content: '', chars: 0, updatedAt: '' },
+    autoMemory: { pendingTurns: 0, idleMinutes: 30, digesting: false, lastResult: '', lastError: '' },
     index: { chunks: 0, terms: 0, builtAt: '' },
     settings: { autoRecall: true, autoMemory: false },
   };
@@ -382,10 +399,17 @@ function mountNotebook(ctx) {
   const autoIndexState = node('span', 'concierge-auto-index', S.autoIndexSynced);
   autoIndexState.setAttribute('role', 'status');
   autoIndexState.setAttribute('aria-live', 'polite');
+  const memoryStatus = node('span', 'concierge-auto-index concierge-memory-status', S.autoMemoryIdle);
+  memoryStatus.setAttribute('role', 'status');
+  memoryStatus.setAttribute('aria-live', 'polite');
+  memoryStatus.hidden = true;
+  const memoryNowButton = ui.button(S.autoMemoryNow, { size: 'sm', onClick: () => void distillMemoryNow() });
+  memoryNowButton.classList.add('concierge-ghost');
+  memoryNowButton.hidden = true;
   const indexSettingsButton = ui.button(S.indexSettingsButton, { size: 'sm', onClick: () => openIndexDialog() });
   indexSettingsButton.classList.add('concierge-ghost');
   const toolsLeft = node('div', 'concierge-tools-group');
-  toolsLeft.append(indexInfo, autoIndexState, indexSettingsButton);
+  toolsLeft.append(indexInfo, autoIndexState, memoryStatus, memoryNowButton, indexSettingsButton);
 
   const autoRecallBox = ui.checkbox(S.autoRecall, {
     checked: true,
@@ -789,6 +813,40 @@ function mountNotebook(ctx) {
     renderAutoIndex(indexDialogAuto);
     autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
     autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
+    const autoMemoryInfo = state.autoMemory ?? {
+      pendingTurns: 0,
+      idleMinutes: 30,
+      digesting: false,
+      lastResult: '',
+      lastError: '',
+    };
+    const autoMemoryOn = Boolean(state.settings?.autoMemory);
+    memoryStatus.hidden = !autoMemoryOn;
+    memoryStatus.classList.remove('is-indexing', 'is-error');
+    if (autoMemoryOn) {
+      if (autoMemoryInfo.digesting) {
+        memoryStatus.textContent = S.autoMemoryDigesting;
+        memoryStatus.classList.add('is-indexing');
+      } else if (autoMemoryInfo.lastError) {
+        memoryStatus.textContent = S.autoMemoryFailed;
+        memoryStatus.title = autoMemoryInfo.lastError;
+        memoryStatus.classList.add('is-error');
+      } else if ((autoMemoryInfo.pendingTurns ?? 0) > 0) {
+        memoryStatus.textContent = S.autoMemoryPending(autoMemoryInfo.pendingTurns);
+        memoryStatus.title = S.autoMemoryPendingHint(autoMemoryInfo.idleMinutes ?? 30);
+        memoryStatus.classList.add('is-indexing');
+      } else if (autoMemoryInfo.lastResult) {
+        memoryStatus.textContent = S.autoMemoryDone;
+        memoryStatus.title = autoMemoryInfo.lastResult;
+      } else {
+        memoryStatus.textContent = S.autoMemoryIdle;
+        memoryStatus.title = '';
+      }
+      memoryNowButton.hidden =
+        !(autoMemoryInfo.pendingTurns > 0) || Boolean(autoMemoryInfo.digesting);
+    } else {
+      memoryNowButton.hidden = true;
+    }
     embedInfo.textContent = state.embedding?.count
       ? S.embeddingState(state.embedding.count, state.embedding.dim ?? 0)
       : S.embeddingNone;
@@ -876,6 +934,25 @@ function mountNotebook(ctx) {
       afterStateChange();
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function distillMemoryNow() {
+    memoryNowButton.disabled = true;
+    setStatus('');
+    try {
+      state = await ctx.invoke('runAutoMemory');
+      if (state.autoMemory?.lastError) {
+        setStatus(S.autoMemoryRunError + state.autoMemory.lastError, true);
+      } else if (state.autoMemory?.lastResult) {
+        setStatus(state.autoMemory.lastResult);
+      }
+      afterStateChange();
+    } catch (error) {
+      setStatus(S.autoMemoryRunError + errorText(error), true);
+    } finally {
+      memoryNowButton.disabled = false;
+      render();
     }
   }
 

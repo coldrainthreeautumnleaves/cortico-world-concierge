@@ -8,6 +8,7 @@ import type { ToolCallContext, WorldStreamSocket } from 'cortico/core/types.ts';
 import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts';
 import { CONCIERGE } from '../src/definition.ts';
 import type { ConciergeWorld } from '../src/world.ts';
+import { distillTranscriptWithCoopanion } from '../src/auto-distill.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -407,6 +408,167 @@ describe('Concierge World', () => {
     } as never);
     state = await invoke(world, 'load');
     expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('PV 不删');
+  });
+
+  it('普通气泡回复不会把用户上一句话误存成记忆', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 9,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：今天天气不错',
+      meta: { text: '今天天气不错', via: 'chat' },
+    }];
+    await world.start(host);
+    const tap = world.outputTap();
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({ script: '【微笑】今天阳光真好。' }),
+      },
+    } as never);
+    expect((await invoke(world, 'load')).memories).toEqual([]);
+    await world.stop();
+  });
+
+  it('自动记忆：会话静默后归档、蒸馏，值得记的自动进入记忆并同步派生知识库', async () => {
+    const previousIdle = process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS;
+    process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS = '30';
+    const world = makeWorld();
+    try {
+      const host = new FakeHost();
+      (host.store as unknown as { latestCursor: () => number }).latestCursor = () => 10;
+      (host.store as unknown as { range: () => unknown[] }).range = () => [{
+        cursor: 11,
+        ts: new Date().toISOString(),
+        type: 'desktop-pet.message',
+        source: 'desktop-pet',
+        origin: 'internal',
+        text: '用户：我不吃香菜，以后点菜别放香菜。',
+        meta: { text: '我不吃香菜，以后点菜别放香菜。', via: 'chat' },
+      }];
+      await world.start(host);
+      await invoke(world, 'saveSettings', { autoMemory: true, autoRecall: false });
+      let capturedTranscript = '';
+      (world as unknown as { distillTranscript: (text: string) => Promise<unknown> }).distillTranscript =
+        async (transcript: string) => {
+          capturedTranscript = transcript;
+          return {
+            ok: true,
+            worth: true,
+            title: '饮食禁忌',
+            summary: '小冷不吃香菜，以后点菜别放。',
+            keywords: ['香菜', '点菜'],
+          };
+        };
+      world.onRunPhase({ state: 'delivering', running: [], enteredAt: new Date().toISOString() });
+      const tap = world.outputTap();
+      tap?.onEvent({
+        type: 'response.output_item.done',
+        item: {
+          type: 'function_call',
+          name: 'pet_say',
+          arguments: JSON.stringify({ script: '【点头】好，以后点菜不放香菜。' }),
+        },
+      } as never);
+      world.onTurnEnded();
+      let state: any = await invoke(world, 'load');
+      for (let i = 0; i < 100; i += 1) {
+        if (state.memories.some((entry: { text: string }) => entry.text.includes('小冷不吃香菜'))) break;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        state = await invoke(world, 'load');
+      }
+      expect(capturedTranscript).toContain('用户：我不吃香菜，以后点菜别放香菜。');
+      expect(capturedTranscript).toContain('助手：好，以后点菜不放香菜。');
+      const memory = state.memories.find((entry: { text: string }) => entry.text.includes('小冷不吃香菜'));
+      expect(memory?.text).toContain('## 饮食禁忌');
+      expect(memory?.text).toContain('关键词：香菜、点菜');
+      expect(state.knowledgeFile.content).toContain('小冷不吃香菜');
+      expect(state.autoMemory.pendingTurns).toBe(0);
+      expect(state.autoMemory.lastResult).toContain('饮食禁忌');
+      const archive = join(
+        scratchDir,
+        'deployment',
+        'data',
+        'concierge-archive',
+        `${new Date().toISOString().slice(0, 10)}.jsonl`,
+      );
+      expect(readFileSync(archive, 'utf8')).toContain('我不吃香菜，以后点菜别放香菜。');
+    } finally {
+      await world.stop();
+      if (previousIdle === undefined) delete process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS;
+      else process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS = previousIdle;
+    }
+  });
+
+  it('自动蒸馏复用 Coopanion 当前模型端点，解析 JSON 结果', async () => {
+    let capturedPath = '';
+    let capturedAuth = '';
+    let capturedBody: Record<string, unknown> = {};
+    const server = createServer((request, response) => {
+      let raw = '';
+      request.on('data', (chunk) => { raw += chunk; });
+      request.on('end', () => {
+        capturedPath = request.url ?? '';
+        capturedAuth = String(request.headers.authorization ?? '');
+        capturedBody = JSON.parse(raw) as Record<string, unknown>;
+        const text = JSON.stringify({
+          worth: true,
+          title: '茶的偏好',
+          summary: '小冷喜欢茉莉花茶。',
+          keywords: ['茶', '茉莉花茶'],
+        });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const companionDir = join(scratchDir, 'probe', 'home', 'companion');
+      const dataDir = join(companionDir, 'data');
+      const providerDir = join(scratchDir, 'probe', 'home', 'providers', 'mag');
+      mkdirSync(dataDir, { recursive: true });
+      mkdirSync(providerDir, { recursive: true });
+      writeFileSync(
+        join(companionDir, 'config.json'),
+        JSON.stringify({ activeProvider: 'mag' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(providerDir, 'config.json'),
+        JSON.stringify({
+          kind: 'openai-responses-compat',
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          spec: { model: 'stub-model' },
+          secret: 'stub-key',
+        }),
+        'utf8',
+      );
+      const result = await distillTranscriptWithCoopanion(dataDir, '用户：我喜欢茉莉花茶。\n\n助手：记住了。');
+      expect(result).toEqual({
+        ok: true,
+        worth: true,
+        title: '茶的偏好',
+        summary: '小冷喜欢茉莉花茶。',
+        keywords: ['茶', '茉莉花茶'],
+      });
+      expect(capturedPath).toBe('/v1/responses');
+      expect(capturedAuth).toBe('Bearer stub-key');
+      expect(capturedBody.model).toBe('stub-model');
+      expect(String(capturedBody.input)).toContain('用户：我喜欢茉莉花茶。');
+      expect(capturedBody.store).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {

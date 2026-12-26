@@ -25,7 +25,9 @@ import {
   DOC_TITLE_MAX_CHARS,
   MEMORY_MAX_CHARS,
   splitForMemory,
+  type AutoMemoryState,
   type ConciergeSettings,
+  type PendingMemoryTurn,
   type VectorIndexData,
 } from './store.ts';
 import {
@@ -38,6 +40,12 @@ import {
 } from './search.ts';
 import { cosineSimilarity, embedTexts, type EmbeddingConfig } from './embeddings.ts';
 import { DesktopController, keysToSendKeys, type ScreenFrame } from './desktop.ts';
+import {
+  buildDistillPrompt,
+  distillTranscriptWithCoopanion,
+  parseDistillOutput,
+  type DistillResult,
+} from './auto-distill.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -48,6 +56,9 @@ const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
 const SEMANTIC_MIN = 0.25;
 const EMBEDDING_BATCH = 32;
+const AUTO_MEMORY_MAX_TURNS = 40;
+const AUTO_MEMORY_MAX_CHARS = 24_000;
+const AUTO_MEMORY_IDLE_MINUTES = 30;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -224,6 +235,36 @@ function textDigest(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
+function autoMemoryIdleMs(): number {
+  const override = Number(process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS);
+  return Number.isFinite(override) && override > 0 ? override : AUTO_MEMORY_IDLE_MINUTES * 60 * 1000;
+}
+
+/** 一段待蒸对话按插件的方式拼成文本：从新到旧塞进预算；单轮过大时保留最新的部分。 */
+function renderAutoMemoryTurns(turns: PendingMemoryTurn[]): { text: string; count: number } {
+  let text = '';
+  let count = 0;
+  for (const turn of turns) {
+    const parts: string[] = [];
+    if (turn.user.trim()) parts.push(`用户：${turn.user.trim()}`);
+    if (turn.assistant.trim()) parts.push(`助手：${turn.assistant.trim()}`);
+    const part = parts.join('\n\n');
+    if (!part) continue;
+    const next = text ? `${text}\n\n${part}` : part;
+    if (next.length <= AUTO_MEMORY_MAX_CHARS) {
+      text = next;
+      count += 1;
+      continue;
+    }
+    if (count === 0) {
+      const marker = '（前文省略）\n';
+      return { text: marker + part.slice(-(AUTO_MEMORY_MAX_CHARS - marker.length)), count: 1 };
+    }
+    break;
+  }
+  return { text, count };
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -267,6 +308,11 @@ export class ConciergeWorld implements World {
   /** 自动回忆 / 自动记忆各自处理到的最新用户消息 cursor。 */
   private lastRecallCursor = -1;
   private lastMemoryCursor = -1;
+  /** 会话结束后的自动记忆：待蒸轮次、静默计时和当前正在聊的这一轮。 */
+  private autoMemoryState: AutoMemoryState;
+  private autoMemoryTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoMemoryDigesting = false;
+  private currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = null;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -277,7 +323,10 @@ export class ConciergeWorld implements World {
   private recallQueued = false;
   /** 模型调用 pet_say 时拿到的气泡脚本；用来兜底它口头说“记小本本/记下了”却没调用记忆工具的情况。 */
   private readonly spokenTap: OutputTap = {
-    onEvent: (event) => this.captureSpokenMemoryFromTap(event),
+    onEvent: (event) => {
+      this.captureSpokenMemoryFromTap(event);
+      this.captureAutoMemoryAssistantFromTap(event);
+    },
   };
   /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
   private readonly desktop = new DesktopController();
@@ -287,6 +336,7 @@ export class ConciergeWorld implements World {
     this.opts = options;
     this.store = new ConciergeStore(options.dataDir);
     this.settings = this.store.readSettings();
+    this.autoMemoryState = this.store.readAutoMemoryState();
   }
 
   /** 环境模板没有占位符，返回空对象表示使用模板原文。 */
@@ -360,26 +410,38 @@ export class ConciergeWorld implements World {
 
   async start(host: WorldHost): Promise<void> {
     this.host = host;
+    this.autoMemoryState = this.store.readAutoMemoryState();
+    let head = -1;
     try {
-      const head = host.store.latestCursor();
+      head = host.store.latestCursor();
       this.lastRecallCursor = head;
       this.lastMemoryCursor = head;
     } catch {
       // A missing event store just means automatic recall cannot run.
     }
+    if (this.autoMemoryState.lastUserCursor < 0 && head >= 0) {
+      this.autoMemoryState.lastUserCursor = head;
+      this.persistAutoMemoryState();
+    }
     this.scheduleAutoIndex();
+    if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
   }
 
   async stop(): Promise<void> {
+    this.finishAutoMemoryTurn();
+    this.clearAutoMemoryTimer();
     this.host = undefined;
     this.lastScreen = null;
     this.desktop.close();
   }
 
-  /** 一轮结束：按设置自动记下明确要求记住的话。 */
+  /** 一轮结束：明确要求记住的话立刻入记忆；整段对话进入待蒸队列，静默后自动蒸馏。 */
   onTurnEnded(): void {
     if (this.settings.autoMemory) {
       void this.autoRemember().catch(() => {});
+      this.finishAutoMemoryTurn();
+    } else {
+      this.currentMemoryTurn = null;
     }
   }
 
@@ -388,7 +450,10 @@ export class ConciergeWorld implements World {
    * 不能等这一轮结束再查：那时带上的会是上一句的内容，救不了眼前的问题。
    */
   onRunPhase(phase: RunPhase): void {
-    if (phase.state === 'delivering' && phase.round === undefined) this.scheduleTurnRecall();
+    if (phase.state === 'delivering' && phase.round === undefined) {
+      this.scheduleTurnRecall();
+      this.beginAutoMemoryTurn();
+    }
   }
 
   private scheduleTurnRecall(): void {
@@ -417,6 +482,239 @@ export class ConciergeWorld implements World {
     return this.host ? this.spokenTap : undefined;
   }
 
+  private persistAutoMemoryState(): void {
+    try {
+      this.store.writeAutoMemoryState(this.autoMemoryState);
+    } catch (error) {
+      this.autoMemoryState.lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  private clearAutoMemoryTimer(): void {
+    if (this.autoMemoryTimer) {
+      clearTimeout(this.autoMemoryTimer);
+      this.autoMemoryTimer = null;
+    }
+  }
+
+  /** 按「最后一次对话活动」重新排静默计时；新消息会重置。 */
+  private scheduleAutoMemoryIdle(extraDelayMs = 0): void {
+    this.clearAutoMemoryTimer();
+    if (!this.host || !this.settings.autoMemory || this.autoMemoryDigesting) return;
+    if (this.autoMemoryState.pendingTurns.length === 0) return;
+    const idle = autoMemoryIdleMs();
+    const last = Date.parse(this.autoMemoryState.lastActivityAt) || Date.now();
+    const wait = Math.max(10, extraDelayMs, idle - (Date.now() - last));
+    const timer = setTimeout(() => {
+      this.autoMemoryTimer = null;
+      void this.runAutoMemoryDigest();
+    }, wait);
+    timer.unref?.();
+    this.autoMemoryTimer = timer;
+  }
+
+  /** 新用户消息到达：开始记录这一轮；旧的静默计时作废。 */
+  private beginAutoMemoryTurn(): void {
+    if (!this.settings.autoMemory || !this.host) return;
+    const message = this.latestUserMessage(this.autoMemoryState.lastUserCursor);
+    if (!message) return;
+    if (this.currentMemoryTurn) this.finishAutoMemoryTurn();
+    this.autoMemoryState.lastUserCursor = message.cursor;
+    const now = new Date().toISOString();
+    this.currentMemoryTurn = { user: message.text, assistant: [], at: now };
+    this.autoMemoryState.lastActivityAt = now;
+    this.clearAutoMemoryTimer();
+    this.persistAutoMemoryState();
+    this.broadcastState();
+  }
+
+  /** 一轮结束：把用户这句和 Coo 这一轮说的话放进待蒸队列。 */
+  private finishAutoMemoryTurn(): void {
+    const turn = this.currentMemoryTurn;
+    this.currentMemoryTurn = null;
+    if (!turn || !this.settings.autoMemory) return;
+    const user = turn.user.trim();
+    const assistant = turn.assistant.join('\n').trim();
+    if (!user && !assistant) return;
+    this.autoMemoryState.pendingTurns.push({ user, assistant, at: turn.at });
+    this.autoMemoryState.lastActivityAt = new Date().toISOString();
+    this.persistAutoMemoryState();
+    this.scheduleAutoMemoryIdle();
+    this.broadcastState();
+  }
+
+  /** 从模型输出流里取 Coo 这一轮说的话（pet_say / pet_ask）。 */
+  private captureAutoMemoryAssistantFromTap(event: unknown): void {
+    if (!this.settings.autoMemory) return;
+    const text = this.assistantTextFromTap(event);
+    if (text && this.currentMemoryTurn) this.currentMemoryTurn.assistant.push(text);
+  }
+
+  private assistantTextFromTap(event: unknown): string {
+    const streamEvent = event as {
+      type?: string;
+      item?: { type?: string; name?: string; arguments?: unknown; content?: unknown };
+    };
+    if (streamEvent.type !== 'response.output_item.done' || !streamEvent.item) return '';
+    const item = streamEvent.item;
+    if (item.type === 'function_call') {
+      let args: Record<string, unknown> = {};
+      try {
+        args =
+          typeof item.arguments === 'string'
+            ? (JSON.parse(item.arguments) as Record<string, unknown>)
+            : {};
+      } catch {
+        return '';
+      }
+      if (item.name === 'pet_say') return this.cleanAssistantText(String(args.script ?? ''));
+      if (item.name === 'pet_ask') {
+        const question = String(args.question ?? '').trim();
+        const options = Array.isArray(args.options)
+          ? args.options.filter((one): one is string => typeof one === 'string').slice(0, 6)
+          : [];
+        return this.cleanAssistantText(
+          `${question}${options.length > 0 ? `（选项：${options.join(' / ')}）` : ''}`,
+        );
+      }
+      return '';
+    }
+    if (item.type === 'message' && Array.isArray(item.content)) {
+      const parts: string[] = [];
+      for (const block of item.content) {
+        if (!block || typeof block !== 'object') continue;
+        const row = block as { type?: unknown; text?: unknown };
+        if ((row.type === 'output_text' || row.type === 'text') && typeof row.text === 'string') {
+          parts.push(row.text);
+        }
+      }
+      return this.cleanAssistantText(parts.join('\n'));
+    }
+    return '';
+  }
+
+  private cleanAssistantText(text: string): string {
+    return text
+      .replace(/<[^>]*>/g, '')
+      .replace(/【[^】]*】/g, '')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  private isDuplicateAutoMemory(summary: string, text: string): boolean {
+    const normalize = (value: string) =>
+      value
+        .replace(/\s+/g, '')
+        .replace(/[，。！？!?,.;；:："'“”‘’（）()【】\[\]<>《》#*`~\-]/g, '')
+        .toLowerCase();
+    const candidate = normalize(text);
+    const short = normalize(summary);
+    if (!short) return false;
+    return this.store.listMemories().some((memory) => {
+      const existing = normalize(memory.text);
+      if (!existing) return false;
+      if (existing === candidate || existing.includes(short)) return true;
+      return short.includes(existing) && Math.min(existing.length, short.length) >= 4;
+    });
+  }
+
+  private async distillTranscript(transcript: string): Promise<DistillResult> {
+    const host = this.host;
+    if (host?.cognition) {
+      try {
+        const result = await host.cognition.request({
+          brief: buildDistillPrompt(transcript),
+          hint: { rounds: 0 },
+        });
+        if ('text' in result) return parseDistillOutput(result.text);
+      } catch {
+        // Fall back to the active provider below.
+      }
+    }
+    return distillTranscriptWithCoopanion(this.store.dataDir, transcript);
+  }
+
+  /** 静默到期：归档原文 → 让当前模型判断值不值得记 → 值得就蒸馏成一条记忆并重新索引。 */
+  private async runAutoMemoryDigest(): Promise<void> {
+    if (!this.host || !this.settings.autoMemory || this.autoMemoryDigesting) return;
+    if (this.autoMemoryState.pendingTurns.length === 0) return;
+    const slice = this.autoMemoryState.pendingTurns.slice(0, AUTO_MEMORY_MAX_TURNS);
+    const rendered = renderAutoMemoryTurns(slice);
+    if (!rendered.text.trim() || rendered.count < 1) {
+      this.autoMemoryState.pendingTurns = this.autoMemoryState.pendingTurns.slice(slice.length);
+      this.persistAutoMemoryState();
+      this.scheduleAutoMemoryIdle();
+      return;
+    }
+    this.clearAutoMemoryTimer();
+    this.autoMemoryDigesting = true;
+    this.broadcastState();
+    try {
+      const at = new Date().toISOString();
+      try {
+        this.store.appendAutoMemoryArchive({ at, turns: rendered.count, transcript: rendered.text });
+      } catch {
+        // The archive is a safety copy; failing to write it must not lose the pending conversation.
+      }
+      const result = await this.distillTranscript(rendered.text);
+      const now = new Date().toISOString();
+      this.autoMemoryState.lastRunAt = now;
+      if (!result.ok) {
+        this.autoMemoryState.lastResult = `失败：${result.error}`;
+        this.autoMemoryState.lastError = result.error;
+        this.autoMemoryState.lastActivityAt = now;
+        this.persistAutoMemoryState();
+        return;
+      }
+      this.autoMemoryState.pendingTurns = this.autoMemoryState.pendingTurns.slice(rendered.count);
+      this.autoMemoryState.lastError = '';
+      if (!result.worth) {
+        this.autoMemoryState.lastResult = '这段对话没有值得长期保留的内容';
+      } else {
+        const text = `## ${result.title}\n\n${result.summary}${result.keywords.length > 0 ? `\n\n关键词：${result.keywords.join('、')}` : ''}`;
+        if (this.isDuplicateAutoMemory(result.summary, text)) {
+          this.autoMemoryState.lastResult = '这段内容和已有记忆重复，没有重复入库';
+        } else {
+          const added = this.store.addMemory(text);
+          if (added.duplicate) {
+            this.autoMemoryState.lastResult = '这段内容和已有记忆重复，没有重复入库';
+          } else {
+            this.autoMemoryState.lastResult = `已入记忆：${result.title}`;
+            this.invalidateIndex();
+            this.scheduleAutoIndex();
+          }
+        }
+      }
+      this.persistAutoMemoryState();
+      this.broadcastState();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.autoMemoryState.lastRunAt = new Date().toISOString();
+      this.autoMemoryState.lastResult = `失败：${message}`;
+      this.autoMemoryState.lastError = message;
+      this.autoMemoryState.lastActivityAt = new Date().toISOString();
+      this.persistAutoMemoryState();
+    } finally {
+      this.autoMemoryDigesting = false;
+      this.broadcastState();
+      if (this.host && this.settings.autoMemory && this.autoMemoryState.pendingTurns.length > 0) {
+        this.scheduleAutoMemoryIdle(this.autoMemoryState.lastError ? 0 : 50);
+      }
+    }
+  }
+
+  private autoMemoryStatus(): Record<string, unknown> {
+    return {
+      pendingTurns: this.autoMemoryState.pendingTurns.length,
+      idleMinutes: Math.round(autoMemoryIdleMs() / 60000),
+      digesting: this.autoMemoryDigesting,
+      lastRunAt: this.autoMemoryState.lastRunAt,
+      lastResult: this.autoMemoryState.lastResult,
+      lastError: this.autoMemoryState.lastError,
+    };
+  }
+
   private captureSpokenMemoryFromTap(event: unknown): void {
     const streamEvent = event as {
       type?: string;
@@ -438,6 +736,8 @@ export class ConciergeWorld implements World {
   private captureSpokenPromise(script: string): void {
     const cue =
       /(?:我)?(?:记小本本|记在小本本|记到小本本|记进小本本|记入小本本|记下来了?|记下了?|记住了?|记下来|记一下|记着)[：:，,\s]*/u;
+    // 只有气泡里真的出现“记下了 / 记小本本”这类承诺才兜底；普通回复不能把用户上一句话误存成记忆。
+    if (!cue.test(script)) return;
     const cleaned = script.replace(/【[^】]*】/g, '\n').replace(/<[^>]*>/g, '\n');
     const sentences = cleaned.split(/[。！？!?\n]+/u).map((part) => part.trim()).filter(Boolean);
     let candidate = '';
@@ -1313,6 +1613,7 @@ export class ConciergeWorld implements World {
         }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       knowledgeFile: this.store.readKnowledgeFile(),
+      autoMemory: this.autoMemoryStatus(),
       index: {
         chunks: index.chunks.length,
         terms: index.termCount,
@@ -1390,6 +1691,11 @@ export class ConciergeWorld implements World {
     switch (method) {
       case 'load':
         return this.panelState();
+      case 'runAutoMemory': {
+        if (!this.settings.autoMemory) throw new Error('自动记忆还没开启。');
+        await this.runAutoMemoryDigest();
+        return this.panelStateAndBroadcast();
+      }
       case 'search': {
         const query = typeof arg.query === 'string' ? arg.query.trim() : '';
         const hits = await this.hybridSearch(query, 20);
@@ -1517,6 +1823,12 @@ export class ConciergeWorld implements World {
           this.settings = this.store.readSettings();
         }
         if (embeddingChanged) this.scheduleAutoIndex();
+        if (!this.settings.autoMemory) {
+          this.currentMemoryTurn = null;
+          this.clearAutoMemoryTimer();
+        } else {
+          this.scheduleAutoMemoryIdle();
+        }
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {

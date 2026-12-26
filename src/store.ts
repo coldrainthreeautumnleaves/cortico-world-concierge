@@ -1,6 +1,6 @@
 /** Concierge 自己的本地存储：一份记忆、一个知识库，都是普通 JSON 文件。 */
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface MemoryEntry {
@@ -144,6 +144,23 @@ export interface VectorIndexData {
   updatedAt: string;
 }
 
+export interface PendingMemoryTurn {
+  user: string;
+  assistant: string;
+  at: string;
+}
+
+export interface AutoMemoryState {
+  /** 已完成的对话轮次，等静默到期后一起蒸馏。 */
+  pendingTurns: PendingMemoryTurn[];
+  /** 已捕获到哪条用户事件；重启后从下一条新消息继续，不重蒸旧对话。 */
+  lastUserCursor: number;
+  lastActivityAt: string;
+  lastRunAt: string;
+  lastResult: string;
+  lastError: string;
+}
+
 export class ConciergeStore {
   readonly memoryFile: string;
   readonly knowledgeFile: string;
@@ -151,6 +168,8 @@ export class ConciergeStore {
   readonly indexFile: string;
   readonly settingsFile: string;
   readonly vectorsFile: string;
+  readonly autoMemoryFile: string;
+  readonly archiveDir: string;
 
   constructor(readonly dataDir: string) {
     this.memoryFile = join(dataDir, 'concierge-memory.json');
@@ -159,6 +178,8 @@ export class ConciergeStore {
     this.indexFile = join(dataDir, 'concierge-index.json');
     this.settingsFile = join(dataDir, 'concierge-settings.json');
     this.vectorsFile = join(dataDir, 'concierge-vectors.json');
+    this.autoMemoryFile = join(dataDir, 'concierge-auto-memory.json');
+    this.archiveDir = join(dataDir, 'concierge-archive');
     this.migrateLegacyKnowledge();
     this.migrateKnowledgeToMemories();
   }
@@ -345,6 +366,52 @@ export class ConciergeStore {
 
   clearDocs(): void {
     this.writeKnowledgeContent('');
+  }
+
+  readAutoMemoryState(): AutoMemoryState {
+    const fallback: AutoMemoryState = {
+      pendingTurns: [],
+      lastUserCursor: -1,
+      lastActivityAt: '',
+      lastRunAt: '',
+      lastResult: '',
+      lastError: '',
+    };
+    try {
+      const raw = JSON.parse(readFileSync(this.autoMemoryFile, 'utf8')) as Partial<AutoMemoryState>;
+      const turns = Array.isArray(raw.pendingTurns) ? raw.pendingTurns : [];
+      return {
+        pendingTurns: turns
+          .filter((entry): entry is PendingMemoryTurn => Boolean(entry && typeof entry === 'object'))
+          .map((entry) => ({
+            user: typeof entry.user === 'string' ? entry.user : '',
+            assistant: typeof entry.assistant === 'string' ? entry.assistant : '',
+            at: typeof entry.at === 'string' ? entry.at : '',
+          }))
+          .filter((entry) => entry.user.trim() !== '' || entry.assistant.trim() !== ''),
+        lastUserCursor:
+          typeof raw.lastUserCursor === 'number' && Number.isFinite(raw.lastUserCursor) ? raw.lastUserCursor : -1,
+        lastActivityAt: typeof raw.lastActivityAt === 'string' ? raw.lastActivityAt : '',
+        lastRunAt: typeof raw.lastRunAt === 'string' ? raw.lastRunAt : '',
+        lastResult: typeof raw.lastResult === 'string' ? raw.lastResult : '',
+        lastError: typeof raw.lastError === 'string' ? raw.lastError : '',
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // A damaged state file should not block the panel; the pending queue starts over.
+      }
+      return fallback;
+    }
+  }
+
+  writeAutoMemoryState(state: AutoMemoryState): void {
+    writeJson(this.autoMemoryFile, state);
+  }
+
+  appendAutoMemoryArchive(entry: { at: string; turns: number; transcript: string }): void {
+    mkdirSync(this.archiveDir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10);
+    appendFileSync(join(this.archiveDir, `${day}.jsonl`), `${JSON.stringify(entry)}\n`, 'utf8');
   }
 
   readSettings(): ConciergeSettings {
