@@ -70,6 +70,9 @@ namespace LiveCapture {
       using (var device = Device())
       using (var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size))
       using (var session = pool.CreateCaptureSession(item)) {
+        // Do not show the yellow capture border / cursor on every grab (Windows 11 22H2+).
+        try { session.IsCursorCaptureEnabled = false; } catch { }
+        try { session.IsBorderRequired = false; } catch { }
         session.StartCapture(); Direct3D11CaptureFrame frame = null;
         for (int n = 0; n < 50; n++) { frame = pool.TryGetNextFrame(); if (frame != null) break; Thread.Sleep(100); }
         if (frame == null) throw new Exception("CAPTURE_TIMEOUT: Windows did not return a frame for this window");
