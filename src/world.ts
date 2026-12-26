@@ -109,7 +109,12 @@ const MEDIA_POLL_INTERVAL_MS = 800;
 const MEDIA_VIDEO_REPEAT_MS = 30_000;
 /** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
 const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
-const AUDIO_WINDOW_MS = 2_000;
+/** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
+const AUDIO_WINDOW_MS = 3_000;
+const AUDIO_MIN_CAPTURE_MS = 1_000;
+const AUDIO_SILENCE_GAP_MS = 350;
+const AUDIO_SILENCE_CHUNK_ENERGY = 120;
+const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
 /** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
@@ -477,6 +482,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private audioCapture: LoopbackHandle | null = null;
   private audioChunks: Buffer[] = [];
   private audioBytes = 0;
+  /** 当前缓冲末尾连续安静了多少字节（10ms 小块，用于在自然停顿处收句）。 */
+  private audioSilenceBytes = 0;
   private audioTask: Promise<void> | null = null;
   private recentAudioTexts: string[] = [];
   private voiceSpeaking = false;
@@ -1845,6 +1852,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
         this.audioBytes = 0;
+        this.audioSilenceBytes = 0;
+        this.audioSilenceBytes = 0;
         try {
           const ok = await speakText(item.text, item.voiceName, item.volume, item.speed, () => {
             try {
@@ -1925,15 +1934,29 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (!this.audioCapture || !this.settings.audioListening || this.voiceSpeaking) return;
         // While the user is chatting with Coo, drop captured chunks so the audio buffer doesn't
         // pile up and turn into a stale remark after the conversation ends.
-        if (this.isConversationBusy()) {
+        if (this.isConversationBusy() || this.companionCooldownActive() || this.companionTurnGamePreferred()) {
           this.audioChunks = [];
           this.audioBytes = 0;
+          this.audioSilenceBytes = 0;
           return;
         }
         this.audioChunks.push(chunk);
         this.audioBytes += chunk.length;
-        const windowBytes = Math.round((48_000 * 2 * 2 * audioWindowMs()) / 1000);
-        if (this.audioBytes >= windowBytes) void this.flushAudioChunks();
+        if (pcmEnergy([chunk]) < AUDIO_SILENCE_CHUNK_ENERGY) this.audioSilenceBytes += chunk.length;
+        else this.audioSilenceBytes = 0;
+        const maxMs = audioWindowMs();
+        const maxBytes = Math.round(AUDIO_BYTES_PER_MS * maxMs);
+        while (this.audioBytes > maxBytes && this.audioChunks.length > 1) {
+          const dropped = this.audioChunks.shift()!;
+          this.audioBytes -= dropped.length;
+        }
+        if (this.audioSilenceBytes > this.audioBytes) this.audioSilenceBytes = this.audioBytes;
+        const bufferMs = this.audioBytes / AUDIO_BYTES_PER_MS;
+        const silenceMs = this.audioSilenceBytes / AUDIO_BYTES_PER_MS;
+        const minMs = Math.min(AUDIO_MIN_CAPTURE_MS, maxMs);
+        if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || bufferMs >= maxMs)) {
+          void this.flushAudioChunks();
+        }
       });
       this.audioCapture = capture;
     } catch (error) {
@@ -1952,6 +1975,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.audioCapture = null;
     this.audioChunks = [];
     this.audioBytes = 0;
+    this.audioSilenceBytes = 0;
     if (!capture) return;
     try {
       capture.stop();
@@ -1962,15 +1986,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private async flushAudioChunks(): Promise<void> {
     if (this.audioTask) return;
+    // 冷却/游戏让位期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
+    if (this.companionCooldownActive() || this.companionTurnGamePreferred()) return;
+    const config = this.audioTranscribeConfig();
     const chunks = this.audioChunks;
     this.audioChunks = [];
     this.audioBytes = 0;
-    if (chunks.length === 0 || pcmEnergy(chunks) < 80) return;
-    // Cool-down is shared with video/game chat: while it is active, don't even spend an ASR call.
-    if (this.companionCooldownActive()) return;
-    if (this.companionTurnGamePreferred()) return;
-    const config = this.audioTranscribeConfig();
-    if (!config) return;
+    this.audioSilenceBytes = 0;
+    if (!config || chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     const wav = pcmToWav16kMono(chunks);
     this.companionPreparing = true;
     this.audioTask = (async () => {
