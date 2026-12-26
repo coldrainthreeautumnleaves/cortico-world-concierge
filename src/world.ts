@@ -83,6 +83,7 @@ import {
   loadLoopbackCapture,
   pcmEnergy,
   pcmToWav16kMono,
+  preferVerifiedTranscript,
   transcribeWav,
   type LoopbackHandle,
 } from './audio.ts';
@@ -110,11 +111,15 @@ const MEDIA_POLL_INTERVAL_MS = 800;
 const MEDIA_VIDEO_REPEAT_MS = 30_000;
 /** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
 const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
-/** 抖音直播/视频飘屏弹幕：在前台时约每 10 秒本地 OCR 一次，收集新出现的弹幕候选。 */
-const DANMAKU_POLL_INTERVAL_MS = 10_000;
+/** 抖音直播/视频飘屏弹幕：在前台时约每 5 秒本地 OCR 一次，收集新出现的弹幕候选。 */
+const DANMAKU_POLL_INTERVAL_MS = 5_000;
 const DANMAKU_SEEN_TTL_MS = 45_000;
 const DANMAKU_PENDING_MAX = 12;
 const DANMAKU_PUSH_MAX = 6;
+/** 弹幕要刚出现/还在屏幕上才接：最后一次在屏幕上看到超过 8 秒的旧候选直接丢掉，不事后补回。 */
+const DANMAKU_FRESH_MS = 8_000;
+/** 有新弹幕时，距上次自动开口至少 10 秒就能说（其他陪聊仍是 20 秒冷却），避免等冷却等到弹幕飘走。 */
+const DANMAKU_MIN_GAP_MS = 10_000;
 /** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
 const AUDIO_WINDOW_MS = 4_000;
 const AUDIO_MIN_CAPTURE_MS = 1_000;
@@ -465,7 +470,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 用户短暂切走（比如切到聊天窗口）时暂停，30 秒内切回不丢已收集的弹幕和基线。 */
   private danmakuPausedAt = 0;
   private readonly danmakuSeen = new Map<string, number>();
-  private pendingDanmaku: Array<{ text: string; zone: string }> = [];
+  private pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }> = [];
   /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
   private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
   private lastMediaKey = '';
@@ -1448,10 +1453,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和 20 秒冷却相位锁死。 */
   private danmakuNextDelayMs(): number {
     if (this.pendingDanmaku.length > 0) {
+      const now = Date.now();
+      const hasFresh = this.pendingDanmaku.some((item) => now - item.lastSeen <= DANMAKU_FRESH_MS);
+      if (!hasFresh) return DANMAKU_POLL_INTERVAL_MS;
       if (this.isConversationBusy()) return 2_000;
       if (this.companionPreparing) return 1_500;
-      const remaining = COMPANION_COOLDOWN_MS - (Date.now() - this.lastCompanionAt);
+      const remaining = DANMAKU_MIN_GAP_MS - (now - this.lastCompanionAt);
       if (remaining > 0) return Math.max(1_000, remaining + 250);
+      return 1_500;
     }
     return DANMAKU_POLL_INTERVAL_MS;
   }
@@ -1507,8 +1516,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   /**
-   * 自动挑弹幕：抖音/抖音网页在前台且陪看开着时，约每 10 秒截屏做一次本地 OCR，
-   * 把新出现的右侧直播聊天或上/中部飘屏弹幕收集起来；冷却到点就递给 Coo 自己挑着说。
+   * 自动挑弹幕：抖音/抖音网页在前台且陪看开着时，约每 5 秒截屏做一次本地 OCR，
+   * 把新出现的右侧直播聊天或上/中部飘屏弹幕收集起来；只递还在屏幕上/刚飘走的，尽快让 Coo 自己挑着说。
    */
   private async pollDanmakuWatcher(): Promise<void> {
     if (this.danmakuPolling) return;
@@ -1574,6 +1583,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const key = keyOf(line.text);
         if (this.danmakuSeen.has(key)) {
           this.danmakuSeen.set(key, now);
+          const existing = this.pendingDanmaku.find((item) => keyOf(item.text) === key);
+          if (existing) existing.lastSeen = now;
           continue;
         }
         this.danmakuSeen.set(key, now);
@@ -1581,23 +1592,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.pendingDanmaku.push({
             text: line.text,
             zone: line.x >= 600 ? '偏右' : line.y <= 220 ? '上部' : '中部',
+            lastSeen: now,
           });
         }
       }
+      this.pendingDanmaku = this.pendingDanmaku.filter(
+        (item) => now - item.lastSeen <= DANMAKU_FRESH_MS && !this.isSelfSpeechFragment(keyOf(item.text)),
+      );
       while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
       if (this.pendingDanmaku.length === 0) return;
       if (
         this.isConversationBusy() ||
-        this.companionCooldownActive() ||
+        this.companionPreparing ||
+        Date.now() - this.lastCompanionAt < DANMAKU_MIN_GAP_MS ||
         this.companionTurnGamePreferred() ||
         !this.host ||
         !this.settings.mediaCompanion
       ) {
         return;
       }
-      const picks = this.pendingDanmaku
-        .filter((item) => !this.isSelfSpeechFragment(keyOf(item.text)))
-        .slice(-DANMAKU_PUSH_MAX);
+      const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
       if (picks.length === 0) return;
       this.pendingDanmaku = [];
       this.companionPreparing = true;
@@ -1612,7 +1626,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             senderKey: 'concierge.danmaku-watch',
             text: [
               '【陪看 · 屏幕弹幕（OCR）】',
-              '刚刚屏幕上新出现的弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
+            '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
               ...picks.map((item) => `- ${item.text}（${item.zone}）`),
               '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
             ].join('\n'),
@@ -2156,7 +2170,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       process.env.CONCIERGE_ASR_MODEL?.trim() ||
       this.settings.asrModel.trim() ||
       'Qwen/Qwen3-ASR-1.7B';
-    // 不强制语言：Qwen3-ASR 自动判断，全英文内容就按英文转写；中文时偶发的英文碎片在下面过滤。
+    // 不强制语言：Qwen3-ASR 自动判断，全英文内容就按英文转写；转成全英文时会用 language=zh 复核一次，中文被误判成英文就用复核出的中文。
     return { url, model, key };
   }
 
@@ -2286,24 +2300,42 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.companionPreparing = true;
     this.audioTask = (async () => {
       try {
-      let transcript = '';
-      let transcribeError: unknown = null;
+    let transcript = '';
+    let transcribeError: unknown = null;
+    let usedModel = '';
       const models = [config.model, 'FunAudioLLM/SenseVoiceSmall'].filter(
         (model, index, all) => Boolean(model) && all.indexOf(model) === index,
       );
       for (const model of models) {
         try {
-          const callConfig = model.includes('Qwen3-ASR')
-            ? { ...config, model }
-            : { ...config, model, language: undefined };
-          transcript = (await transcribeWav(wav, callConfig)).replace(/\s+/g, ' ').trim();
-          break;
+        const callConfig = model.includes('Qwen3-ASR')
+          ? { ...config, model }
+          : { ...config, model, language: undefined };
+        transcript = (await transcribeWav(wav, callConfig)).replace(/\s+/g, ' ').trim();
+        usedModel = model;
+        break;
         } catch (error) {
           transcribeError = error;
         }
+    }
+    if (!transcript && transcribeError) throw transcribeError;
+    // 中文歌/对白偶尔会被 Qwen3-ASR 误判成全英文（如 "I'm not afraid to die."）；用 language=zh 复核一次：
+    // 实测真英文音频强制 zh 仍返回英文；中文被误判时强制 zh 会返回中文，此时以中文为准。
+    if (
+      usedModel.includes('Qwen3-ASR') &&
+      !/[\u3400-\u9fff]/.test(transcript) &&
+      /[A-Za-z]/.test(transcript)
+    ) {
+      try {
+        const zh = (await transcribeWav(wav, { ...config, model: usedModel, language: 'zh' }))
+          .replace(/\s+/g, ' ')
+          .trim();
+        transcript = preferVerifiedTranscript(transcript, zh);
+      } catch {
+        // 复核失败就保留自动结果，不额外丢句。
       }
-      if (!transcript && transcribeError) throw transcribeError;
-      if (transcript.length < 2) return;
+    }
+    if (transcript.length < 2) return;
       // 只有音乐符号/标点、或一个没头没尾的英文语气词（如「🎼.」「🎼Yes.」）不值得触发一轮陪聊：
       // 既会让 Coo 每次只能沉默，也会白白消耗 20 秒冷却。
       const spoken = transcript.replace(/[\p{Extended_Pictographic}\s.,，。!?！？、~～…'"“”‘’()（）:：;；-]/gu, '');

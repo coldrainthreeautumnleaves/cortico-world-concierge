@@ -12,7 +12,7 @@ import { distillTranscriptWithCoopanion, resolveAutoMemoryModel } from '../src/a
 import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../src/music.ts';
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { cleanSpeechText } from '../src/tts.ts';
-import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
+import { pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
@@ -1228,6 +1228,29 @@ describe('Concierge World', () => {
       text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase(),
     );
     for (const key of keys) expect(internals.isSelfSpeechFragment(key)).toBe(false);
+  });
+
+  it('全英文听声复核：中文被误判成英文时改用复核出的中文，真英文仍保留英文', () => {
+    expect(preferVerifiedTranscript("I'm not afraid to die.", '我松开时间的绳索。')).toBe('我松开时间的绳索。');
+    expect(preferVerifiedTranscript('I am not afraid to die.', 'I am not afraid to die.')).toBe(
+      'I am not afraid to die.',
+    );
+  });
+
+  it('自动弹幕时效：有待发新弹幕时按约 10 秒最小间隔调度，超过约 8 秒的旧候选不补回', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }>;
+      lastCompanionAt: number;
+      danmakuNextDelayMs: () => number;
+    };
+    internals.lastCompanionAt = Date.now() - 2_000;
+    internals.pendingDanmaku = [{ text: '主播好厉害', zone: '上部', lastSeen: Date.now() }];
+    const wait = internals.danmakuNextDelayMs();
+    expect(wait).toBeGreaterThanOrEqual(7_500);
+    expect(wait).toBeLessThanOrEqual(8_600);
+    internals.pendingDanmaku = [{ text: '旧弹幕', zone: '上部', lastSeen: Date.now() - 9_000 }];
+    expect(internals.danmakuNextDelayMs()).toBe(5_000);
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

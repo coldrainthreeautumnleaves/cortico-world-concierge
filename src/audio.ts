@@ -113,6 +113,11 @@ export function encodeWavPcm16(samples: Int16Array, sampleRate: number): Buffer 
   return buffer;
 }
 
+/** 全英文的自动转写结果再用 language=zh 复核：复核出中文说明原音频是中文被误判，用中文；仍是英文就是真英文。 */
+export function preferVerifiedTranscript(autoTranscript: string, zhTranscript: string): string {
+  return /[\u3400-\u9fff]/.test(zhTranscript) ? zhTranscript.trim() : autoTranscript;
+}
+
 export async function transcribeWav(
   wav: Buffer,
   config: { url: string; model: string; key: string; language?: string },
