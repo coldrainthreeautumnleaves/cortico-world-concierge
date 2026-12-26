@@ -1,4 +1,5 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { Language } from 'cortico/core/language.ts';
 import type { ToolDef, World, WorldHost, WorldStreamSocket, WorldWebUiDecl } from 'cortico/core/types.ts';
@@ -86,6 +87,10 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function textDigest(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
 export interface ConciergeWorldOptions {
   dataDir: string;
   secret?: (name: string) => string;
@@ -105,6 +110,10 @@ export class ConciergeWorld implements World {
   private lastMemoryCursor = -1;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
+  private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
+  private autoIndexError = '';
+  private autoIndexTask: Promise<void> | null = null;
+  private autoIndexQueued = false;
 
   constructor(options: ConciergeWorldOptions) {
     this.opts = options;
@@ -155,6 +164,7 @@ export class ConciergeWorld implements World {
           clear: () => {
             this.store.clearMemories();
             this.invalidateIndex();
+            this.scheduleAutoIndex();
             this.broadcastState();
             return zh ? '已清空记忆。' : 'Memories cleared.';
           },
@@ -168,6 +178,7 @@ export class ConciergeWorld implements World {
           clear: () => {
             this.store.clearDocs();
             this.invalidateIndex();
+            this.scheduleAutoIndex();
             this.broadcastState();
             return zh ? '已清空知识库。' : 'Knowledge base cleared.';
           },
@@ -185,6 +196,7 @@ export class ConciergeWorld implements World {
     } catch {
       // A missing event store just means automatic recall cannot run.
     }
+    this.scheduleAutoIndex();
   }
 
   async stop(): Promise<void> {
@@ -234,6 +246,46 @@ export class ConciergeWorld implements World {
     return state;
   }
 
+  /**
+   * 自动增量索引：写入后重建关键词索引；配了 embedding 就补算缺少的向量。
+   * 同时只跑一份任务；期间又有写入就等这一轮跑完再补一轮。
+   */
+  private scheduleAutoIndex(): void {
+    if (this.autoIndexTask) {
+      this.autoIndexQueued = true;
+      return;
+    }
+    const task = Promise.resolve().then(async () => {
+      try {
+        do {
+          this.autoIndexQueued = false;
+          this.autoIndexStatus = 'indexing';
+          this.autoIndexError = '';
+          try {
+            const index = this.ensureIndex(true);
+            this.broadcastState();
+            if (this.embeddingConfig()) await this.syncVectorIndex(index);
+            this.autoIndexStatus = 'idle';
+          } catch (error) {
+            this.autoIndexStatus = 'error';
+            this.autoIndexError = error instanceof Error ? error.message : String(error);
+          }
+          this.broadcastState();
+        } while (this.autoIndexQueued);
+      } finally {
+        if (this.autoIndexTask === task) this.autoIndexTask = null;
+        if (this.autoIndexQueued) this.scheduleAutoIndex();
+      }
+    });
+    this.autoIndexTask = task;
+  }
+
+  private async waitForAutoIndex(): Promise<void> {
+    while (this.autoIndexTask) {
+      await this.autoIndexTask.catch(() => {});
+    }
+  }
+
   private ensureIndex(force = false): ConciergeIndex {
     if (!force && !this.indexDirty && this.index) return this.index;
     const index = buildIndex(this.store.listMemories(), this.store.listDocs());
@@ -278,17 +330,18 @@ export class ConciergeWorld implements World {
   ): Promise<{ data: VectorIndexData; config: EmbeddingConfig } | null> {
     const config = this.embeddingConfig();
     if (!config) return null;
-    const needed = new Map<string, string>();
-    for (const chunk of index.chunks) needed.set(`c:${chunk.docId}:${chunk.seq}`, chunk.text);
+    const needed = new Map<string, { text: string; hash: string }>();
+    const addNeeded = (key: string, text: string) => needed.set(key, { text, hash: textDigest(text) });
+    for (const chunk of index.chunks) addNeeded(`c:${chunk.docId}:${chunk.seq}`, chunk.text);
     const memoryTexts = new Map(this.store.listMemories().map((memory) => [memory.id, memory.text]));
-    for (const entry of index.memories) needed.set(`m:${entry.id}`, memoryTexts.get(entry.id) ?? '');
+    for (const entry of index.memories) addNeeded(`m:${entry.id}`, memoryTexts.get(entry.id) ?? '');
     const saved = this.store.readVectors();
     const sameConfig = saved && saved.url === config.url && saved.model === config.model;
     const vectors: Record<string, number[]> = {};
     if (saved && sameConfig) {
-      for (const key of needed.keys()) {
+      for (const [key, entry] of needed) {
         const vec = saved.vectors[key];
-        if (Array.isArray(vec) && vec.length > 0) vectors[key] = vec;
+        if (saved.hashes?.[key] === entry.hash && Array.isArray(vec) && vec.length > 0) vectors[key] = vec;
       }
     }
     const missing = [...needed.entries()].filter(([key]) => !vectors[key]);
@@ -296,18 +349,23 @@ export class ConciergeWorld implements World {
       const batch = missing.slice(i, i + EMBEDDING_BATCH);
       const returned = await embedTexts(
         config,
-        batch.map(([, text]) => (text || ' ').slice(0, 6000)),
+        batch.map(([, entry]) => (entry.text || ' ').slice(0, 6000)),
       );
       returned.forEach((vector, position) => {
         const key = batch[position]?.[0];
         if (key) vectors[key] = vector;
       });
     }
+    const hashes: Record<string, string> = {};
+    for (const [key, entry] of needed) {
+      if (vectors[key]) hashes[key] = entry.hash;
+    }
     const data: VectorIndexData = {
       url: config.url,
       model: config.model,
       dim: Object.values(vectors)[0]?.length ?? 0,
       vectors,
+      hashes,
       updatedAt: new Date().toISOString(),
     };
     this.store.writeVectors(data);
@@ -469,6 +527,7 @@ export class ConciergeWorld implements World {
     const result = this.store.addMemory(candidate.length > 500 ? candidate.slice(0, 500) : candidate);
     if (!result.duplicate) {
       this.invalidateIndex();
+      this.scheduleAutoIndex();
       this.broadcastState();
     }
   }
@@ -492,6 +551,7 @@ export class ConciergeWorld implements World {
         const result = this.store.addMemory(args.text);
         if (result.duplicate) return '这条已经记过了，没有重复记。';
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         this.broadcastState();
         return `已记下，现在共有 ${result.count} 条记忆。`;
       },
@@ -505,6 +565,7 @@ export class ConciergeWorld implements World {
         const result = this.store.addDoc(args.title, args.content);
         if (result.duplicate) return `这份内容已经在知识库里了（《${result.item.title}》），没有重复存。`;
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         this.broadcastState();
         return `已存进知识库《${result.item.title}》，现在共有 ${result.count} 篇。`;
       },
@@ -531,6 +592,8 @@ export class ConciergeWorld implements World {
         chunks: index.chunks.length,
         terms: index.termCount,
         builtAt: index.builtAt,
+        autoStatus: this.autoIndexStatus,
+        autoError: this.autoIndexError,
       },
       settings: { ...this.settings, embeddingHasKey: this.embeddingKey() !== '' },
       embedding: this.vectorInfo(),
@@ -610,18 +673,22 @@ export class ConciergeWorld implements World {
       case 'addMemory':
         this.store.addMemory(arg.text);
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'updateMemory':
         this.store.updateMemory(String(arg.id ?? ''), arg.text);
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'removeMemory':
         this.store.removeMemory(String(arg.id ?? ''));
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'addDoc':
         this.store.addDoc(arg.title, arg.content);
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'getDoc': {
         const doc = this.store.getDoc(String(arg.id ?? ''));
@@ -630,23 +697,35 @@ export class ConciergeWorld implements World {
       case 'updateDoc':
         this.store.updateDoc(String(arg.id ?? ''), arg.title, arg.content);
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'removeDoc':
         this.store.removeDoc(String(arg.id ?? ''));
         this.invalidateIndex();
+        this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       case 'reindex': {
+        await this.waitForAutoIndex();
         this.ensureIndex(true);
         const config = this.embeddingConfig();
-        if (config) {
-          this.store.writeVectors({
-            url: config.url,
-            model: config.model,
-            dim: 0,
-            vectors: {},
-            updatedAt: new Date().toISOString(),
-          });
-          await this.syncVectorIndex(this.ensureIndex(true));
+        try {
+          if (config) {
+            this.store.writeVectors({
+              url: config.url,
+              model: config.model,
+              dim: 0,
+              vectors: {},
+              updatedAt: new Date().toISOString(),
+            });
+            await this.syncVectorIndex(this.ensureIndex(true));
+          }
+          this.autoIndexStatus = 'idle';
+          this.autoIndexError = '';
+        } catch (error) {
+          this.autoIndexStatus = 'error';
+          this.autoIndexError = error instanceof Error ? error.message : String(error);
+          this.broadcastState();
+          throw error;
         }
         return this.panelStateAndBroadcast();
       }
@@ -654,6 +733,7 @@ export class ConciergeWorld implements World {
         return this.exportState();
       case 'importData': {
         const imported = this.importPayload(arg.payload);
+        this.scheduleAutoIndex();
         return { ...this.panelStateAndBroadcast(), imported };
       }
       case 'saveSettings': {
@@ -666,6 +746,11 @@ export class ConciergeWorld implements World {
         if (embeddingEnabled && (!embeddingUrl || !embeddingModel)) {
           throw new Error('启用 embedding 之前，先填接口地址和模型名。');
         }
+        const embeddingChanged =
+          embeddingEnabled !== this.settings.embeddingEnabled ||
+          embeddingUrl !== this.settings.embeddingUrl ||
+          embeddingModel !== this.settings.embeddingModel ||
+          (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '');
         this.settings = this.store.writeSettings({
           autoRecall: typeof arg.autoRecall === 'boolean' ? arg.autoRecall : undefined,
           autoMemory: typeof arg.autoMemory === 'boolean' ? arg.autoMemory : undefined,
@@ -681,6 +766,7 @@ export class ConciergeWorld implements World {
           }
           this.settings = this.store.readSettings();
         }
+        if (embeddingChanged) this.scheduleAutoIndex();
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {

@@ -15,6 +15,11 @@ const ZH = {
   reindex: '重建索引',
   indexInfo: (chunks, terms, vectors) =>
     `索引：${chunks} 块 · ${terms} 词条${vectors > 0 ? ` · 向量 ${vectors} 条` : ''}`,
+  autoIndexSynced: '自动索引 · 已同步',
+  autoIndexing: '自动索引中…',
+  autoIndexFailed: '自动索引失败',
+  autoIndexFailedDetail: (error) => `自动索引失败：${error}`,
+  indexSettingsButton: '索引设置',
   autoRecall: '自动回忆',
   autoMemory: '自动记忆',
   updated: (time) => `更新于 ${time}`,
@@ -48,17 +53,19 @@ const ZH = {
   embeddingRebuilt: (n) => `向量索引已重建：${n} 条。`,
   memoryTitle: '记忆',
   memoryDesc: '一句话一条，记住关于你的事。',
+  addMemoryButton: '添加记忆',
   memoryPlaceholder: '记一条，比如：我喜欢喝美式',
   remember: '记下',
   emptyMemory: '还没有记忆',
-  emptyMemoryHint: '在上面写一句想让我记住的话。',
+  emptyMemoryHint: '点上面的「添加记忆」写一句。',
   knowledgeTitle: '知识库',
   knowledgeDesc: '存整份资料，需要的时候我按关键词查。',
+  addDocButton: '添加知识',
   titlePlaceholder: '标题（可不填）',
   contentPlaceholder: '把资料正文贴在这里…',
   addDoc: '存进知识库',
   emptyDocs: '知识库还是空的',
-  emptyDocsHint: '贴一份资料进来，以后就能问我。',
+  emptyDocsHint: '点上面的「添加知识」存一份资料。',
   edit: '编辑',
   del: '删除',
   save: '保存',
@@ -81,6 +88,8 @@ const ZH = {
   opError: '操作失败：',
   needMemory: '先写点要记的内容。',
   saved: '已保存。',
+  needDoc: '先写点资料正文。',
+  dialogClose: '关闭',
   editorEyebrow: '知识库资料',
   editorTitlePlaceholder: '给这份资料起个标题',
 };
@@ -97,6 +106,11 @@ const EN = {
   reindex: 'Rebuild index',
   indexInfo: (chunks, terms, vectors) =>
     `Index: ${chunks} chunks · ${terms} terms${vectors > 0 ? ` · ${vectors} vectors` : ''}`,
+  autoIndexSynced: 'Auto-index · synced',
+  autoIndexing: 'Auto-indexing…',
+  autoIndexFailed: 'Auto-index failed',
+  autoIndexFailedDetail: (error) => `Auto-index failed: ${error}`,
+  indexSettingsButton: 'Index settings',
   autoRecall: 'Auto recall',
   autoMemory: 'Auto memory',
   updated: (time) => `updated ${time}`,
@@ -130,17 +144,19 @@ const EN = {
   embeddingRebuilt: (n) => `Vector index rebuilt: ${n} items.`,
   memoryTitle: 'Memories',
   memoryDesc: 'One sentence each, facts about you.',
+  addMemoryButton: 'Add memory',
   memoryPlaceholder: 'Remember something, e.g. I like black coffee',
   remember: 'Remember',
   emptyMemory: 'No memories yet',
-  emptyMemoryHint: 'Write one sentence above to remember it.',
+  emptyMemoryHint: 'Click “Add memory” above to write one.',
   knowledgeTitle: 'Knowledge base',
   knowledgeDesc: 'Keep whole documents. Coo searches them by keyword when needed.',
+  addDocButton: 'Add knowledge',
   titlePlaceholder: 'Title (optional)',
   contentPlaceholder: 'Paste the document here…',
   addDoc: 'Add to knowledge base',
   emptyDocs: 'The knowledge base is empty',
-  emptyDocsHint: 'Paste a document here and ask about it later.',
+  emptyDocsHint: 'Click “Add knowledge” above to store a document.',
   edit: 'Edit',
   del: 'Delete',
   save: 'Save',
@@ -163,6 +179,8 @@ const EN = {
   opError: 'Failed: ',
   needMemory: 'Write something to remember first.',
   saved: 'Saved.',
+  needDoc: 'Write the document content first.',
+  dialogClose: 'Close',
   editorEyebrow: 'Knowledge document',
   editorTitlePlaceholder: 'Give this document a title',
 };
@@ -289,10 +307,13 @@ function mountNotebook(ctx) {
   searchWrap.append(searchInput, clearSearchButton);
 
   const indexInfo = node('span', 'concierge-index-info', S.indexInfo(0, 0));
-  const reindexButton = ui.button(S.reindex, { size: 'sm', onClick: () => void rebuildIndex() });
-  reindexButton.classList.add('concierge-ghost');
+  const autoIndexState = node('span', 'concierge-auto-index', S.autoIndexSynced);
+  autoIndexState.setAttribute('role', 'status');
+  autoIndexState.setAttribute('aria-live', 'polite');
+  const indexSettingsButton = ui.button(S.indexSettingsButton, { size: 'sm', onClick: () => openIndexDialog() });
+  indexSettingsButton.classList.add('concierge-ghost');
   const toolsLeft = node('div', 'concierge-tools-group');
-  toolsLeft.append(indexInfo, reindexButton);
+  toolsLeft.append(indexInfo, autoIndexState, indexSettingsButton);
 
   const autoRecallBox = ui.checkbox(S.autoRecall, {
     checked: true,
@@ -322,11 +343,7 @@ function mountNotebook(ctx) {
 
   hero.append(heroTop, searchWrap, toolsBar);
 
-  // ── 向量检索（可选）────────────────────────────────────────────────────────
-  const embedDetails = node('details', 'concierge-embed');
-  const embedSummary = node('summary', 'concierge-embed-summary', S.embeddingTitle);
-  const embedBody = node('div', 'concierge-embed-body');
-  embedBody.append(node('p', 'concierge-embed-desc', S.embeddingDesc));
+  // ── 弹窗：添加记忆 / 添加知识 / 索引设置 ───────────────────────────────────
   const embedUrlInput = ui.input({ placeholder: S.embeddingUrlPlaceholder });
   embedUrlInput.classList.add('concierge-embed-input');
   embedUrlInput.setAttribute('aria-label', S.embeddingUrl);
@@ -356,8 +373,52 @@ function mountNotebook(ctx) {
   const embedInfo = node('span', 'concierge-embed-info', S.embeddingNone);
   const embedFooter = node('div', 'concierge-embed-footer');
   embedFooter.append(embedActions, embedInfo);
-  embedBody.append(embedFields, embedEnabledBox.el, embedFooter);
-  embedDetails.append(embedSummary, embedBody);
+
+  const indexDialogInfo = node('span', 'concierge-index-info', S.indexInfo(0, 0));
+  const indexDialogAuto = node('span', 'concierge-auto-index', S.autoIndexSynced);
+  const reindexButton = ui.button(S.reindex, { size: 'sm', onClick: () => void rebuildIndex() });
+  reindexButton.classList.add('concierge-ghost');
+  const indexSummary = node('div', 'concierge-index-summary');
+  indexSummary.append(indexDialogInfo, indexDialogAuto, reindexButton);
+  const indexDialogStatus = ui.msgline('');
+  const indexDialog = makeDialog(S.embeddingTitle, S.embeddingDesc, [
+    indexSummary,
+    embedFields,
+    embedEnabledBox.el,
+    embedFooter,
+    indexDialogStatus,
+  ]);
+  const indexDialogClose = ui.button(S.cancel, { size: 'sm', onClick: () => indexDialog.dialog.close() });
+  indexDialogClose.classList.add('concierge-ghost');
+  indexDialog.footer.append(indexDialogClose);
+  indexDialog.dialog.classList.add('concierge-dialog-index');
+
+  const memoryDialogInput = ui.textarea({ rows: 4, placeholder: S.memoryPlaceholder });
+  memoryDialogInput.classList.add('concierge-dialog-textarea');
+  memoryDialogInput.setAttribute('aria-label', S.memoryPlaceholder);
+  const memoryDialogError = ui.msgline('');
+  const memoryDialog = makeDialog(S.addMemoryButton, S.memoryDesc, [memoryDialogInput, memoryDialogError]);
+  const memoryDialogCancel = ui.button(S.cancel, { size: 'sm', onClick: () => memoryDialog.dialog.close() });
+  memoryDialogCancel.classList.add('concierge-ghost');
+  const memoryDialogSave = ui.button(S.remember, { variant: 'primary', onClick: () => void addMemory() });
+  memoryDialogSave.classList.add('concierge-primary');
+  memoryDialog.footer.append(memoryDialogCancel, memoryDialogSave);
+  memoryDialog.dialog.classList.add('concierge-dialog-memory');
+
+  const docDialogTitle = ui.input({ placeholder: S.titlePlaceholder });
+  docDialogTitle.classList.add('concierge-dialog-input');
+  docDialogTitle.setAttribute('aria-label', S.titlePlaceholder);
+  const docDialogContent = ui.textarea({ rows: 10, placeholder: S.contentPlaceholder });
+  docDialogContent.classList.add('concierge-dialog-content');
+  docDialogContent.setAttribute('aria-label', S.contentPlaceholder);
+  const docDialogError = ui.msgline('');
+  const docDialog = makeDialog(S.addDocButton, S.knowledgeDesc, [docDialogTitle, docDialogContent, docDialogError]);
+  const docDialogCancel = ui.button(S.cancel, { size: 'sm', onClick: () => docDialog.dialog.close() });
+  docDialogCancel.classList.add('concierge-ghost');
+  const docDialogSave = ui.button(S.addDoc, { variant: 'primary', onClick: () => void addDoc() });
+  docDialogSave.classList.add('concierge-primary');
+  docDialog.footer.append(docDialogCancel, docDialogSave);
+  docDialog.dialog.classList.add('concierge-dialog-doc');
 
   const searchSummary = node('div', 'concierge-search-summary');
   searchSummary.hidden = true;
@@ -378,22 +439,12 @@ function mountNotebook(ctx) {
   const memoryCount = node('span', 'concierge-count', '0');
   memoryHead.append(memoryBadge, memoryHeadText, memoryCount);
 
-  const memoryAdd = node('div', 'concierge-add');
-  const memoryInput = ui.input({
-    placeholder: S.memoryPlaceholder,
-    onCommit: () => {
-      void addMemory();
-    },
-  });
-  memoryInput.classList.add('concierge-add-input');
-  memoryInput.setAttribute('aria-label', S.memoryPlaceholder);
-  const rememberButton = ui.button(S.remember, {
-    variant: 'primary',
-    onClick: () => void addMemory(),
-  });
-  rememberButton.classList.add('concierge-primary');
-  memoryAdd.append(memoryInput, rememberButton);
-  memoryCard.append(memoryHead, memoryAdd, node('div', 'concierge-list'));
+  const memoryAddRow = node('div', 'concierge-card-actions');
+  const memoryAddButton = node('button', 'concierge-add-trigger', `＋ ${S.addMemoryButton}`);
+  memoryAddButton.type = 'button';
+  memoryAddButton.addEventListener('click', () => openMemoryDialog());
+  memoryAddRow.append(memoryAddButton);
+  memoryCard.append(memoryHead, memoryAddRow, node('div', 'concierge-list'));
 
   const knowledgeCard = node('section', 'concierge-card concierge-knowledge');
   const knowledgeHead = node('div', 'concierge-card-head');
@@ -407,22 +458,12 @@ function mountNotebook(ctx) {
   const docCount = node('span', 'concierge-count', '0');
   knowledgeHead.append(knowledgeBadge, knowledgeHeadText, docCount);
 
-  const docAdd = node('div', 'concierge-add-doc');
-  const docTitleInput = ui.input({ placeholder: S.titlePlaceholder });
-  docTitleInput.classList.add('concierge-add-title');
-  docTitleInput.setAttribute('aria-label', S.titlePlaceholder);
-  const docContentInput = ui.textarea({ rows: 4, placeholder: S.contentPlaceholder });
-  docContentInput.classList.add('concierge-add-content');
-  docContentInput.setAttribute('aria-label', S.contentPlaceholder);
-  const addDocButton = ui.button(S.addDoc, {
-    variant: 'primary',
-    onClick: () => void addDoc(),
-  });
-  addDocButton.classList.add('concierge-primary');
-  const addDocRow = node('div', 'concierge-add-footer');
-  addDocRow.append(addDocButton);
-  docAdd.append(docTitleInput, docContentInput, addDocRow);
-  knowledgeCard.append(knowledgeHead, docAdd, node('div', 'concierge-list'));
+  const docAddRow = node('div', 'concierge-card-actions');
+  const docAddButton = node('button', 'concierge-add-trigger', `＋ ${S.addDocButton}`);
+  docAddButton.type = 'button';
+  docAddButton.addEventListener('click', () => openDocDialog());
+  docAddRow.append(docAddButton);
+  knowledgeCard.append(knowledgeHead, docAddRow, node('div', 'concierge-list'));
 
   grid.append(memoryCard, knowledgeCard);
   const memoryList = memoryCard.querySelector('.concierge-list');
@@ -474,12 +515,75 @@ function mountNotebook(ctx) {
   editorCard.append(docTitleEdit, docContentEdit, editorFooter);
   editor.append(editorTop, editorCard);
 
-  shell.append(hero, embedDetails, searchSummary, status, grid, editor);
+  shell.append(hero, searchSummary, status, grid, editor);
   root.append(shell);
 
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle('bad', Boolean(bad));
+    indexDialogStatus.textContent = text;
+    indexDialogStatus.classList.toggle('bad', Boolean(bad));
+  }
+
+  function setDialogError(element, text) {
+    element.textContent = text;
+    element.classList.toggle('bad', Boolean(text));
+  }
+
+  function makeDialog(titleText, descText, bodyNodes) {
+    const dialog = node('dialog', 'concierge-dialog');
+    dialog.setAttribute('aria-label', titleText);
+    const panel = node('div', 'concierge-dialog-panel');
+    const head = node('div', 'concierge-dialog-head');
+    const titles = node('div', 'concierge-dialog-titles');
+    titles.append(node('h3', 'concierge-dialog-title', titleText));
+    if (descText) titles.append(node('p', 'concierge-dialog-desc', descText));
+    const close = node('button', 'concierge-dialog-close', '×');
+    close.type = 'button';
+    close.setAttribute('aria-label', S.dialogClose);
+    close.addEventListener('click', () => dialog.close());
+    head.append(titles, close);
+    const body = node('div', 'concierge-dialog-body');
+    body.append(...bodyNodes);
+    const footer = node('div', 'concierge-dialog-footer');
+    panel.append(head, body, footer);
+    dialog.append(panel);
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    root.append(dialog);
+    return { dialog, body, footer };
+  }
+
+  function renderAutoIndex(element) {
+    const autoStatus = state.index?.autoStatus ?? 'idle';
+    element.classList.toggle('is-indexing', autoStatus === 'indexing');
+    element.classList.toggle('is-error', autoStatus === 'error');
+    element.textContent =
+      autoStatus === 'indexing' ? S.autoIndexing : autoStatus === 'error' ? S.autoIndexFailed : S.autoIndexSynced;
+    element.title =
+      autoStatus === 'error' && state.index?.autoError ? S.autoIndexFailedDetail(state.index.autoError) : '';
+  }
+
+  function openMemoryDialog() {
+    memoryDialogInput.value = '';
+    setDialogError(memoryDialogError, '');
+    memoryDialog.dialog.showModal();
+    ctx.timeout(() => memoryDialogInput.focus(), 0);
+  }
+
+  function openDocDialog() {
+    docDialogTitle.value = '';
+    docDialogContent.value = '';
+    setDialogError(docDialogError, '');
+    docDialog.dialog.showModal();
+    ctx.timeout(() => docDialogTitle.focus(), 0);
+  }
+
+  function openIndexDialog() {
+    syncEmbeddingForm();
+    setDialogError(indexDialogStatus, '');
+    indexDialog.dialog.showModal();
   }
 
   function emptyState(title, hint, iconName) {
@@ -590,9 +694,11 @@ function mountNotebook(ctx) {
       state.index?.terms ?? 0,
       state.embedding?.count ?? 0,
     );
+    indexDialogInfo.textContent = indexInfo.textContent;
+    renderAutoIndex(autoIndexState);
+    renderAutoIndex(indexDialogAuto);
     autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
     autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
-    embedSummary.textContent = `${S.embeddingTitle} · ${state.settings?.embeddingEnabled ? S.embeddingOn : S.embeddingOff}`;
     embedInfo.textContent = state.embedding?.count
       ? S.embeddingState(state.embedding.count, state.embedding.dim ?? 0)
       : S.embeddingNone;
@@ -600,7 +706,6 @@ function mountNotebook(ctx) {
     const inDoc = Boolean(openDoc);
     editor.hidden = !inDoc;
     hero.hidden = inDoc;
-    embedDetails.hidden = inDoc;
     grid.hidden = inDoc;
     searchSummary.hidden = inDoc || query.length === 0;
     if (inDoc) return;
@@ -613,8 +718,8 @@ function mountNotebook(ctx) {
     }
 
     const searching = query.length > 0;
-    memoryAdd.hidden = searching;
-    docAdd.hidden = searching;
+    memoryAddRow.hidden = searching;
+    docAddRow.hidden = searching;
 
     memoryList.replaceChildren();
     if (searching) {
@@ -796,18 +901,22 @@ function mountNotebook(ctx) {
   }
 
   async function addMemory() {
-    const text = memoryInput.value.trim();
+    const text = memoryDialogInput.value.trim();
     if (!text) {
-      setStatus(S.needMemory, true);
+      setDialogError(memoryDialogError, S.needMemory);
+      memoryDialogInput.focus();
       return;
     }
+    memoryDialogSave.disabled = true;
     try {
       state = await ctx.invoke('addMemory', [{ text }]);
-      memoryInput.value = '';
+      memoryDialog.dialog.close();
       setStatus('');
-      render();
+      afterStateChange();
     } catch (error) {
-      setStatus(S.opError + errorText(error), true);
+      setDialogError(memoryDialogError, S.opError + errorText(error));
+    } finally {
+      memoryDialogSave.disabled = false;
     }
   }
 
@@ -836,14 +945,22 @@ function mountNotebook(ctx) {
   }
 
   async function addDoc() {
+    const content = docDialogContent.value;
+    if (!content.trim()) {
+      setDialogError(docDialogError, S.needDoc);
+      docDialogContent.focus();
+      return;
+    }
+    docDialogSave.disabled = true;
     try {
-      state = await ctx.invoke('addDoc', [{ title: docTitleInput.value, content: docContentInput.value }]);
-      docTitleInput.value = '';
-      docContentInput.value = '';
+      state = await ctx.invoke('addDoc', [{ title: docDialogTitle.value, content }]);
+      docDialog.dialog.close();
       setStatus('');
-      render();
+      afterStateChange();
     } catch (error) {
-      setStatus(S.opError + errorText(error), true);
+      setDialogError(docDialogError, S.opError + errorText(error));
+    } finally {
+      docDialogSave.disabled = false;
     }
   }
 

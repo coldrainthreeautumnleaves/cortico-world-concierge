@@ -100,6 +100,8 @@ export interface VectorIndexData {
   model: string;
   dim: number;
   vectors: Record<string, number[]>;
+  /** 每条向量对应文本的摘要；文本改了就要重算，不能沿用旧向量。 */
+  hashes?: Record<string, string>;
   updatedAt: string;
 }
 
