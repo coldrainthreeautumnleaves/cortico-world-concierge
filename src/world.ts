@@ -1509,10 +1509,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (entry.key.includes(key)) return true;
       if (entry.key.length >= 8 && key.includes(entry.key)) return true;
       if (key.length >= 8) {
-        // OCR 可能把个别字认错：长片段只要有一整段连续 6 字相同，就当作被读回来的自己的话。
-        for (let i = 0; i + 6 <= key.length; i += 1) {
-          if (entry.key.includes(key.slice(i, i + 6))) return true;
-        }
+        // OCR 可能把个别字认错、把标点读成汉字（如 「」→ 一一、量→0）：按相邻两字的字组重合度判断。
+        const bigrams: string[] = [];
+        for (let i = 0; i + 1 < key.length; i += 1) bigrams.push(key.slice(i, i + 2));
+        let matched = 0;
+        for (const gram of bigrams) if (entry.key.includes(gram)) matched += 1;
+        if (matched >= 4 && matched / bigrams.length >= 0.45) return true;
       }
     }
     return false;
@@ -1577,7 +1579,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
       const authorNames = [...this.recentDanmakuAuthors.keys()];
       const candidates = ocr.lines
-        .filter(likelyDanmakuLine)
+        .filter((line) => likelyDanmakuLine(line, { live: this.recentMediaKind === 'live' }))
         .filter((line) => !authorNames.some((name) => line.text.includes(name)))
         .filter((line) => !this.isSelfSpeechFragment(keyOf(line.text)));
       if (!this.danmakuPrimed) {

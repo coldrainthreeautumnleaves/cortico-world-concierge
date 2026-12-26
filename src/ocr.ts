@@ -42,7 +42,7 @@ export function danmakuAuthorNames(lines: OcrLine[]): string[] {
 }
 
 /** 从整屏 OCR 行里挑出像直播右侧聊天/视频飘屏弹幕的候选（不保证准确，Coo 还要自己筛）。 */
-export function likelyDanmakuLine(line: OcrLine): boolean {
+export function likelyDanmakuLine(line: OcrLine, options: { live?: boolean } = {}): boolean {
   const text = line.text.trim();
   const length = Array.from(text).length;
   if (length < 3 || length > 50) return false;
@@ -51,6 +51,10 @@ export function likelyDanmakuLine(line: OcrLine): boolean {
   if (AUTHOR_WATERMARK_LINE.test(text)) return false;
   // 视频标题/简介：「第 20 集：…」或带话题标签的行不是弹幕。
   if (/^第\s*\d+\s*[集期话]/.test(text) || /[#＃][\u3400-\u9fffA-Za-z]{2,}/.test(text)) return false;
+  // 直播间公告/风险提示/礼物系统行（不是观众弹幕）。
+  if (/切勿|谨防|财产损失|纯属虚构|与现实无关|欢迎回到|欢迎来到|进入直播间|粉丝团|灯牌|送出了|仅显示最近|礼包码/.test(text)) {
+    return false;
+  }
   if (/周前|天前|小时前|分钟前|次播放|人在看|粉丝|关注|点赞|评论|收藏|分享|举报|不感兴趣|倍速|连播|清屏|智能|高清|原画|流畅|超清|标清|弹幕设置|全屏|退出全屏/.test(text)) {
     return false;
   }
@@ -62,6 +66,8 @@ export function likelyDanmakuLine(line: OcrLine): boolean {
   if (!looksLikeLanguage) return false;
   // 直播右侧聊天/弹幕区：靠右的一段；视频飘屏弹幕：上/中部的短句（下方字幕不算）。
   const rightChat = line.x >= 600 && line.y >= 80 && line.width <= 520;
+  // 直播间的观众弹幕在右侧聊天栏；上/中部多是游戏公告、礼物动画、活动浮层，直播时只取右侧。
+  if (options.live) return rightChat;
   const floating = line.y >= 40 && line.y <= 650 && line.x >= 70 && line.x <= 900 && length <= 32;
   return rightChat || floating;
 }

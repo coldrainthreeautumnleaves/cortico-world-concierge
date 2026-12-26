@@ -1193,6 +1193,18 @@ describe('Concierge World', () => {
     expect(likelyDanmakuLine({ text: 'E-EI- 机一', x: 400, y: 300, width: 120, height: 20 })).toBe(false);
     expect(likelyDanmakuLine({ text: '哈哈哈哈', x: 100, y: 150, width: 80, height: 25 })).toBe(true);
     expect(likelyDanmakuLine({ text: 'what a good song', x: 800, y: 400, width: 150, height: 25 })).toBe(true);
+    // 直播只取右侧聊天栏；上/中部的飘屏位置在直播里多是游戏公告/活动浮层。
+    expect(likelyDanmakuLine({ text: '这歌声好轻啊，就像是要飘起来一样', x: 100, y: 150, width: 300, height: 25 })).toBe(true);
+    expect(
+      likelyDanmakuLine({ text: '这歌声好轻啊，就像是要飘起来一样', x: 100, y: 150, width: 300, height: 25 }, { live: true }),
+    ).toBe(false);
+    expect(
+      likelyDanmakuLine({ text: '南筏：今天打本吗？', x: 732, y: 456, width: 103, height: 20 }, { live: true }),
+    ).toBe(true);
+    expect(
+      likelyDanmakuLine({ text: '切勿私下交易，以防人身财产损失。谨防网络', x: 732, y: 300, width: 300, height: 20 }),
+    ).toBe(false);
+    expect(likelyDanmakuLine({ text: '有人送出了 1 个粉丝团灯牌', x: 732, y: 300, width: 200, height: 20 })).toBe(false);
     expect(likelyDanmakuLine({ text: '底部的视频字幕', x: 300, y: 900, width: 300, height: 30 })).toBe(false);
     expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
     expect(likelyDanmakuLine({ text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 })).toBe(false);
@@ -1229,6 +1241,29 @@ describe('Concierge World', () => {
     });
     expect(internals.isSelfSpeechFragment('前方高能刷得满屏都是大家都憨')).toBe(true);
     expect(internals.isSelfSpeechFragment('着等那句高潮呢一一我也坐直了喵')).toBe(true);
+    // OCR 认错个别字 + 把「」读成 一一：仍能按二元字组重合度认出是 Coo 自己刚说的话。
+    internals.recordSelfSpeechFromTap({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({
+          script: '【neutral】「我是因为什么」——这问得挺突然，像有人在那儿自言自语琢磨半天了喵。',
+        }),
+      },
+    });
+    internals.recordSelfSpeechFromTap({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({
+          script: '【smug】「那衣服质量太高了」——这是在夸衣服还是在夸人呀，我怎么听着都像在夸人喵。',
+        }),
+      },
+    });
+    expect(internals.isSelfSpeechFragment('哦是因为什么一一这问得誕突然')).toBe(true);
+    expect(internals.isSelfSpeechFragment('那衣服质0太高了这')).toBe(true);
     const keys = ['主播好厉害', '这歌真好听', 'what a good song'].map((text) =>
       text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase(),
     );
