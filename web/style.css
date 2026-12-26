@@ -1,0 +1,105 @@
+/*
+ * Concierge 面板的样式。只限定在 .concierge-panel 里，不碰宿主其他地方。
+ * 颜色走宿主变量（--ink-soft / --line / --ink-dim），深浅主题自动跟随。
+ */
+
+.concierge-panel {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.concierge-panel .concierge-summary {
+  margin: 0 0 12px;
+  color: var(--ink-soft, #666);
+  font-size: 13px;
+}
+
+.concierge-panel .concierge-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.concierge-panel .concierge-add-doc {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.concierge-panel .concierge-add-doc input.field,
+.concierge-panel .concierge-add-doc textarea.field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.concierge-panel .concierge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.concierge-panel .concierge-item {
+  padding-top: 8px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+}
+
+.concierge-panel .concierge-item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.concierge-panel .concierge-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.concierge-panel .concierge-hit {
+  padding-top: 6px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+}
+
+.concierge-panel .concierge-hit:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.concierge-panel .concierge-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.concierge-panel .concierge-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.concierge-panel .concierge-meta {
+  color: var(--ink-dim, var(--ink-soft, #888));
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.concierge-panel .concierge-snippet {
+  margin-top: 2px;
+  color: var(--ink-soft, #666);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.concierge-panel .concierge-actions {
+  margin-top: 6px;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.concierge-panel .msgline {
+  font-size: 13px;
+}
+
+.concierge-panel [hidden] {
+  display: none !important;
+}

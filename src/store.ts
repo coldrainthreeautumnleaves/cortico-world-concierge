@@ -1,0 +1,169 @@
+/** Concierge 自己的本地存储：一份记忆、一个知识库，都是普通 JSON 文件。 */
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export interface MemoryEntry {
+  id: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const MEMORY_MAX_CHARS = 2000;
+export const DOC_TITLE_MAX_CHARS = 120;
+export const DOC_CONTENT_MAX_CHARS = 200_000;
+
+function readList<T>(file: string): T[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(parsed)) throw new Error(`${file} 的内容不是数组，拒绝读取。`);
+    return parsed as T[];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function writeList<T>(file: string, list: T[]): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`, 'utf8');
+  renameSync(tmp, file);
+}
+
+function cleanMemoryText(value: unknown): string {
+  const text = String(value ?? '').trim();
+  if (!text) throw new Error('记忆内容不能为空。');
+  if (Array.from(text).length > MEMORY_MAX_CHARS) throw new Error(`一条记忆最多 ${MEMORY_MAX_CHARS} 个字。`);
+  return text;
+}
+
+function cleanDocContent(value: unknown): string {
+  const content = String(value ?? '').replace(/\r\n/g, '\n').trim();
+  if (!content) throw new Error('资料正文不能为空。');
+  if (content.length > DOC_CONTENT_MAX_CHARS) throw new Error(`一份资料最多 ${DOC_CONTENT_MAX_CHARS} 个字符。`);
+  return content;
+}
+
+function cleanDocTitle(value: unknown, content: string): string {
+  let title = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!title) {
+    title = content.split('\n').map((line) => line.trim()).find(Boolean) ?? '未命名';
+  }
+  title = Array.from(title).slice(0, DOC_TITLE_MAX_CHARS).join('');
+  return title || '未命名';
+}
+
+export interface AddResult<T> {
+  item: T;
+  duplicate: boolean;
+  count: number;
+}
+
+export class ConciergeStore {
+  readonly memoryFile: string;
+  readonly knowledgeFile: string;
+
+  constructor(readonly dataDir: string) {
+    this.memoryFile = join(dataDir, 'concierge-memory.json');
+    this.knowledgeFile = join(dataDir, 'concierge-knowledge.json');
+  }
+
+  listMemories(): MemoryEntry[] {
+    return readList<MemoryEntry>(this.memoryFile);
+  }
+
+  listDocs(): KnowledgeDoc[] {
+    return readList<KnowledgeDoc>(this.knowledgeFile);
+  }
+
+  addMemory(value: unknown): AddResult<MemoryEntry> {
+    const text = cleanMemoryText(value);
+    const list = this.listMemories();
+    const existing = list.find((entry) => entry.text === text);
+    if (existing) return { item: existing, duplicate: true, count: list.length };
+    const now = new Date().toISOString();
+    const entry: MemoryEntry = { id: randomUUID(), text, createdAt: now, updatedAt: now };
+    list.push(entry);
+    writeList(this.memoryFile, list);
+    return { item: entry, duplicate: false, count: list.length };
+  }
+
+  updateMemory(id: string, value: unknown): MemoryEntry {
+    const text = cleanMemoryText(value);
+    const list = this.listMemories();
+    const entry = list.find((one) => one.id === id);
+    if (!entry) throw new Error('找不到这条记忆，可能已经被删掉了。');
+    if (entry.text !== text) {
+      entry.text = text;
+      entry.updatedAt = new Date().toISOString();
+      writeList(this.memoryFile, list);
+    }
+    return entry;
+  }
+
+  removeMemory(id: string): void {
+    const list = this.listMemories();
+    const next = list.filter((one) => one.id !== id);
+    if (next.length === list.length) throw new Error('找不到这条记忆，可能已经被删掉了。');
+    writeList(this.memoryFile, next);
+  }
+
+  clearMemories(): void {
+    writeList(this.memoryFile, []);
+  }
+
+  addDoc(rawTitle: unknown, rawContent: unknown): AddResult<KnowledgeDoc> {
+    const content = cleanDocContent(rawContent);
+    const list = this.listDocs();
+    const duplicate = list.find((one) => one.content === content);
+    if (duplicate) return { item: duplicate, duplicate: true, count: list.length };
+    const title = cleanDocTitle(rawTitle, content);
+    const now = new Date().toISOString();
+    const doc: KnowledgeDoc = { id: randomUUID(), title, content, createdAt: now, updatedAt: now };
+    list.push(doc);
+    writeList(this.knowledgeFile, list);
+    return { item: doc, duplicate: false, count: list.length };
+  }
+
+  getDoc(id: string): KnowledgeDoc {
+    const doc = this.listDocs().find((one) => one.id === id);
+    if (!doc) throw new Error('找不到这份资料，可能已经被删掉了。');
+    return doc;
+  }
+
+  updateDoc(id: string, rawTitle: unknown, rawContent: unknown): KnowledgeDoc {
+    const content = cleanDocContent(rawContent);
+    const title = cleanDocTitle(rawTitle, content);
+    const list = this.listDocs();
+    const doc = list.find((one) => one.id === id);
+    if (!doc) throw new Error('找不到这份资料，可能已经被删掉了。');
+    if (doc.title !== title || doc.content !== content) {
+      doc.title = title;
+      doc.content = content;
+      doc.updatedAt = new Date().toISOString();
+      writeList(this.knowledgeFile, list);
+    }
+    return doc;
+  }
+
+  removeDoc(id: string): void {
+    const list = this.listDocs();
+    const next = list.filter((one) => one.id !== id);
+    if (next.length === list.length) throw new Error('找不到这份资料，可能已经被删掉了。');
+    writeList(this.knowledgeFile, next);
+  }
+
+  clearDocs(): void {
+    writeList(this.knowledgeFile, []);
+  }
+}

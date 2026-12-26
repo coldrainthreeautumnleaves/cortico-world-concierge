@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ToolCallContext } from 'cortico/core/types.ts';
+import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts';
+import { CONCIERGE } from '../src/definition.ts';
+import type { ConciergeWorld } from '../src/world.ts';
+import { FakeHost } from './helpers/fake-host.ts';
+
+let scratchDir: string;
+
+beforeEach(() => {
+  scratchDir = mkdtempSync(join(tmpdir(), 'concierge-world-'));
+});
+
+afterEach(() => {
+  rmSync(scratchDir, { recursive: true, force: true });
+});
+
+const call = {} as ToolCallContext;
+
+function makeWorld(): ConciergeWorld {
+  return CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+}
+
+function tool(world: ConciergeWorld, name: string) {
+  const found = world.tools().find((entry) => entry.name === name);
+  if (!found) throw new Error(`missing tool ${name}`);
+  return found;
+}
+
+async function invoke(world: ConciergeWorld, method: string, arg?: unknown): Promise<any> {
+  const ui = world.webUi('zh');
+  if (!ui.invoke) throw new Error('missing invoke');
+  return ui.invoke('notebook', method, arg === undefined ? [] : [arg]);
+}
+
+describe('Concierge World', () => {
+  it('干装载通过，工具与契约声明齐全', async () => {
+    const report = await dryMountWorld(CONCIERGE, { scratchDir });
+    expect(report.failures).toEqual([]);
+    const world = makeWorld();
+    expect(world.tools().map((entry) => entry.name)).toEqual([
+      'concierge_search',
+      'concierge_remember',
+      'concierge_add_knowledge',
+    ]);
+    expect(world.envPromptVars()).toEqual({});
+    const ui = world.webUi('zh');
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook']);
+    expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
+  });
+
+  it('start 不发多余事件，stop 无事发生', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    await world.start(host);
+    expect(host.events).toEqual([]);
+    await world.stop();
+  });
+
+  it('记一条、去重、按关键词查得到', async () => {
+    const world = makeWorld();
+    const remember = tool(world, 'concierge_remember');
+    const first = await remember.handler({ text: '我喜欢喝美式咖啡' }, call);
+    expect(first).toContain('已记下');
+    const dup = await remember.handler({ text: '  我喜欢喝美式咖啡  ' }, call);
+    expect(dup).toContain('已经记过');
+
+    const search = tool(world, 'concierge_search');
+    const hit = await search.handler({ query: '美式' }, call);
+    expect(hit).toContain('我喜欢喝美式咖啡');
+    const miss = await search.handler({ query: '深海潜水' }, call);
+    expect(miss).toContain('没有');
+  });
+
+  it('加一份资料、去重、按中文关键词查得到片段', async () => {
+    const world = makeWorld();
+    const add = tool(world, 'concierge_add_knowledge');
+    const content = '手冲咖啡建议水温在 90 度左右，粉水比 1:15。\n\n注水要慢一点。';
+    const first = await add.handler({ content }, call);
+    expect(first).toContain('已存进知识库');
+    expect(first).toContain('手冲咖啡建议水温在 90 度左右');
+    const dup = await add.handler({ title: '另一个标题', content }, call);
+    expect(dup).toContain('没有重复存');
+
+    const search = tool(world, 'concierge_search');
+    const hit = await search.handler({ query: '手冲 水温' }, call);
+    expect(hit).toContain('手冲咖啡建议水温在 90 度左右');
+    expect(hit).toContain('90');
+  });
+
+  it('空记忆和空资料会被拒绝', async () => {
+    const world = makeWorld();
+    await expect(tool(world, 'concierge_remember').handler({ text: '   ' }, call)).rejects.toThrow();
+    await expect(tool(world, 'concierge_add_knowledge').handler({ content: '  ' }, call)).rejects.toThrow();
+  });
+
+  it('面板：记忆的增改查删', async () => {
+    const world = makeWorld();
+    let state = await invoke(world, 'load');
+    expect(state.memories).toEqual([]);
+    expect(state.docs).toEqual([]);
+
+    state = await invoke(world, 'addMemory', { text: '我喜欢猫' });
+    expect(state.memories).toHaveLength(1);
+    const id = state.memories[0].id as string;
+    expect(state.memories[0].text).toBe('我喜欢猫');
+
+    state = await invoke(world, 'updateMemory', { id, text: '我喜欢猫和狗' });
+    expect(state.memories[0].text).toBe('我喜欢猫和狗');
+
+    const hits = await invoke(world, 'search', { query: '狗' });
+    expect(hits.memories).toHaveLength(1);
+    expect(hits.memories[0].text).toBe('我喜欢猫和狗');
+
+    state = await invoke(world, 'removeMemory', { id });
+    expect(state.memories).toEqual([]);
+  });
+
+  it('面板：资料的增改查删与自动标题', async () => {
+    const world = makeWorld();
+    let state = await invoke(world, 'addDoc', { content: '第一行\n第二行内容' });
+    expect(state.docs).toHaveLength(1);
+    expect(state.docs[0].title).toBe('第一行');
+    const id = state.docs[0].id as string;
+
+    let doc = await invoke(world, 'getDoc', { id });
+    expect(doc.content).toBe('第一行\n第二行内容');
+
+    state = await invoke(world, 'updateDoc', { id, title: '新标题', content: '改过了，含独特词：鲸落' });
+    expect(state.docs[0].title).toBe('新标题');
+    doc = await invoke(world, 'getDoc', { id });
+    expect(doc.content).toContain('鲸落');
+
+    const hits = await invoke(world, 'search', { query: '鲸落' });
+    expect(hits.docs).toHaveLength(1);
+    expect(hits.docs[0].title).toBe('新标题');
+    expect(hits.docs[0].snippet).toContain('鲸落');
+
+    state = await invoke(world, 'removeDoc', { id });
+    expect(state.docs).toEqual([]);
+  });
+
+  it('新建实例后数据还在（本地持久化）', async () => {
+    const first = makeWorld();
+    await tool(first, 'concierge_remember').handler({ text: '记住我喜欢海边' }, call);
+    await tool(first, 'concierge_add_knowledge').handler({ title: '海边笔记', content: '傍晚的海边有橘子色的天。' }, call);
+
+    const second = makeWorld();
+    const hits = await tool(second, 'concierge_search').handler({ query: '海边' }, call);
+    expect(hits).toContain('记住我喜欢海边');
+    expect(hits).toContain('海边笔记');
+  });
+
+  it('describe.json 与定义一致', () => {
+    const describeText = readFileSync(new URL('../describe.json', import.meta.url), 'utf8');
+    const describe = JSON.parse(describeText) as {
+      tools: Array<{ name: string; parameters: unknown }>;
+      events: unknown[];
+      prompts: Array<{ key: string; content: string; role?: string }>;
+    };
+    const declared = CONCIERGE.describe!;
+    expect(describe.tools.map((entry) => entry.name)).toEqual(declared.tools.map((entry) => entry.name));
+    expect(describe.tools.map((entry) => entry.parameters)).toEqual(declared.tools.map((entry) => entry.parameters));
+    expect(describe.events).toEqual([]);
+    const prompt = describe.prompts.find((entry) => entry.key === 'worlds.concierge.envPrompt');
+    expect(prompt?.role).toBe('envPrompt');
+    expect(prompt?.content).toContain('concierge_search');
+    expect(prompt?.content).toContain('concierge_remember');
+    expect(prompt?.content).toContain('concierge_add_knowledge');
+  });
+});

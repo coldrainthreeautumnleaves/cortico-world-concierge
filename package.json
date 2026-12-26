@@ -1,0 +1,61 @@
+{
+  "name": "cortico-world-concierge",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Concierge：给 Coopanion 桌宠的聚合工具箱。第一版是本地记忆与知识库：一份全局记忆、一个知识库、关键词检索，数据只存本机。",
+  "license": "MIT",
+  "author": "coldrainthreeautumnleaves",
+  "keywords": [
+    "cortico-world",
+    "cortico",
+    "coopanion",
+    "concierge",
+    "memory",
+    "knowledge-base",
+    "desktop-pet"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/coldrainthreeautumnleaves/cortico-world-concierge.git"
+  },
+  "homepage": "https://github.com/coldrainthreeautumnleaves/cortico-world-concierge#readme",
+  "bugs": {
+    "url": "https://github.com/coldrainthreeautumnleaves/cortico-world-concierge/issues"
+  },
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "Concierge",
+    "describe": "describe.json",
+    "webUiClient": "web/client.js",
+    "webUiStyle": "web/style.css",
+    "tags": []
+  },
+  "files": [
+    "src",
+    "web",
+    "describe.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "describe": "tsx scripts/describe.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "cortico": "^0.2.22",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
