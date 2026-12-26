@@ -806,6 +806,25 @@ describe('Concierge World', () => {
     internals.companionPreparing = false;
   });
 
+  it('游戏与听声约一半一半：听声后优先让游戏画面，上一条是游戏时听声可接', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { gameCompanion: boolean };
+      lastCompanionKind: string;
+      gameActiveSeenAt: number;
+      companionTurnGamePreferred: () => boolean;
+    };
+    internals.settings = { ...internals.settings, gameCompanion: true };
+    internals.gameActiveSeenAt = Date.now();
+    internals.lastCompanionKind = 'audio';
+    expect(internals.companionTurnGamePreferred()).toBe(true);
+    internals.lastCompanionKind = 'game';
+    expect(internals.companionTurnGamePreferred()).toBe(false);
+    internals.lastCompanionKind = 'audio';
+    internals.gameActiveSeenAt = Date.now() - 13_000;
+    expect(internals.companionTurnGamePreferred()).toBe(false);
+  });
+
   it('媒体类型：能分辨直播、视频和音乐，直播回放不算直播', () => {
     const world = makeWorld();
     const kind = (

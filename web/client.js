@@ -145,7 +145,7 @@ const ZH = {
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）；视频会附上当前屏幕画面。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动陪聊（看/听/游戏）共用 20 秒冷却，说完一句不会马上又说；你自己聊天时它会先让路。默认关闭，需要时再开。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。看视频/直播时**以听系统声音为主**：画面截图只在换新内容时马上看一次，同一段内容约每 2 分钟才再看一次；音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动陪聊（看/听/游戏）共用 20 秒冷却，说完一句不会马上又说；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: '真正听这台电脑当前播放的声音：约每 2 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。自动搭话和陪看共用 20 秒冷却，不会一直说。默认关；要用时打开。',
   voiceTitle: '朗读',
@@ -182,7 +182,7 @@ const ZH = {
   gameSwitchesTitle: '开关',
   gameSwitchesDesc: '关掉后不再自动看游戏画面。',
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时，约每 8 秒看一次当前画面（需要「系统」里的查看屏幕也开着），自动附截图给 Coo 陪玩。默认关闭，需要时再开。',
+  gameEnabledDesc: '前台是全屏游戏时，画面和听声约一半一半：画面约每 8 秒可看一次，同时开着「听声音（系统环回）」时两条会轮流接话；需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
 };
 
 const EN = {
@@ -327,7 +327,7 @@ const EN = {
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. For videos it also gets a screenshot of the current screen. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All ambient companion chat (watch/listen/game) shares a 20-second cooldown so Coo does not talk nonstop; it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. Video/live companionship is **sound-first**: a screenshot is taken right away for new content, then at most about every 2 minutes for the same content; music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All ambient companion chat (watch/listen/game) shares a 20-second cooldown so Coo does not talk nonstop; it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~2 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Ambient chat shares a 20-second cooldown with video companion comments so Coo does not talk nonstop. Off by default.',
   voiceTitle: 'Voice',
@@ -364,7 +364,7 @@ const EN = {
   gameSwitchesTitle: 'Switches',
   gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
   gameEnabledLabel: 'Game companion',
-  gameEnabledDesc: 'While a fullscreen game is in front, look at the screen about every 8 seconds (requires screen viewing in System) and send Coo a screenshot to react. Off by default; turn it on when you want it.',
+  gameEnabledDesc: 'While a fullscreen game is in front, screen and sound companionship alternate roughly 50/50: a screenshot may be taken about every 8 seconds and, when system-audio hearing is also on, the two take turns reacting. Requires screen viewing in System. Off by default; turn it on when you want it.',
 };
 
 const ICONS = {

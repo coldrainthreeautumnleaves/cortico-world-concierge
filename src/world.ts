@@ -111,6 +111,8 @@ const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
 /** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
 const COMPANION_COOLDOWN_MS = 20_000;
+/** 视频/直播以听声音为主：同一段视频的自动截图最多约 2 分钟看一次（换新视频仍马上看）。 */
+const MEDIA_SCREENSHOT_INTERVAL_MS = 120_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -446,6 +448,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastMediaPosition = 0;
   private lastMediaDuration = 0;
   private lastMediaStatus = '';
+  private lastMediaScreenshotAt = 0;
   private lastRecognizeKey = '';
   private lastRecognizeAt = 0;
   private lastRecognizedSong: RecognizedSong | null = null;
@@ -470,6 +473,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastCompanionAt = 0;
   /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
   private companionPreparing = false;
+  private lastCompanionKind: 'audio' | 'media' | 'game' | '' = '';
+  private gameActiveSeenAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -1433,6 +1438,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
+      if (this.companionTurnGamePreferred()) return;
       this.companionPreparing = true;
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
@@ -1487,6 +1493,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         }
       }
       const videoLike = !songLike || !foundLyric;
+      if (videoLike) {
+        const screenshotDue =
+          isNew || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
+        if (!screenshotDue) {
+          // 视频/直播以听声音为主：同一段内容的自动截图最多约 2 分钟看一次，中间留给听声陪聊。
+          this.lastMediaCommentAt = Date.now();
+          return;
+        }
+      }
       let videoBlobs: BlobInput[] | undefined;
       let screenshotTaken = false;
       if (videoLike && this.settings.companionScreen) {
@@ -1500,6 +1515,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               fallbackText: '当前屏幕截图：正在播放的视频或直播画面（可能包含字幕和弹幕）。',
             }];
             screenshotTaken = true;
+            this.lastMediaScreenshotAt = Date.now();
           }
         } catch {
           // Screen capture is best-effort; fall back to the text/lyric context.
@@ -1560,6 +1576,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           { trigger: 'flush' },
         );
         this.lastCompanionAt = Date.now();
+        this.lastCompanionKind = 'media';
         this.lastMediaKey = key;
         this.lastMediaWasVideo = videoLike;
         this.lastMediaCommentAt = Date.now();
@@ -1611,14 +1628,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!this.host || !this.settings.gameCompanion) return;
       if (!fg || !isGameForeground(fg)) {
         this.lastGameKey = '';
+        this.gameActiveSeenAt = 0;
         return;
       }
+      this.gameActiveSeenAt = Date.now();
       const key = `${fg.process}\u0000${fg.title}`;
       const isNew = key !== this.lastGameKey;
       const repeatDue = !isNew && Date.now() - this.lastGameCommentAt >= GAME_REPEAT_MS;
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
+      if (this.lastCompanionKind === 'game' && Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS + 2_500) return;
       this.companionPreparing = true;
       claimed = true;
       let blobs: BlobInput[] | undefined;
@@ -1664,6 +1684,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           { trigger: 'flush' },
         );
         this.lastCompanionAt = Date.now();
+        this.lastCompanionKind = 'game';
         this.lastGameKey = key;
         this.lastGameCommentAt = Date.now();
       } catch {
@@ -1756,6 +1777,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return this.companionPreparing || Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
   }
 
+  /** 游戏进行中：上一条不是游戏画面的话，让画面陪玩先拿这次机会；听声让它一轮，形成约一半一半的节奏。 */
+  private companionTurnGamePreferred(): boolean {
+    return (
+      this.settings.gameCompanion &&
+      this.lastCompanionKind !== 'game' &&
+      this.gameActiveSeenAt > 0 &&
+      Date.now() - this.gameActiveSeenAt < 12_000
+    );
+  }
+
   private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
     const key = this.embeddingKey();
     if (!key) return null;
@@ -1826,6 +1857,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     // Cool-down is shared with video/game chat: while it is active, don't even spend an ASR call.
     if (this.companionCooldownActive()) return;
+    if (this.companionTurnGamePreferred()) return;
     const config = this.audioTranscribeConfig();
     if (!config) return;
     const wav = pcmToWav16kMono(chunks);
@@ -1857,6 +1889,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           { trigger: 'flush' },
         );
         this.lastCompanionAt = Date.now();
+        this.lastCompanionKind = 'audio';
       } catch (error) {
         this.audioCaptureError = error instanceof Error ? error.message : String(error);
         try {
