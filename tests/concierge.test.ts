@@ -1313,6 +1313,7 @@ describe('Concierge World', () => {
       { text: '小鹿 来了', x: 84, y: 420, width: 200, height: 26 },
       { text: '欢迎来到直播间，抖音严禁未成年人直播或打赏，谨防网络诈骗', x: 80, y: 500, width: 700, height: 24 },
       { text: '观众B：这句在提示之后', x: 84, y: 560, width: 400, height: 26 },
+      { text: '在安知酱：就是要买得有点久1 条新消息', x: 84, y: 620, width: 500, height: 26 },
     ];
     const comments = parseLiveComments(lines);
     const texts = comments.map((c) => `${c.sender}|${c.text}|${c.kind}`);
@@ -1322,6 +1323,7 @@ describe('Concierge World', () => {
     expect(texts.some((t) => t.includes('说点什么'))).toBe(false);
     expect(texts.some((t) => t.includes('欢迎来到直播间'))).toBe(false);
     expect(texts.some((t) => t.includes('提示之后'))).toBe(true);
+    expect(comments.find((c) => c.sender === '在安知酱')?.text).toBe('就是要买得有点久');
     expect(comments.find((c) => c.sender === 'h')?.kind).toBe('gift');
     expect(comments.find((c) => c.sender === '观众A')?.kind).toBe('follow');
     expect(classifyLiveComment('小鹿 来了')).toBe('enter');

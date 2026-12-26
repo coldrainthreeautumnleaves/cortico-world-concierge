@@ -60,6 +60,7 @@ interface PreparedLine extends LiveOcrLine {
 function prepareLines(lines: LiveOcrLine[]): PreparedLine[] {
   const normalized = lines
     .map((line) => ({ ...line, raw: normalizeLiveText(line.text) }))
+    .map((line) => ({ ...line, raw: line.raw.replace(/\s*\d+\s*条新消息\s*$/u, '').trim() }))
     .filter((line) => line.raw && line.raw.length <= 500);
   const out: PreparedLine[] = [];
   let inNotice = false;

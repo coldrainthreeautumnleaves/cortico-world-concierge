@@ -1743,7 +1743,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return 1_500;
   }
 
-  /** 抖音观看端窗口（不是直播伴侣/直播姬）：只在直播时才用窗口评论；看录播视频时让前台整屏弹幕继续工作。 */
+  /** 抖音观看端窗口（不是直播伴侣/直播姬）：检测到在放录播视频时让前台整屏弹幕继续工作；直播（或没报媒体）时用窗口评论。 */
   private isDouyinViewerWindow(binding: { processName: string; title: string }): boolean {
     const proc = binding.processName.toLowerCase();
     return (proc === 'douyin' || proc.startsWith('douyin')) && !/直播伴侣|直播姬|livehime|bilibili/i.test(binding.title);
@@ -1753,7 +1753,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const binding = this.settings.liveWindow;
     if (!binding) return false;
     if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return false;
-    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind !== 'live') return false;
+    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind === 'video') return false;
     return true;
   }
 
@@ -1773,7 +1773,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       return;
     }
     if (this.isConversationBusy()) return;
-    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind !== 'live') {
+    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind === 'video') {
       this.liveWindowStatus = 'paused';
       return;
     }
