@@ -1639,7 +1639,8 @@ body:has(.concierge-panel) .pagetab.active {
 /* 系统页：每项做成独立开关卡片，复选框改成轻量胶囊开关 */
 
 .concierge-panel .concierge-system-card,
-.concierge-panel .concierge-media-card {
+.concierge-panel .concierge-media-card,
+.concierge-panel .concierge-voice-card {
   height: auto;
   max-height: none;
   padding: 24px;

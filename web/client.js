@@ -146,6 +146,14 @@ const ZH = {
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
   mediaCompanionDesc: '检测到换歌或换视频时自动把标题、进度和歌词交给 Coo；视频会直接附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、开玩笑或安慰。',
+  mediaAudioLabel: '听声音（系统环回）',
+  mediaAudioDesc: '真正听这台电脑当前播放的声音：每约 12 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
+  voiceTitle: '朗读',
+  voiceSub: '让 Coo 的气泡直接读出来：用这台电脑自带的中文语音实时朗读，不联网、不需要 Key。',
+  voiceSwitchesTitle: '开关',
+  voiceSwitchesDesc: '关掉后只显示气泡，不再朗读；重新打开后新的气泡会继续读。',
+  voiceEnabledLabel: '气泡实时朗读',
+  voiceEnabledDesc: 'Coo 每次回复气泡里的文字会立刻用本机中文语音读出来；动作提示和【表情】不会念。',
 };
 
 const EN = {
@@ -291,6 +299,14 @@ const EN = {
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
   mediaCompanionDesc: 'When the song or video changes, Coo receives the title, position and lyrics; for videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, joke or comfort.',
+  mediaAudioLabel: 'Hear system audio',
+  mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~12 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
+  voiceTitle: 'Voice',
+  voiceSub: 'Read Coo\'s reply bubbles aloud with the built-in Chinese speech voice on this computer — local, no key, no network.',
+  voiceSwitchesTitle: 'Switches',
+  voiceSwitchesDesc: 'When off, bubbles stay silent; turning it back on reads new bubbles again.',
+  voiceEnabledLabel: 'Read bubbles aloud',
+  voiceEnabledDesc: 'Every Coo reply bubble is spoken immediately with the local Chinese voice; stage directions and 【expressions】 are skipped.',
 };
 
 const ICONS = {
@@ -303,6 +319,7 @@ const ICONS = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5c0 4.2-2.8 7.2-7 9.5-4.2-2.3-7-5.3-7-9.5V6l7-2.5Z"/><path d="M12 8v4.4M12 15.6v.2"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3l4.5 3.5V6L7 9.5H4Z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.5 6.8a7.3 7.3 0 0 1 0 10.4"/></svg>',
 };
 
 function makeIcon(name) {
@@ -1550,7 +1567,7 @@ function mountMedia(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { mediaEnabled: true, mediaCompanion: true } };
+  let state = { settings: { mediaEnabled: true, mediaCompanion: true, audioListening: false } };
   const shell = node('div', 'concierge-shell concierge-system concierge-media-panel');
 
   const hero = node('header', 'concierge-hero');
@@ -1584,6 +1601,7 @@ function mountMedia(ctx) {
   const rows = [
     { key: 'mediaEnabled', label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
     { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
+    { key: 'audioListening', label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
   ];
   const boxes = {};
   for (const item of rows) {
@@ -1633,10 +1651,87 @@ function mountMedia(ctx) {
   void load();
 }
 
+function mountVoice(ctx) {
+  const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
+  const { ui, root } = ctx;
+  root.classList.add('concierge-panel');
+
+  let state = { settings: { voiceEnabled: true } };
+  const shell = node('div', 'concierge-shell concierge-system concierge-voice-panel');
+
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('speaker'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE · VOICE'),
+    node('h2', 'concierge-heading', S.voiceTitle),
+    node('p', 'concierge-sub', S.voiceSub),
+  );
+  brand.append(mark, brandText);
+  heroTop.append(brand);
+  hero.append(heroTop);
+
+  const status = ui.msgline('');
+  const card = node('section', 'concierge-card concierge-switch-card concierge-voice-card');
+  const head = node('div', 'concierge-card-head');
+  const badge = node('div', 'concierge-card-icon concierge-tone-memory');
+  badge.append(makeIcon('speaker'));
+  const heading = node('div', 'concierge-card-heading');
+  heading.append(
+    node('h3', 'concierge-card-title', S.voiceSwitchesTitle),
+    node('p', 'concierge-card-desc', S.voiceSwitchesDesc),
+  );
+  head.append(badge, heading);
+
+  const list = node('div', 'concierge-switch-list');
+  const row = node('div', 'concierge-switch-row');
+  const box = ui.checkbox(S.voiceEnabledLabel, {
+    checked: true,
+    onChange: (checked) => void saveSwitch(checked),
+  });
+  box.el.classList.add('concierge-check');
+  row.append(box.el, node('p', 'concierge-switch-desc', S.voiceEnabledDesc));
+  list.append(row);
+  card.append(head, list);
+  shell.append(hero, status, card);
+  root.append(shell);
+
+  function setStatus(text, bad) {
+    status.textContent = text;
+    status.classList.toggle('bad', Boolean(bad));
+  }
+
+  async function saveSwitch(checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ voiceEnabled: checked }]);
+      box.setChecked(Boolean(state.settings?.voiceEnabled));
+      setStatus('');
+    } catch (error) {
+      box.setChecked(!checked);
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function load() {
+    try {
+      state = await ctx.invoke('load');
+      box.setChecked(Boolean(state.settings?.voiceEnabled));
+    } catch (error) {
+      setStatus(S.loadError + errorText(error), true);
+    }
+  }
+
+  void load();
+}
+
 export default {
   panels: {
     notebook: { mount: mountNotebook },
     system: { mount: mountSystem },
     media: { mount: mountMedia },
+    voice: { mount: mountVoice },
   },
 };

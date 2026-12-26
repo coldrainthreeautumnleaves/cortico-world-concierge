@@ -64,18 +64,31 @@ import {
 import {
   formatVideo,
   getDanmaku,
+  getLiveDanmaku,
   getVideoInfo,
+  getVideoSubtitles,
   parseBilibiliLink,
+  parseLiveRoomId,
   searchVideos,
   type DanmakuResult,
   type VideoInfo,
 } from './video.ts';
+import { cleanSpeechText, speakText } from './tts.ts';
+import { reviewDocument, reviewMedia } from './review.ts';
+import {
+  loadLoopbackCapture,
+  pcmEnergy,
+  pcmToWav16kMono,
+  transcribeWav,
+  type LoopbackHandle,
+} from './audio.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
 const COMPANION_PANEL_ID = 'companion';
 const SYSTEM_PANEL_ID = 'system';
 const MEDIA_PANEL_ID = 'media';
+const VOICE_PANEL_ID = 'voice';
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
@@ -86,6 +99,7 @@ const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
 const MEDIA_POLL_INTERVAL_MS = 15_000;
 const MEDIA_VIDEO_REPEAT_MS = 60_000;
+const AUDIO_WINDOW_MS = 12_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -247,7 +261,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_media',
     description:
-      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ 音乐 / B 站视频链接、读取视频信息和弹幕，或读取这台电脑当前正在播放什么（音乐或视频）、播到第几秒。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词或弹幕什么意思 / 搜一下某首歌或视频”时用它。拿到歌曲、歌词、视频或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词或弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。',
+      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐或视频）、播到第几秒。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。',
     tags: ['read'],
     parameters: {
       type: 'object',
@@ -255,11 +269,11 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
       properties: {
         action: {
           type: 'string',
-          enum: ['now_playing', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku'],
-          description: 'now_playing=当前播放和歌词进度；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕',
+          enum: ['now_playing', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku', 'subtitles', 'live_danmaku'],
+          description: 'now_playing=当前播放和歌词进度；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕；subtitles=读B站视频字幕；live_danmaku=读B站直播间弹幕',
         },
         query: { type: 'string', description: '歌名、歌手、视频关键词或歌词片段；lyrics 不填时取当前正在播放歌曲的歌词' },
-        url: { type: 'string', description: '网易云音乐、QQ 音乐或 B 站视频的分享链接 / BV 号（parse / lyrics / danmaku 时用）' },
+        url: { type: 'string', description: '网易云音乐、QQ 音乐、B站视频链接 / BV 号、B站直播间链接或房间号（parse / lyrics / danmaku / subtitles / live_danmaku 时用）' },
         platform: { type: 'string', enum: ['netease', 'qq'], description: '可选：只搜某个平台' },
         songId: { type: 'string', description: '可选：搜索结果的 id（网易云）或 mid（QQ）' },
         limit: { type: 'integer', minimum: 1, maximum: 200, description: '搜索返回多少条（默认 6）；danmaku 返回多少条（默认 30）' },
@@ -267,6 +281,21 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
         window: { type: 'number', minimum: 1, maximum: 120, description: 'danmaku 用：at 前后多少秒，默认 8 秒' },
       },
       required: ['action'],
+    },
+  },
+  {
+    name: 'concierge_review',
+    description:
+      '只读检查本地文档或音视频剪辑素材：action=document 看 Markdown/文本的结构、标题和待办/未闭合代码块；action=media 用 ffprobe 检查时长、分辨率、音轨和字幕轨。用户让你检查文档/视频、看看哪里要注意时用它。要修改或整理文件必须先把建议说清楚并得到用户同意，再用 concierge_system 动手。',
+    tags: ['read'],
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', enum: ['document', 'media'], description: 'document=文本/Markdown 文档；media=音视频文件' },
+        path: { type: 'string', description: '要检查的本地文件路径' },
+      },
+      required: ['action', 'path'],
     },
   },
 ];
@@ -300,6 +329,11 @@ function mediaPollIntervalMs(): number {
 function mediaRepeatMs(): number {
   const override = Number(process.env.CONCIERGE_MEDIA_REPEAT_MS);
   return Number.isFinite(override) && override > 0 ? override : MEDIA_VIDEO_REPEAT_MS;
+}
+
+function audioWindowMs(): number {
+  const override = Number(process.env.CONCIERGE_AUDIO_WINDOW_MS);
+  return Number.isFinite(override) && override > 0 ? override : AUDIO_WINDOW_MS;
 }
 
 /** 一段待蒸对话按插件的方式拼成文本：从新到旧塞进预算；单轮过大时保留最新的部分。 */
@@ -381,6 +415,14 @@ export class ConciergeWorld implements World {
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
+  private audioCapture: LoopbackHandle | null = null;
+  private audioChunks: Buffer[] = [];
+  private audioBytes = 0;
+  private audioTask: Promise<void> | null = null;
+  private recentAudioTexts: string[] = [];
+  private voiceSpeaking = false;
+  /** 气泡朗读串行队列，避免多个气泡叠着念。 */
+  private voiceQueue: Promise<void> = Promise.resolve();
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
   private autoIndexStatus: 'idle' | 'indexing' | 'error' = 'idle';
@@ -394,6 +436,7 @@ export class ConciergeWorld implements World {
     onEvent: (event) => {
       this.captureSpokenMemoryFromTap(event);
       this.captureAutoMemoryAssistantFromTap(event);
+      this.speakBubbleFromTap(event);
     },
   };
   /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
@@ -422,6 +465,7 @@ export class ConciergeWorld implements World {
       this.controlTool(),
       this.systemTool(),
       this.mediaTool(),
+      this.reviewTool(),
     ];
   }
 
@@ -450,6 +494,13 @@ export class ConciergeWorld implements World {
           description: zh
             ? '陪听陪看：搜歌/视频、歌词和弹幕、解析链接、读取正在播放；视频会直接看当前屏幕画面，让 Coo 像朋友一样有情绪地陪你听和看。'
             : 'Listen and watch together: music/video search, lyrics and danmaku, link parsing, now playing — videos come with a screenshot of the screen so Coo can react like an emotional friend.',
+        },
+        {
+          id: VOICE_PANEL_ID,
+          title: zh ? '朗读' : 'Voice',
+          description: zh
+            ? '气泡朗读：把 Coo 回复气泡里的文字用本机中文语音实时读出来。'
+            : 'Bubble voice: read Coo\'s reply bubbles aloud with the local Chinese speech voice.',
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
@@ -502,12 +553,14 @@ export class ConciergeWorld implements World {
     this.scheduleAutoIndex();
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
     this.scheduleMediaCompanion(2000);
+    this.syncAudioListening();
   }
 
   async stop(): Promise<void> {
     this.finishAutoMemoryTurn();
     this.clearAutoMemoryTimer();
     this.clearMediaTimer();
+    this.stopAudioListening();
     this.host = undefined;
     this.lastScreen = null;
     this.desktop.close();
@@ -989,6 +1042,56 @@ export class ConciergeWorld implements World {
             const result = await getDanmaku(video.cid, { around: at, window, limit });
             return this.formatVideoResult(video, result);
           }
+          case 'subtitles': {
+            const source =
+              typeof arg.url === 'string' && arg.url.trim()
+                ? arg.url.trim()
+                : typeof arg.query === 'string'
+                  ? arg.query.trim()
+                  : '';
+            if (!source) throw new Error('把 B 站视频链接或 BV 号发给我。');
+            if (!this.looksLikeBilibili(source)) throw new Error('目前字幕只支持 B 站视频。');
+            const video = await parseBilibiliLink(source);
+            const subtitles = await getVideoSubtitles(video);
+            const lines = [`视频：${formatVideo(video)}`];
+            if (subtitles.lines.length === 0) {
+              lines.push(
+                subtitles.needLogin
+                  ? '这个视频的字幕需要登录后才能读取，暂时拿不到；可以先看弹幕或屏幕画面。'
+                  : '这个视频没有可用字幕。',
+              );
+              return lines.join('\n');
+            }
+            lines.push(`字幕（${subtitles.lang}）：`, ...subtitles.lines.slice(0, 240));
+            return lines.join('\n');
+          }
+          case 'live_danmaku': {
+            const source =
+              typeof arg.url === 'string' && arg.url.trim()
+                ? arg.url.trim()
+                : typeof arg.query === 'string'
+                  ? arg.query.trim()
+                  : '';
+            const roomId = parseLiveRoomId(source);
+            if (!roomId) throw new Error('把 B 站直播间链接或房间号发给我。');
+            const result = await getLiveDanmaku(roomId);
+            const status =
+              result.room.liveStatus === 1
+                ? '直播中'
+                : result.room.liveStatus === 2
+                  ? '未开播'
+                  : `状态 ${result.room.liveStatus}`;
+            const lines = [
+              `直播间：${result.room.title}（房间 ${result.room.roomId}，${status}${result.room.area ? `，${result.room.area}` : ''}${result.room.online > 0 ? `，人气 ${result.room.online}` : ''}）`,
+            ];
+            if (result.items.length === 0) {
+              lines.push(result.room.liveStatus === 1 ? '暂时没读到最近的弹幕。' : '直播间现在没有开播或没有可读的弹幕。');
+            } else {
+              lines.push(`最近弹幕（共 ${result.total} 条，这里显示 ${result.items.length} 条）：`);
+              for (const item of result.items) lines.push(`${item.user ? `${item.user}：` : ''}${item.text}`);
+            }
+            return lines.join('\n');
+          }
           default:
             throw new Error(`未知音视频操作：${action}`);
         }
@@ -1021,6 +1124,21 @@ export class ConciergeWorld implements World {
     ];
     if (danmaku) lines.push('', this.formatDanmaku(danmaku));
     return lines.join('\n');
+  }
+
+  private reviewTool(): ToolDef {
+    return {
+      ...CONCIERGE_TOOL_DECLS[8],
+      handler: async (args) => {
+        this.requireCompanion('files');
+        const arg = recordOf(args);
+        const path = typeof arg.path === 'string' ? arg.path.trim() : '';
+        if (!path) throw new Error('给我一个要检查的本地文件路径。');
+        if (arg.action === 'media') return reviewMedia(path);
+        if (arg.action === 'document') return reviewDocument(path);
+        throw new Error(`未知检查操作：${String(arg.action ?? '')}`);
+      },
+    };
   }
 
   private clearMediaTimer(): void {
@@ -1151,6 +1269,139 @@ export class ConciergeWorld implements World {
         this.scheduleMediaCompanion();
       }
     }
+  }
+
+  /** 气泡出现时，按开关把 Coo 的发言用本机中文语音读出来。 */
+  private speakBubbleFromTap(event: unknown): void {
+    if (!this.settings.voiceEnabled) return;
+    const streamEvent = event as {
+      type?: string;
+      item?: { type?: string; name?: string; arguments?: unknown };
+    };
+    if (streamEvent.type !== 'response.output_item.done') return;
+    const item = streamEvent.item;
+    if (!item || item.type !== 'function_call' || item.name !== 'pet_say') return;
+    let args: { script?: unknown };
+    try {
+      args = typeof item.arguments === 'string' ? (JSON.parse(item.arguments) as { script?: unknown }) : {};
+    } catch {
+      return;
+    }
+    if (typeof args.script !== 'string') return;
+    const text = cleanSpeechText(args.script);
+    if (!text) return;
+    this.enqueueVoice(text);
+  }
+
+  private enqueueVoice(text: string): void {
+    this.voiceQueue = this.voiceQueue
+      .then(async () => {
+        this.voiceSpeaking = true;
+        // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
+        this.audioChunks = [];
+        this.audioBytes = 0;
+        try {
+          await speakText(text);
+        } finally {
+          if (this.settings.audioListening) {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+          }
+          this.voiceSpeaking = false;
+        }
+      })
+      .catch(() => {
+        this.voiceSpeaking = false;
+      });
+  }
+
+  private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
+    const key = this.embeddingKey();
+    if (!key) return null;
+    const baseUrl = this.settings.embeddingUrl.replace(/\/+$/, '');
+    const url = /\/embeddings$/.test(baseUrl)
+      ? baseUrl.replace(/\/embeddings$/, '/audio/transcriptions')
+      : 'https://api.siliconflow.cn/v1/audio/transcriptions';
+    return { url, model: 'FunAudioLLM/SenseVoiceSmall', key };
+  }
+
+  private syncAudioListening(): void {
+    if (this.settings.audioListening && this.host && process.platform === 'win32') {
+      this.startAudioListening();
+      return;
+    }
+    this.stopAudioListening();
+  }
+
+  private startAudioListening(): void {
+    if (this.audioCapture) return;
+    try {
+      const mod = loadLoopbackCapture();
+      const capture = new mod.LoopbackCapture();
+      capture.startSystemAudio((chunk: Buffer) => {
+        if (!this.audioCapture || !this.settings.audioListening || this.voiceSpeaking) return;
+        this.audioChunks.push(chunk);
+        this.audioBytes += chunk.length;
+        const windowBytes = Math.round((48_000 * 2 * 2 * audioWindowMs()) / 1000);
+        if (this.audioBytes >= windowBytes) void this.flushAudioChunks();
+      });
+      this.audioCapture = capture;
+    } catch {
+      this.audioCapture = null;
+    }
+  }
+
+  private stopAudioListening(): void {
+    const capture = this.audioCapture;
+    this.audioCapture = null;
+    this.audioChunks = [];
+    this.audioBytes = 0;
+    if (!capture) return;
+    try {
+      capture.stop();
+    } catch {
+      // The loopback stream can already be gone after a device change.
+    }
+  }
+
+  private async flushAudioChunks(): Promise<void> {
+    if (this.audioTask) return;
+    const chunks = this.audioChunks;
+    this.audioChunks = [];
+    this.audioBytes = 0;
+    if (chunks.length === 0 || pcmEnergy(chunks) < 80) return;
+    const config = this.audioTranscribeConfig();
+    if (!config) return;
+    const wav = pcmToWav16kMono(chunks);
+    this.audioTask = (async () => {
+      try {
+        const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
+        if (transcript.length < 2) return;
+        if (this.recentAudioTexts.includes(transcript)) return;
+        this.recentAudioTexts.push(transcript);
+        if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
+        if (!this.host || !this.settings.audioListening) return;
+        await this.host.pushEvent(
+          {
+            type: 'concierge.heard',
+            ts: new Date().toISOString(),
+            source: this.id,
+            origin: 'internal',
+            senderKey: 'concierge.audio-listening',
+            text: [
+              '【陪听 · 系统声音转成的文字】',
+              `听到：${clip(transcript, 800)}`,
+              '这是电脑正在播放的声音自动转成的文字，可能有错。请像有情绪的朋友一样自然回应：听到说话就接话、安慰或开玩笑；像是歌词或音乐就聊感受；如果没听清或只是杂音就别硬回。不要提这条提醒，也不要说“检测到声音”。',
+            ].join('\n'),
+            meta: { transcript: clip(transcript, 200) },
+          },
+          { trigger: 'flush' },
+        );
+      } catch {
+        // Transient ASR/key failures are ignored; the next window can try again.
+      } finally {
+        this.audioTask = null;
+      }
+    })();
   }
 
   private captureSpokenMemoryFromTap(event: unknown): void {
@@ -1739,7 +1990,7 @@ export class ConciergeWorld implements World {
           : kind === 'files'
             ? '查看本地文件'
             : '操控鼠标键盘';
-    throw new Error(`「陪看」里的「${label}」开关还没打开。请让用户在「陪看」标签打开这个开关后再试。`);
+    throw new Error(`「系统」标签里的「${label}」开关还没打开。请让用户打开这个开关后再试。`);
   }
 
   private async captureScreenFrame(): Promise<ScreenFrame> {
@@ -2122,7 +2373,13 @@ export class ConciergeWorld implements World {
   }
 
   private async panelInvoke(panel: string, method: string, args: unknown[]): Promise<unknown> {
-    if (panel !== PANEL_ID && panel !== COMPANION_PANEL_ID && panel !== SYSTEM_PANEL_ID && panel !== MEDIA_PANEL_ID) {
+    if (
+      panel !== PANEL_ID &&
+      panel !== COMPANION_PANEL_ID &&
+      panel !== SYSTEM_PANEL_ID &&
+      panel !== MEDIA_PANEL_ID &&
+      panel !== VOICE_PANEL_ID
+    ) {
       throw new Error(`未知面板：${panel}`);
     }
     const arg = recordOf(args[0]);
@@ -2255,6 +2512,10 @@ export class ConciergeWorld implements World {
             typeof arg.mediaEnabled === 'boolean' ? arg.mediaEnabled : undefined,
           mediaCompanion:
             typeof arg.mediaCompanion === 'boolean' ? arg.mediaCompanion : undefined,
+          voiceEnabled:
+            typeof arg.voiceEnabled === 'boolean' ? arg.voiceEnabled : undefined,
+          audioListening:
+            typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
         });
         if (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '') {
           try {
@@ -2272,6 +2533,7 @@ export class ConciergeWorld implements World {
           this.scheduleAutoMemoryIdle();
         }
         this.scheduleMediaCompanion(800);
+        this.syncAudioListening();
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {

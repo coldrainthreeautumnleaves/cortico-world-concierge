@@ -11,6 +11,8 @@ import type { ConciergeWorld } from '../src/world.ts';
 import { distillTranscriptWithCoopanion } from '../src/auto-distill.ts';
 import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../src/music.ts';
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
+import { cleanSpeechText } from '../src/tts.ts';
+import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -55,12 +57,13 @@ describe('Concierge World', () => {
       'concierge_control',
       'concierge_system',
       'concierge_media',
+      'concierge_review',
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media', 'voice']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -260,6 +263,7 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_control');
     expect(prompt?.content).toContain('concierge_system');
     expect(prompt?.content).toContain('concierge_media');
+    expect(prompt?.content).toContain('concierge_review');
   });
 
   it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
@@ -631,6 +635,7 @@ describe('Concierge World', () => {
     const state = await invoke(world, 'load');
     expect(state.settings.mediaEnabled).toBe(true);
     expect(state.settings.mediaCompanion).toBe(true);
+    expect(state.settings.audioListening).toBe(false);
   });
 
   it('视频与弹幕：解析 B 站链接、抽弹幕、搜索标题（离线桩）', async () => {
@@ -725,6 +730,62 @@ describe('Concierge World', () => {
     expect(event?.blobs?.[0]?.mime).toBe('image/jpeg');
     expect((event?.blobs?.[0] as unknown as { fallbackText?: string })?.fallbackText).toContain('当前屏幕截图');
     await world.stop();
+  });
+
+  it('气泡朗读：清理舞台说明，并由「朗读」开关控制', async () => {
+    expect(cleanSpeechText('【微笑】你好呀！<look>今天也要开心。')).toBe('你好呀！ 今天也要开心。');
+    const world = makeWorld();
+    const host = new FakeHost();
+    const spoken: string[] = [];
+    (world as unknown as { enqueueVoice: (text: string) => void }).enqueueVoice = (text: string) => {
+      spoken.push(text);
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { voiceEnabled: true });
+    const tap = world.outputTap();
+    const event = {
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({ script: '【微笑】你好呀！<look>今天也要开心。' }),
+      },
+    } as never;
+    tap?.onEvent(event);
+    expect(spoken).toEqual(['你好呀！ 今天也要开心。']);
+    await invoke(world, 'saveSettings', { voiceEnabled: false });
+    tap?.onEvent(event);
+    expect(spoken).toHaveLength(1);
+    expect((await invoke(world, 'load')).settings.voiceEnabled).toBe(false);
+    await world.stop();
+  });
+
+  it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
+    const silent = Buffer.alloc(48_000 * 2 * 2);
+    expect(pcmEnergy([silent])).toBe(0);
+    const tone = Buffer.alloc(4 * 3 * 100);
+    for (let frame = 0; frame < 300; frame += 1) {
+      tone.writeInt16LE(1000, frame * 4);
+      tone.writeInt16LE(1000, frame * 4 + 2);
+    }
+    expect(pcmEnergy([tone])).toBe(1000);
+    const wav = pcmToWav16kMono([tone]);
+    expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(wav.readUInt32LE(24)).toBe(16_000);
+    expect(wav.readUInt16LE(22)).toBe(1);
+    expect(wav.readUInt32LE(40)).toBe(200);
+  });
+
+  it('文档/剪辑检查：文档只读检查标题、TODO 与未闭合代码块', async () => {
+    const file = join(scratchDir, 'review-note.md');
+    writeFileSync(file, '# 标题\n\n正文\nTODO: 补完这一段\n```js\nconsole.log(1)\n', 'utf8');
+    const world = makeWorld();
+    const review = tool(world, 'concierge_review');
+    const out = await review.handler({ action: 'document', path: file }, call);
+    expect(out).toContain('文档检查');
+    expect(out).toContain('标题结构');
+    expect(out).toContain('TODO');
+    expect(out).toContain('代码围栏数量是奇数');
   });
 
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {

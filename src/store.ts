@@ -123,6 +123,10 @@ export interface ConciergeSettings {
   mediaEnabled: boolean;
   /** 换歌时主动把当前歌曲和歌词交给 Coo，让它像朋友一样有情绪地陪听。 */
   mediaCompanion: boolean;
+  /** 把 Coo 的气泡文字用本机中文语音实时读出来。 */
+  voiceEnabled: boolean;
+  /** 用 WASAPI 环回真正听系统声音，转成文字后交给 Coo 陪听。默认关。 */
+  audioListening: boolean;
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
@@ -138,6 +142,8 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   companionControl: false,
   mediaEnabled: true,
   mediaCompanion: true,
+  voiceEnabled: true,
+  audioListening: false,
 };
 
 export interface VectorIndexData {
@@ -436,6 +442,8 @@ export class ConciergeStore {
         companionControl: parsed.companionControl === true,
         mediaEnabled: parsed.mediaEnabled !== false,
         mediaCompanion: parsed.mediaCompanion !== false,
+        voiceEnabled: parsed.voiceEnabled !== false,
+        audioListening: parsed.audioListening === true,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -460,6 +468,8 @@ export class ConciergeStore {
       ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
       ...(typeof patch.mediaEnabled === 'boolean' ? { mediaEnabled: patch.mediaEnabled } : {}),
       ...(typeof patch.mediaCompanion === 'boolean' ? { mediaCompanion: patch.mediaCompanion } : {}),
+      ...(typeof patch.voiceEnabled === 'boolean' ? { voiceEnabled: patch.voiceEnabled } : {}),
+      ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;

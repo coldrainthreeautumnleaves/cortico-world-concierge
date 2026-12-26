@@ -6,6 +6,10 @@ A growing toolbox for the Coopanion desktop pet. The first module is a shared **
 - **Knowledge base**: a local `concierge-knowledge.md` derived automatically from all memories; it is never edited separately. Deleting a memory removes only its derived section.
 - **Automatic memory**: with the switch on, completed conversation turns wait in a pending queue. After 30 minutes of quiet, the raw transcript is archived, the active Coopanion model decides whether it is worth keeping, and a useful summary is distilled into a memory and re-indexed. Small talk and failed attempts are archived only.
 - **Audio & video companion**: the 「音视频」 tab switches allow song/video lookup and a "listen together" mode. Coo can search music (NetEase / QQ Music), parse links, fetch lyrics, search Bilibili videos, read Bilibili danmaku, and read the current Windows media session (title, artist, progress, current lyric line). With listen-together on, a new song or video is handed to Coo with its current lyric; for videos/pages it also attaches a fresh **screenshot of the current screen** so Coo can talk about the actual video, subtitles and danmaku (and keep doing so about once a minute while the same video plays). It reacts in character — praise, roast, joke, comfort.
+- **Live & subtitles**: `concierge_media` can read Bilibili video subtitles and Bilibili live-room recent danmaku (public room API). Other platforms can still be watched through screen look / screenshots.
+- **Hearing (system audio)**: an optional 「听声音（系统环回）」 switch uses WASAPI loopback (`loopback-capture`) to hear what the computer is playing; every ~12 seconds a non-silent slice is transcribed with SenseVoice (reusing the configured SiliconFlow key) and handed to Coo as a `concierge.heard` event. Silence is skipped, audio is not written to disk, and Coo's own TTS is excluded to avoid loops.
+- **Review**: `concierge_review` checks local documents (headings, TODOs, unclosed code fences) and media files (ffprobe: codecs, resolution, audio/subtitle streams). It is read-only; edits still go through `concierge_system` with the user's consent.
+- **Bubble voice**: the 「朗读」 tab switches on local Windows Chinese TTS (System.Speech/SAPI). Coo's `pet_say` bubbles are spoken immediately, in order, with stage directions removed; no network or key needed.
 - **Shared and local**: stored in the Coopanion data directory. It never reads dsh-concierge data and never touches Coopanion's built-in profile or notes.
 - Optional OpenAI-compatible embeddings enable semantic recall; keyword indexing works without them.
 
@@ -17,10 +21,11 @@ A growing toolbox for the Coopanion desktop pet. The first module is a shared **
 | `concierge_remember` | Save one fact or preference about the user |
 | `concierge_add_knowledge` | Save a long document as one or more memories |
 | `concierge_media` | Search music/Videos, parse links, lyrics, Bilibili video info/danmaku, Windows now-playing |
+| `concierge_review` | Read-only document or media (ffprobe) review |
 
 ## Panel
 
-World Extensions → "聚合管理" (Concierge): Memory adds, edits, deletes and searches memories; System holds companion/system switches; 音视频 holds audio/video lookup and listen-together switches. Clearing memories on the Data tab also removes their derived knowledge sections.
+World Extensions → "聚合管理" (Concierge): Memory adds, edits, deletes and searches memories; System holds companion/system switches; 音视频 holds music/video/live/subtitle, listen-together, and system-audio switches; 朗读 holds bubble TTS. Clearing memories on the Data tab also removes their derived knowledge sections.
 
 ## Install
 

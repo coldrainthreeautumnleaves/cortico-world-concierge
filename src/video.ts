@@ -36,6 +36,41 @@ export interface DanmakuResult {
   window: number;
 }
 
+export interface BiliLiveRoom {
+  roomId: number;
+  shortId: number;
+  uid: number;
+  title: string;
+  area: string;
+  liveStatus: number;
+  online: number;
+}
+
+export interface LiveDanmakuItem {
+  user: string;
+  text: string;
+  time: string;
+}
+
+export interface LiveDanmakuResult {
+  room: BiliLiveRoom;
+  items: LiveDanmakuItem[];
+  total: number;
+}
+
+export interface SubtitleTrack {
+  lang: string;
+  label: string;
+  url: string;
+}
+
+export interface SubtitleResult {
+  tracks: SubtitleTrack[];
+  lang: string;
+  lines: string[];
+  needLogin: boolean;
+}
+
 type FetchLike = typeof fetch;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -265,6 +300,119 @@ export async function getDanmaku(
     }
   }
   return { total, items, around, window };
+}
+
+/** 从直播间链接、房间号里取 B 站直播间 ID。 */
+export function parseLiveRoomId(input: string): number | null {
+  const text = String(input ?? '').trim();
+  const fromQuery = text.match(/[?&]room_id=(\d+)/)?.[1];
+  if (fromQuery) return Number.parseInt(fromQuery, 10);
+  const fromUrl = text.match(/live\.bilibili\.com\/(?:h5\/)?(\d+)/)?.[1];
+  if (fromUrl) return Number.parseInt(fromUrl, 10);
+  if (/^\d{1,12}$/.test(text)) return Number.parseInt(text, 10);
+  return null;
+}
+
+export async function getLiveRoom(
+  roomId: number,
+  fetchImpl: FetchLike = fetch,
+): Promise<BiliLiveRoom> {
+  const id = Math.round(Number(roomId));
+  if (!Number.isFinite(id) || id <= 0) throw new Error('直播间房间号不正确。');
+  const record = await fetchBiliJson(
+    `https://api.live.bilibili.com/room/v1/Room/get_info?room_id=${id}`,
+    fetchImpl,
+  );
+  const data = asRecord(record.data);
+  if (!data) throw new Error('没有找到这个直播间。');
+  return {
+    roomId: numberOf(data.room_id) || id,
+    shortId: numberOf(data.short_id),
+    uid: numberOf(data.uid),
+    title: textOf(data.title) || '未命名直播间',
+    area: textOf(data.area_name) || textOf(data.parent_area_name),
+    liveStatus: numberOf(data.live_status),
+    online: numberOf(data.online),
+  };
+}
+
+export async function getLiveDanmaku(
+  roomId: number,
+  limit = 30,
+  fetchImpl: FetchLike = fetch,
+): Promise<LiveDanmakuResult> {
+  const room = await getLiveRoom(roomId, fetchImpl);
+  const record = await fetchBiliJson(
+    `https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=${room.roomId}&room_type=0`,
+    fetchImpl,
+  );
+  const data = asRecord(record.data);
+  const rows = [...asArray(data?.room), ...asArray(data?.admin)];
+  const items = rows.flatMap((row) => {
+    const item = asRecord(row);
+    if (!item) return [];
+    const text = textOf(item.text) || textOf(item.content);
+    if (!text.trim()) return [];
+    return [{
+      user: textOf(item.nickname) || textOf(item.uname) || textOf(item.user),
+      text: text.trim(),
+      time: textOf(item.timeline) || textOf(item.time) || '',
+    }];
+  });
+  const take = Math.min(100, Math.max(1, Math.round(limit) || 30));
+  return { room, items: items.slice(-take), total: items.length };
+}
+
+/** B 站视频字幕：优先中文轨；字幕接口可能需要登录（AI 字幕）。 */
+export async function getVideoSubtitles(
+  video: VideoInfo,
+  fetchImpl: FetchLike = fetch,
+): Promise<SubtitleResult> {
+  if (!video.bvid || !video.cid) throw new Error('这个视频缺少字幕所需的 bvid / cid。');
+  const record = await fetchBiliJson(
+    `https://api.bilibili.com/x/player/v2?bvid=${encodeURIComponent(video.bvid)}&cid=${video.cid}`,
+    fetchImpl,
+  );
+  const data = asRecord(record.data);
+  const subtitle = asRecord(data?.subtitle);
+  const rawTracks = asArray(subtitle?.subtitles).flatMap((row) => {
+    const item = asRecord(row);
+    if (!item) return [];
+    let url = textOf(item.subtitle_url);
+    if (!url) return [];
+    if (url.startsWith('//')) url = `https:${url}`;
+    return [{
+      lang: textOf(item.lan) || textOf(item.lan_doc) || 'unknown',
+      label: textOf(item.lan_doc) || textOf(item.lan) || '字幕',
+      url,
+    }];
+  });
+  const needLogin = Boolean(data?.need_login_subtitle);
+  if (rawTracks.length === 0) {
+    return { tracks: [], lang: '', lines: [], needLogin };
+  }
+  const chosen =
+    rawTracks.find((track) => /^zh/i.test(track.lang)) ??
+    rawTracks.find((track) => /中文|汉语|Chinese/i.test(track.label)) ??
+    rawTracks[0]!;
+  const response = await biliFetch(chosen.url, fetchImpl);
+  if (!response.ok) throw new Error(`字幕接口返回 HTTP ${response.status}`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await response.text());
+  } catch {
+    throw new Error('字幕内容不是 JSON。');
+  }
+  const body = asRecord(parsed);
+  const lines = asArray(body?.body).flatMap((row) => {
+    const item = asRecord(row);
+    if (!item) return [];
+    const content = textOf(item.content).trim();
+    if (!content) return [];
+    const from = numberOf(item.from);
+    return [`[${formatDuration(from)}] ${content}`];
+  });
+  return { tracks: rawTracks, lang: chosen.label, lines, needLogin };
 }
 
 function extractVideoRef(text: string): { bvid?: string; aid?: number; page: number } | null {
