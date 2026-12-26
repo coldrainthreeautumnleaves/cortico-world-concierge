@@ -296,6 +296,39 @@ describe('Concierge World', () => {
     expect(state.settings.autoMemory).toBe(true);
   });
 
+  it('自动记忆也识别「记小本本」，并兜底 Coo 在气泡里说「记下了」', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 9,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：记小本本：我不吃香菜',
+      meta: { text: '记小本本：我不吃香菜', via: 'chat' },
+    }];
+    await world.start(host);
+    await invoke(world, 'saveSettings', { autoMemory: true });
+    world.onTurnEnded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let state = await invoke(world, 'load');
+    expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('我不吃香菜');
+
+    const tap = world.outputTap();
+    expect(tap).toBeTruthy();
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({ script: '【点头】好,PV 不删,我记下了<look>剩下的回头再说' }),
+      },
+    } as never);
+    state = await invoke(world, 'load');
+    expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('PV 不删');
+  });
+
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {
     const server = createServer((request, response) => {
       let raw = '';

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { Language } from 'cortico/core/language.ts';
 import type {
   BlobInput,
+  OutputTap,
   RunPhase,
   ToolDef,
   ToolOutcome,
@@ -273,6 +274,10 @@ export class ConciergeWorld implements World {
   private autoIndexQueued = false;
   private recallTask: Promise<void> | null = null;
   private recallQueued = false;
+  /** 模型调用 pet_say 时拿到的气泡脚本；用来兜底它口头说“记小本本/记下了”却没调用记忆工具的情况。 */
+  private readonly spokenTap: OutputTap = {
+    onEvent: (event) => this.captureSpokenMemoryFromTap(event),
+  };
   /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
   private readonly desktop = new DesktopController();
   private lastScreen: ScreenFrame | null = null;
@@ -417,6 +422,58 @@ export class ConciergeWorld implements World {
       }
     });
     this.recallTask = task;
+  }
+
+  outputTap(): OutputTap | undefined {
+    return this.host ? this.spokenTap : undefined;
+  }
+
+  private captureSpokenMemoryFromTap(event: unknown): void {
+    const streamEvent = event as {
+      type?: string;
+      item?: { type?: string; name?: string; arguments?: unknown };
+    };
+    if (streamEvent.type !== 'response.output_item.done') return;
+    const item = streamEvent.item;
+    if (!item || item.type !== 'function_call' || item.name !== 'pet_say') return;
+    let args: { script?: unknown };
+    try {
+      args = typeof item.arguments === 'string' ? (JSON.parse(item.arguments) as { script?: unknown }) : {};
+    } catch {
+      return;
+    }
+    if (typeof args.script === 'string') this.captureSpokenPromise(args.script);
+  }
+
+  /** 模型在气泡里说“记小本本/记下了”时，真把这句话记进记忆，避免口头承诺没落盘。 */
+  private captureSpokenPromise(script: string): void {
+    const cue =
+      /(?:我)?(?:记小本本|记在小本本|记到小本本|记进小本本|记入小本本|记下来了?|记下了?|记住了?|记下来|记一下|记着)[：:，,\s]*/u;
+    const cleaned = script.replace(/【[^】]*】/g, '\n').replace(/<[^>]*>/g, '\n');
+    const sentences = cleaned.split(/[。！？!?\n]+/u).map((part) => part.trim()).filter(Boolean);
+    let candidate = '';
+    for (const sentence of sentences) {
+      if (!cue.test(sentence)) continue;
+      const text = sentence
+        .replace(cue, ' ')
+        .replace(/^[\s,，、:：;；-]+|[\s,，、:：;；-]+$/gu, '')
+        .replace(/^(?:好|好的|行|嗯|嗯嗯|可以|对|知道了|明白了)[,，、\s]*/u, '')
+        .trim();
+      if (text.length >= 2) {
+        candidate = text;
+        break;
+      }
+    }
+    if (!candidate) {
+      const message = this.latestUserMessage(-1);
+      if (message) candidate = message.text.replace(/\s+/g, ' ').trim();
+    }
+    if (candidate.length < 4) return;
+    const result = this.store.addMemory(candidate.length > 500 ? candidate.slice(0, 500) : candidate);
+    if (result.duplicate) return;
+    this.invalidateIndex();
+    this.scheduleAutoIndex();
+    this.broadcastState();
   }
 
   private invalidateIndex(): void {
@@ -750,9 +807,16 @@ export class ConciergeWorld implements World {
     const message = this.latestUserMessage(this.lastMemoryCursor);
     if (!message) return;
     this.lastMemoryCursor = message.cursor;
-    const match = message.text.match(/(?:请|帮我)?(?:记住|记一下|记下来|别忘了|不要忘了)[：:，,\s]*([\s\S]+)$/);
-    if (!match) return;
-    const candidate = (match[1] ?? '').trim().replace(/^[「“"']+|[」”"']+$/g, '').trim();
+    const match = message.text.match(
+      /(?:请|帮我)?(?:记住|记一下|记下来|记下|别忘了|不要忘了|记小本本(?:上|里)?|记到小本本(?:上)?|记在小本本(?:上)?|记进小本本(?:上)?|记入小本本(?:上)?|小本本记一下|小本本记下)[：:，,\s]*([\s\S]+)$/,
+    );
+    const trailing = match
+      ? null
+      : message.text.match(
+          /^([\s\S]+?)[，,。.!！?？\s]*(?:记小本本(?:上|里)?|记到小本本(?:上)?|记在小本本(?:上)?)[。.!！?？\s]*$/,
+        );
+    if (!match && !trailing) return;
+    const candidate = (match?.[1] ?? trailing?.[1] ?? '').trim().replace(/^[「“"']+|[」”"']+$/g, '').trim();
     if (candidate.length < 4) return;
     const result = this.store.addMemory(candidate.length > 500 ? candidate.slice(0, 500) : candidate);
     if (!result.duplicate) {
