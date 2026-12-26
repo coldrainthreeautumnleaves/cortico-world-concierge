@@ -1436,71 +1436,9 @@ function mountCompanion(ctx) {
   }
   card.append(head, list);
 
-  const asrCard = node('section', 'concierge-card concierge-asr-card');
-  const asrHead = node('div', 'concierge-card-head');
-  const asrBadge = node('div', 'concierge-card-icon concierge-tone-memory');
-  asrBadge.append(makeIcon('note'));
-  const asrHeading = node('div', 'concierge-card-heading');
-  asrHeading.append(
-    node('h3', 'concierge-card-title', S.asrTitle),
-    node('p', 'concierge-card-desc', S.asrDesc),
-  );
-  asrHead.append(asrBadge, asrHeading);
-
-  const asrUrlInput = ui.input({ placeholder: S.asrUrlPlaceholder });
-  asrUrlInput.classList.add('concierge-embed-input');
-  asrUrlInput.setAttribute('aria-label', S.asrUrlLabel);
-  const asrModelInput = ui.input({ placeholder: S.asrModelPlaceholder });
-  asrModelInput.classList.add('concierge-embed-input');
-  asrModelInput.setAttribute('aria-label', S.asrModelLabel);
-  const asrKeyInput = ui.input({ type: 'password', placeholder: S.asrKeyPlaceholder });
-  asrKeyInput.classList.add('concierge-embed-input');
-  asrKeyInput.setAttribute('aria-label', S.asrKeyLabel);
-  const asrFields = node('div', 'concierge-embed-fields');
-  asrFields.append(
-    ui.field(S.asrUrlLabel, asrUrlInput),
-    ui.field(S.asrModelLabel, asrModelInput),
-    ui.field(S.asrKeyLabel, asrKeyInput),
-  );
-  const asrActions = ui.rowbar();
-  const asrSaveButton = ui.button(S.asrSave, {
-    size: 'sm',
-    variant: 'primary',
-    onClick: () => void saveAsr(),
-  });
-  asrActions.append(asrSaveButton);
-  asrCard.append(asrHead, asrFields, asrActions);
-  shell.append(hero, status, card, asrCard);
-  root.append(shell);
-
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle('bad', Boolean(bad));
-  }
-
-  function syncAsrForm() {
-    asrUrlInput.value = state.settings?.asrUrl ?? '';
-    asrModelInput.value = state.settings?.asrModel ?? '';
-    asrKeyInput.value = '';
-    asrKeyInput.placeholder = state.settings?.asrHasOwnKey
-      ? S.asrKeySaved
-      : state.settings?.asrHasKey
-        ? S.asrKeyFallback
-        : S.asrKeyPlaceholder;
-  }
-
-  async function saveAsr() {
-    try {
-      state = await ctx.invoke('saveSettings', [{
-        asrUrl: asrUrlInput.value,
-        asrModel: asrModelInput.value,
-        asrKey: asrKeyInput.value,
-      }]);
-      syncAsrForm();
-      setStatus(S.asrSaved);
-    } catch (error) {
-      setStatus(S.opError + errorText(error), true);
-    }
   }
 
   function renderSettings() {
@@ -1697,7 +1635,6 @@ function mountSystem(ctx) {
     try {
       state = await ctx.invoke('load');
       renderSwitch();
-      syncAsrForm();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }
@@ -1760,7 +1697,42 @@ function mountMedia(ctx) {
     list.append(itemRow);
   }
   card.append(head, list);
-  shell.append(hero, status, card);
+
+  const asrCard = node('section', 'concierge-card concierge-asr-card');
+  const asrHead = node('div', 'concierge-card-head');
+  const asrBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  asrBadge.append(makeIcon('note'));
+  const asrHeading = node('div', 'concierge-card-heading');
+  asrHeading.append(
+    node('h3', 'concierge-card-title', S.asrTitle),
+    node('p', 'concierge-card-desc', S.asrDesc),
+  );
+  asrHead.append(asrBadge, asrHeading);
+
+  const asrUrlInput = ui.input({ placeholder: S.asrUrlPlaceholder });
+  asrUrlInput.classList.add('concierge-embed-input');
+  asrUrlInput.setAttribute('aria-label', S.asrUrlLabel);
+  const asrModelInput = ui.input({ placeholder: S.asrModelPlaceholder });
+  asrModelInput.classList.add('concierge-embed-input');
+  asrModelInput.setAttribute('aria-label', S.asrModelLabel);
+  const asrKeyInput = ui.input({ type: 'password', placeholder: S.asrKeyPlaceholder });
+  asrKeyInput.classList.add('concierge-embed-input');
+  asrKeyInput.setAttribute('aria-label', S.asrKeyLabel);
+  const asrFields = node('div', 'concierge-embed-fields');
+  asrFields.append(
+    ui.field(S.asrUrlLabel, asrUrlInput),
+    ui.field(S.asrModelLabel, asrModelInput),
+    ui.field(S.asrKeyLabel, asrKeyInput),
+  );
+  const asrActions = ui.rowbar();
+  const asrSaveButton = ui.button(S.asrSave, {
+    size: 'sm',
+    variant: 'primary',
+    onClick: () => void saveAsr(),
+  });
+  asrActions.append(asrSaveButton);
+  asrCard.append(asrHead, asrFields, asrActions);
+  shell.append(hero, status, card, asrCard);
   root.append(shell);
 
   function renderSwitch() {
@@ -1770,6 +1742,31 @@ function mountMedia(ctx) {
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle('bad', Boolean(bad));
+  }
+
+  function syncAsrForm() {
+    asrUrlInput.value = state.settings?.asrUrl ?? '';
+    asrModelInput.value = state.settings?.asrModel ?? '';
+    asrKeyInput.value = '';
+    asrKeyInput.placeholder = state.settings?.asrHasOwnKey
+      ? S.asrKeySaved
+      : state.settings?.asrHasKey
+        ? S.asrKeyFallback
+        : S.asrKeyPlaceholder;
+  }
+
+  async function saveAsr() {
+    try {
+      state = await ctx.invoke('saveSettings', [{
+        asrUrl: asrUrlInput.value,
+        asrModel: asrModelInput.value,
+        asrKey: asrKeyInput.value,
+      }]);
+      syncAsrForm();
+      setStatus(S.asrSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
   }
 
   async function saveSwitch(key, checked) {
@@ -1787,6 +1784,7 @@ function mountMedia(ctx) {
     try {
       state = await ctx.invoke('load');
       renderSwitch();
+      syncAsrForm();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }
