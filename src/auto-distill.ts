@@ -43,6 +43,57 @@ function readJsonFile(file: string): Record<string, unknown> | null {
   }
 }
 
+/** 读 .env 里的 KEY=VALUE（支持引号和注释），只用于解析 provider 的 secret 引用。 */
+function readDotEnvFile(file: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  try {
+    if (!existsSync(file)) return result;
+    for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      let value = trimmed.slice(eq + 1).trim();
+      if (
+        value.length >= 2 &&
+        ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (key) result[key] = value;
+    }
+  } catch {
+    // Missing or unreadable .env is fine when the secret is a plain key.
+  }
+  return result;
+}
+
+/**
+ * Coopanion 的 provider config 里 secret 可能是真实密钥，也可能是环境变量名
+ * （例如 CORTICO_KEY_CODEFLOW，真实值在同目录 .env 里）。聊天时宿主会自己解析；
+ * 扩展直连模型时必须先做同样的事，否则会把变量名当 Bearer token 发出去（401）。
+ */
+function resolveProviderSecret(
+  rawSecret: string,
+  env: Record<string, string | undefined>,
+): { ok: true; secret: string } | { ok: false; error: string } {
+  const value = rawSecret.trim();
+  if (!value) return { ok: true, secret: '' };
+  const explicit = /^(?:env:|\$\{)([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(value);
+  if (explicit) {
+    const name = explicit[1];
+    const resolved = env[name];
+    if (!resolved) return { ok: false, error: `provider 密钥引用的环境变量 ${name} 没有值。` };
+    return { ok: true, secret: resolved };
+  }
+  if (/^[A-Z][A-Z0-9_]*$/.test(value) && env[value]) {
+    return { ok: true, secret: env[value] };
+  }
+  return { ok: true, secret: value };
+}
+
 /** 从 Coopanion 的配置目录找到当前正在用的模型端点。 */
 export function resolveAutoMemoryModel(dataDir: string): AutoMemoryModelLookup {
   // dataDir 一般是 <appData>/home/companion/data。
@@ -56,7 +107,8 @@ export function resolveAutoMemoryModel(dataDir: string): AutoMemoryModelLookup {
   const inlineProviders = asRecord(companionConfig.providers);
   const inline = inlineProviders ? asRecord(inlineProviders[name]) : null;
   const homeDir = resolve(dataDir, '..', '..');
-  const providerConfig = inline ?? readJsonFile(join(homeDir, 'providers', name, 'config.json'));
+  const providerDir = join(homeDir, 'providers', name);
+  const providerConfig = inline ?? readJsonFile(join(providerDir, 'config.json'));
   if (!providerConfig) {
     return { ok: false, error: `找不到模型端点「${name}」的配置。` };
   }
@@ -82,6 +134,16 @@ export function resolveAutoMemoryModel(dataDir: string): AutoMemoryModelLookup {
       if (typeof value === 'string') extraHeaders[key] = value;
     }
   }
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    ...readDotEnvFile(join(homeDir, 'companion', '.env')),
+    ...readDotEnvFile(join(providerDir, '.env')),
+  };
+  const resolvedSecret = resolveProviderSecret(
+    typeof providerConfig.secret === 'string' ? providerConfig.secret : '',
+    env,
+  );
+  if (!resolvedSecret.ok) return { ok: false, error: resolvedSecret.error };
   return {
     ok: true,
     config: {
@@ -89,7 +151,7 @@ export function resolveAutoMemoryModel(dataDir: string): AutoMemoryModelLookup {
       model,
       kind,
       baseUrl,
-      secret: typeof providerConfig.secret === 'string' ? providerConfig.secret : '',
+      secret: resolvedSecret.secret,
       endpointPath,
       extraHeaders,
       extraBody: asRecord(options.extraBody) ?? {},

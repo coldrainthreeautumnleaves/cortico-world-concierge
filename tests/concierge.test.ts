@@ -8,7 +8,7 @@ import type { ToolCallContext, WorldStreamSocket } from 'cortico/core/types.ts';
 import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts';
 import { CONCIERGE } from '../src/definition.ts';
 import type { ConciergeWorld } from '../src/world.ts';
-import { distillTranscriptWithCoopanion } from '../src/auto-distill.ts';
+import { distillTranscriptWithCoopanion, resolveAutoMemoryModel } from '../src/auto-distill.ts';
 import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../src/music.ts';
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { cleanSpeechText } from '../src/tts.ts';
@@ -637,6 +637,40 @@ describe('Concierge World', () => {
       expect(capturedBody.store).toBe(false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('自动蒸馏密钥：provider 配置里存的是环境变量名时，从端点 .env 解析出真实密钥', () => {
+    const companionDir = join(scratchDir, 'probe2', 'home', 'companion');
+    const dataDir = join(companionDir, 'data');
+    const providerDir = join(scratchDir, 'probe2', 'home', 'providers', 'codeflow');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(providerDir, { recursive: true });
+    writeFileSync(
+      join(companionDir, 'config.json'),
+      JSON.stringify({ activeProvider: 'codeflow' }),
+      'utf8',
+    );
+    writeFileSync(
+      join(providerDir, 'config.json'),
+      JSON.stringify({
+        kind: 'openai-responses-compat',
+        baseUrl: 'https://codeflow.example/v1',
+        spec: { model: 'test-model' },
+        secret: 'CORTICO_TEST_PROVIDER_KEY',
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      join(providerDir, '.env'),
+      '# provider key\nCORTICO_TEST_PROVIDER_KEY="resolved-real-secret"\n',
+      'utf8',
+    );
+    const lookup = resolveAutoMemoryModel(dataDir);
+    expect(lookup.ok).toBe(true);
+    if (lookup.ok) {
+      expect(lookup.config.secret).toBe('resolved-real-secret');
+      expect(lookup.config.model).toBe('test-model');
     }
   });
 
