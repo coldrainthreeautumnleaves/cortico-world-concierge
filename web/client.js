@@ -149,11 +149,25 @@ const ZH = {
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: '真正听这台电脑当前播放的声音：每约 12 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
   voiceTitle: '朗读',
-  voiceSub: '让 Coo 的气泡直接读出来：用这台电脑自带的中文语音实时朗读，不联网、不需要 Key。',
+  voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
   voiceSwitchesDesc: '关掉后只显示气泡，不再朗读；重新打开后新的气泡会继续读。',
   voiceEnabledLabel: '气泡实时朗读',
-  voiceEnabledDesc: 'Coo 每次回复气泡里的文字会立刻用本机中文语音读出来；动作提示和【表情】不会念。',
+  voiceEnabledDesc: 'Coo 每次回复气泡里的文字会立刻用所选音色读出来；动作提示和【表情】不会念。',
+  voiceChoices: [
+    { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 自然女声' },
+    { value: 'zh-CN-XiaoyiNeural', label: '晓伊 · 活泼女声' },
+    { value: 'zh-CN-YunxiNeural', label: '云希 · 阳光男声' },
+    { value: 'zh-CN-YunjianNeural', label: '云健 · 沉稳男声' },
+    { value: 'zh-CN-YunyangNeural', label: '云扬 · 播音男声' },
+    { value: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北 · 东北女声' },
+    { value: 'zh-CN-shaanxi-XiaoniNeural', label: '晓妮 · 陕西女声' },
+    { value: 'local', label: '本机语音 · 慧慧（离线兜底）' },
+  ],
+  voicePickerLabel: '音色',
+  voicePreview: '试听',
+  voicePreviewing: '试听中…',
+  voicePreviewError: '试听失败：',
 };
 
 const EN = {
@@ -302,11 +316,25 @@ const EN = {
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~12 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
   voiceTitle: 'Voice',
-  voiceSub: 'Read Coo\'s reply bubbles aloud with the built-in Chinese speech voice on this computer — local, no key, no network.',
+  voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
   voiceSwitchesDesc: 'When off, bubbles stay silent; turning it back on reads new bubbles again.',
   voiceEnabledLabel: 'Read bubbles aloud',
   voiceEnabledDesc: 'Every Coo reply bubble is spoken immediately with the local Chinese voice; stage directions and 【expressions】 are skipped.',
+  voiceChoices: [
+    { value: 'zh-CN-XiaoxiaoNeural', label: 'Xiaoxiao · warm female' },
+    { value: 'zh-CN-XiaoyiNeural', label: 'Xiaoyi · lively female' },
+    { value: 'zh-CN-YunxiNeural', label: 'Yunxi · sunny male' },
+    { value: 'zh-CN-YunjianNeural', label: 'Yunjian · steady male' },
+    { value: 'zh-CN-YunyangNeural', label: 'Yunyang · announcer male' },
+    { value: 'zh-CN-liaoning-XiaobeiNeural', label: 'Xiaobei · northeastern female' },
+    { value: 'zh-CN-shaanxi-XiaoniNeural', label: 'Xiaoni · Shaanxi female' },
+    { value: 'local', label: 'Local SAPI voice (offline fallback)' },
+  ],
+  voicePickerLabel: 'Voice',
+  voicePreview: 'Preview',
+  voicePreviewing: 'Previewing…',
+  voicePreviewError: 'Preview failed: ',
 };
 
 const ICONS = {
@@ -1656,7 +1684,7 @@ function mountVoice(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { voiceEnabled: true } };
+  let state = { settings: { voiceEnabled: true, voiceName: 'zh-CN-XiaoxiaoNeural' } };
   const shell = node('div', 'concierge-shell concierge-system concierge-voice-panel');
 
   const hero = node('header', 'concierge-hero');
@@ -1695,6 +1723,21 @@ function mountVoice(ctx) {
   box.el.classList.add('concierge-check');
   row.append(box.el, node('p', 'concierge-switch-desc', S.voiceEnabledDesc));
   list.append(row);
+
+  const pickerRow = node('div', 'concierge-switch-row concierge-voice-picker-row');
+  const pickerLabel = node('label', 'concierge-voice-picker-label', S.voicePickerLabel);
+  const picker = node('select', 'concierge-voice-select');
+  picker.setAttribute('aria-label', S.voicePickerLabel);
+  for (const item of S.voiceChoices) {
+    const option = node('option', '', item.label);
+    option.value = item.value;
+    picker.append(option);
+  }
+  const previewButton = ui.button(S.voicePreview, { size: 'sm', onClick: () => void previewVoice() });
+  previewButton.classList.add('concierge-ghost');
+  pickerRow.append(pickerLabel, picker, previewButton);
+  list.append(pickerRow);
+
   card.append(head, list);
   shell.append(hero, status, card);
   root.append(shell);
@@ -1715,10 +1758,37 @@ function mountVoice(ctx) {
     }
   }
 
+  async function saveVoice(value) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ voiceName: value }]);
+      picker.value = state.settings?.voiceName || value;
+      setStatus('');
+    } catch (error) {
+      picker.value = state.settings?.voiceName || picker.value;
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function previewVoice() {
+    previewButton.disabled = true;
+    setStatus(S.voicePreviewing);
+    try {
+      await ctx.invoke('previewVoice', [{ voiceName: picker.value }]);
+      setStatus('');
+    } catch (error) {
+      setStatus(S.voicePreviewError + errorText(error), true);
+    } finally {
+      previewButton.disabled = false;
+    }
+  }
+
+  picker.addEventListener('change', () => void saveVoice(picker.value));
+
   async function load() {
     try {
       state = await ctx.invoke('load');
       box.setChecked(Boolean(state.settings?.voiceEnabled));
+      picker.value = state.settings?.voiceName || 'zh-CN-XiaoxiaoNeural';
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }

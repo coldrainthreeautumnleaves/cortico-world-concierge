@@ -736,10 +736,11 @@ describe('Concierge World', () => {
     expect(cleanSpeechText('【微笑】你好呀！<look>今天也要开心。')).toBe('你好呀！ 今天也要开心。');
     const world = makeWorld();
     const host = new FakeHost();
-    const spoken: string[] = [];
-    (world as unknown as { enqueueVoice: (text: string) => void }).enqueueVoice = (text: string) => {
-      spoken.push(text);
-    };
+    const spoken: Array<{ text: string; voice: string }> = [];
+    (world as unknown as { enqueueVoice: (text: string, voiceName?: string) => Promise<void> }).enqueueVoice =
+      async (text: string, voiceName?: string) => {
+        spoken.push({ text, voice: voiceName ?? '' });
+      };
     await world.start(host);
     await invoke(world, 'saveSettings', { voiceEnabled: true });
     const tap = world.outputTap();
@@ -752,11 +753,13 @@ describe('Concierge World', () => {
       },
     } as never;
     tap?.onEvent(event);
-    expect(spoken).toEqual(['你好呀！ 今天也要开心。']);
+    expect(spoken).toEqual([{ text: '你好呀！ 今天也要开心。', voice: 'zh-CN-XiaoxiaoNeural' }]);
     await invoke(world, 'saveSettings', { voiceEnabled: false });
     tap?.onEvent(event);
     expect(spoken).toHaveLength(1);
-    expect((await invoke(world, 'load')).settings.voiceEnabled).toBe(false);
+    const after = await invoke(world, 'load');
+    expect(after.settings.voiceEnabled).toBe(false);
+    expect(after.settings.voiceName).toBe('zh-CN-XiaoxiaoNeural');
     await world.stop();
   });
 

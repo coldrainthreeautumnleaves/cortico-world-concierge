@@ -125,6 +125,8 @@ export interface ConciergeSettings {
   mediaCompanion: boolean;
   /** 把 Coo 的气泡文字用本机中文语音实时读出来。 */
   voiceEnabled: boolean;
+  /** 朗读用的音色；Edge 神经语音名，或 local 表示本机 SAPI。 */
+  voiceName: string;
   /** 用 WASAPI 环回真正听系统声音，转成文字后交给 Coo 陪听。默认关。 */
   audioListening: boolean;
 }
@@ -143,6 +145,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   mediaEnabled: true,
   mediaCompanion: true,
   voiceEnabled: true,
+  voiceName: 'zh-CN-XiaoxiaoNeural',
   audioListening: false,
 };
 
@@ -443,6 +446,10 @@ export class ConciergeStore {
         mediaEnabled: parsed.mediaEnabled !== false,
         mediaCompanion: parsed.mediaCompanion !== false,
         voiceEnabled: parsed.voiceEnabled !== false,
+        voiceName:
+          typeof parsed.voiceName === 'string' && parsed.voiceName.trim()
+            ? parsed.voiceName.trim()
+            : 'zh-CN-XiaoxiaoNeural',
         audioListening: parsed.audioListening === true,
       };
     } catch (error) {
@@ -469,6 +476,9 @@ export class ConciergeStore {
       ...(typeof patch.mediaEnabled === 'boolean' ? { mediaEnabled: patch.mediaEnabled } : {}),
       ...(typeof patch.mediaCompanion === 'boolean' ? { mediaCompanion: patch.mediaCompanion } : {}),
       ...(typeof patch.voiceEnabled === 'boolean' ? { voiceEnabled: patch.voiceEnabled } : {}),
+      ...(typeof patch.voiceName === 'string' && patch.voiceName.trim()
+        ? { voiceName: patch.voiceName.trim() }
+        : {}),
       ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
     };
     writeJson(this.settingsFile, next);

@@ -97,8 +97,8 @@ const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
-const MEDIA_POLL_INTERVAL_MS = 15_000;
-const MEDIA_VIDEO_REPEAT_MS = 60_000;
+const MEDIA_POLL_INTERVAL_MS = 8_000;
+const MEDIA_VIDEO_REPEAT_MS = 20_000;
 const AUDIO_WINDOW_MS = 12_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
@@ -421,6 +421,7 @@ export class ConciergeWorld implements World {
   private audioTask: Promise<void> | null = null;
   private recentAudioTexts: string[] = [];
   private voiceSpeaking = false;
+  private audioCaptureError = '';
   /** 气泡朗读串行队列，避免多个气泡叠着念。 */
   private voiceQueue: Promise<void> = Promise.resolve();
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
@@ -1185,11 +1186,9 @@ export class ConciergeWorld implements World {
       if (now.status !== 'Playing') return;
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}`;
       const isNew = key !== this.lastMediaKey;
-      const repeatVideo =
-        !isNew &&
-        this.lastMediaWasVideo &&
-        Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
-      if (!isNew && !repeatVideo) return;
+      // 音乐/视频都持续陪：同一首/同一个视频每约 20 秒也会再说一句，而不是只换歌才开口。
+      const repeatDue = !isNew && Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
+      if (!isNew && !repeatDue) return;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let lyricBlock = '';
       let foundLyric = false;
@@ -1290,18 +1289,18 @@ export class ConciergeWorld implements World {
     if (typeof args.script !== 'string') return;
     const text = cleanSpeechText(args.script);
     if (!text) return;
-    this.enqueueVoice(text);
+    this.enqueueVoice(text, this.settings.voiceName);
   }
 
-  private enqueueVoice(text: string): void {
-    this.voiceQueue = this.voiceQueue
+  private enqueueVoice(text: string, voiceName = this.settings.voiceName): Promise<void> {
+    const task = this.voiceQueue
       .then(async () => {
         this.voiceSpeaking = true;
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
-          await speakText(text);
+          await speakText(text, voiceName);
         } finally {
           if (this.settings.audioListening) {
             await new Promise((resolve) => setTimeout(resolve, 700));
@@ -1312,6 +1311,8 @@ export class ConciergeWorld implements World {
       .catch(() => {
         this.voiceSpeaking = false;
       });
+    this.voiceQueue = task;
+    return task;
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
@@ -1345,7 +1346,13 @@ export class ConciergeWorld implements World {
         if (this.audioBytes >= windowBytes) void this.flushAudioChunks();
       });
       this.audioCapture = capture;
-    } catch {
+    } catch (error) {
+      this.audioCaptureError = error instanceof Error ? error.message : String(error);
+      try {
+        this.host?.log?.warn?.('concierge 听声启动失败', { err: this.audioCaptureError });
+      } catch {
+        // Logging is best-effort.
+      }
       this.audioCapture = null;
     }
   }
@@ -1396,8 +1403,13 @@ export class ConciergeWorld implements World {
           },
           { trigger: 'flush' },
         );
-      } catch {
-        // Transient ASR/key failures are ignored; the next window can try again.
+      } catch (error) {
+        this.audioCaptureError = error instanceof Error ? error.message : String(error);
+        try {
+          this.host?.log?.warn?.('concierge 听声转写失败', { err: this.audioCaptureError });
+        } catch {
+          // Logging is best-effort.
+        }
       } finally {
         this.audioTask = null;
       }
@@ -2303,6 +2315,11 @@ export class ConciergeWorld implements World {
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       knowledgeFile: this.store.readKnowledgeFile(),
       autoMemory: this.autoMemoryStatus(),
+      audio: {
+        listening: this.settings.audioListening,
+        capturing: Boolean(this.audioCapture),
+        lastError: this.audioCaptureError,
+      },
       index: {
         chunks: index.chunks.length,
         terms: index.termCount,
@@ -2386,6 +2403,14 @@ export class ConciergeWorld implements World {
     switch (method) {
       case 'load':
         return this.panelState();
+      case 'previewVoice': {
+        const voiceName =
+          typeof arg.voiceName === 'string' && arg.voiceName.trim()
+            ? arg.voiceName.trim()
+            : this.settings.voiceName;
+        await this.enqueueVoice('你好呀，我是 Coo，今天也要开心。', voiceName);
+        return { ok: true };
+      }
       case 'runAutoMemory': {
         if (!this.settings.autoMemory) throw new Error('自动记忆还没开启。');
         await this.runAutoMemoryDigest();
@@ -2514,6 +2539,10 @@ export class ConciergeWorld implements World {
             typeof arg.mediaCompanion === 'boolean' ? arg.mediaCompanion : undefined,
           voiceEnabled:
             typeof arg.voiceEnabled === 'boolean' ? arg.voiceEnabled : undefined,
+          voiceName:
+            typeof arg.voiceName === 'string' && arg.voiceName.trim()
+              ? arg.voiceName.trim()
+              : undefined,
           audioListening:
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
         });

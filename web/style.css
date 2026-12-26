@@ -1767,6 +1767,39 @@ body:has(.concierge-panel) .pagetab.active {
     0 0 0 1px color-mix(in srgb, var(--line, #e3e4e3) 85%, transparent);
 }
 
+.concierge-panel .concierge-voice-picker-row {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.concierge-panel .concierge-voice-picker-label {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-voice-select {
+  flex: 1 1 200px;
+  min-width: 180px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--line-2, #d0d2d0) 78%, transparent);
+  border-radius: 10px;
+  background: var(--sheet, #fbfbfb);
+  color: var(--ink, #1b1a1e);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.concierge-panel .concierge-voice-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--concierge-tone-2) 58%, transparent);
+  outline-offset: 2px;
+}
+
 @keyframes concierge-panel-rise {
   from {
     opacity: 0;
