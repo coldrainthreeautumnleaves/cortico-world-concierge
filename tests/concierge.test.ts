@@ -9,6 +9,8 @@ import { dryMountWorld, fakeWorldContext } from 'cortico/extensions/dry-mount.ts
 import { CONCIERGE } from '../src/definition.ts';
 import type { ConciergeWorld } from '../src/world.ts';
 import { distillTranscriptWithCoopanion } from '../src/auto-distill.ts';
+import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../src/music.ts';
+import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -52,12 +54,13 @@ describe('Concierge World', () => {
       'concierge_files',
       'concierge_control',
       'concierge_system',
+      'concierge_media',
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -256,6 +259,7 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_files');
     expect(prompt?.content).toContain('concierge_control');
     expect(prompt?.content).toContain('concierge_system');
+    expect(prompt?.content).toContain('concierge_media');
   });
 
   it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
@@ -569,6 +573,120 @@ describe('Concierge World', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('音乐解析：歌词时间轴与跨平台搜索结果排序（离线桩）', async () => {
+    const timed = parseTimedLyrics(
+      '[ti:晴天]\n[00:12.50]故事的小黄花\n[00:16.00][00:20.00]从出生那年就飘着\n',
+    );
+    expect(timed).toHaveLength(3);
+    const first = currentLyricAt('[00:12.50]一\n[00:16.00]二\n[00:20.00]三', 17);
+    expect(first?.current).toBe('二');
+    expect(first?.next).toBe('三');
+    const stub: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('music.163.com/api/cloudsearch')) {
+        return new Response(JSON.stringify({
+          result: {
+            songs: [{
+              id: 1,
+              name: '晴天 (翻唱)',
+              ar: [{ name: '路人' }],
+              al: { name: '翻唱集' },
+              dt: 200_000,
+            }],
+          },
+        }), { status: 200 });
+      }
+      if (url.includes('client_search_cp')) {
+        return new Response(JSON.stringify({
+          data: {
+            song: {
+              list: [{
+                mid: 'mid-1',
+                name: '晴天',
+                singer: [{ name: '周杰伦' }],
+                album: { name: '叶惠美' },
+                interval: 269,
+              }],
+            },
+          },
+        }), { status: 200 });
+      }
+      throw new Error(`unexpected url ${url}`);
+    };
+    const results = await searchMusic('晴天 周杰伦', 3, undefined, stub);
+    expect(results[0]).toMatchObject({ platform: 'qq', id: 'mid-1', title: '晴天' });
+    expect(formatSong(results[0]!)).toContain('周杰伦');
+  });
+
+  it('音视频工具：由「音视频」标签里的开关控制', async () => {
+    const world = makeWorld();
+    const media = tool(world, 'concierge_media');
+    await invoke(world, 'saveSettings', { mediaEnabled: false });
+    await expect(media.handler({ action: 'now_playing' }, call)).rejects.toThrow('音视频');
+    await invoke(world, 'saveSettings', { mediaEnabled: true });
+    await expect(media.handler({ action: 'search_music' }, call)).rejects.toThrow('搜什么歌');
+    await expect(media.handler({ action: 'search_video' }, call)).rejects.toThrow('搜什么视频');
+    const state = await invoke(world, 'load');
+    expect(state.settings.mediaEnabled).toBe(true);
+    expect(state.settings.mediaCompanion).toBe(true);
+  });
+
+  it('视频与弹幕：解析 B 站链接、抽弹幕、搜索标题（离线桩）', async () => {
+    const stub: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/x/web-interface/view')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            bvid: 'BV1GJ411x7h7',
+            aid: 80433022,
+            title: '【官方 MV】Never Gonna Give You Up',
+            desc: '测试视频',
+            duration: 213,
+            pic: '//i1.hdslb.com/test.jpg',
+            owner: { name: '索尼音乐中国' },
+            stat: { view: 1000, danmaku: 20 },
+            cid: 137649199,
+            pages: [{ cid: 137649199, part: '正片' }],
+          },
+        }), { status: 200 });
+      }
+      if (url.includes('/x/v1/dm/list.so')) {
+        return new Response(
+          '<i><d p="9.5,1,25,16777215,0,0,0,0">笑死</d><d p="11.0,1,25,0,0,0,0,0">太好听了 &amp; 泪目</d><d p="30.0,1,25,0,0,0,0,0">远处的弹幕</d></i>',
+          { status: 200 },
+        );
+      }
+      if (url.includes('/search/type')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            result: [{
+              bvid: 'BV1GJ411x7h7',
+              aid: 80433022,
+              title: '【官方 <em class="keyword">MV</em>】测试',
+              author: 'UP 主',
+              duration: '3:33',
+              description: '简介',
+              pic: '//i1.hdslb.com/test.jpg',
+              play: 1000,
+              video_review: 20,
+            }],
+          },
+        }), { status: 200 });
+      }
+      throw new Error(`unexpected url ${url}`);
+    };
+    const video = await parseBilibiliLink('https://www.bilibili.com/video/BV1GJ411x7h7', stub);
+    expect(video).toMatchObject({ bvid: 'BV1GJ411x7h7', cid: 137649199, durationSeconds: 213 });
+    expect(formatVideo(video)).toContain('索尼音乐中国');
+    const danmaku = await getDanmaku(video.cid, { around: 10, window: 5, limit: 10, fetchImpl: stub });
+    expect(danmaku.total).toBe(3);
+    expect(danmaku.items.map((item) => item.text)).toEqual(['笑死', '太好听了 & 泪目']);
+    const videos = await searchVideos('测试视频', 3, stub);
+    expect(videos[0]).toMatchObject({ bvid: 'BV1GJ411x7h7', title: '【官方 MV】测试' });
   });
 
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {

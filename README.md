@@ -5,6 +5,7 @@ A growing toolbox for the Coopanion desktop pet. The first module is a shared **
 - **Memories**: the only source of truth, kept one entry at a time.
 - **Knowledge base**: a local `concierge-knowledge.md` derived automatically from all memories; it is never edited separately. Deleting a memory removes only its derived section.
 - **Automatic memory**: with the switch on, completed conversation turns wait in a pending queue. After 30 minutes of quiet, the raw transcript is archived, the active Coopanion model decides whether it is worth keeping, and a useful summary is distilled into a memory and re-indexed. Small talk and failed attempts are archived only.
+- **Audio & video companion**: the 「音视频」 tab switches allow song/video lookup and a "listen together" mode. Coo can search music (NetEase / QQ Music), parse links, fetch lyrics, search Bilibili videos, read Bilibili danmaku, and read the current Windows media session (title, artist, progress, current lyric line). With listen-together on, a new song or video is handed to Coo with its current lyric so it can react in character — praise, roast, joke, comfort.
 - **Shared and local**: stored in the Coopanion data directory. It never reads dsh-concierge data and never touches Coopanion's built-in profile or notes.
 - Optional OpenAI-compatible embeddings enable semantic recall; keyword indexing works without them.
 
@@ -15,10 +16,11 @@ A growing toolbox for the Coopanion desktop pet. The first module is a shared **
 | `concierge_search` | Search memories by keyword / optional embeddings |
 | `concierge_remember` | Save one fact or preference about the user |
 | `concierge_add_knowledge` | Save a long document as one or more memories |
+| `concierge_media` | Search music/Videos, parse links, lyrics, Bilibili video info/danmaku, Windows now-playing |
 
 ## Panel
 
-World Extensions → "聚合管理" (Concierge) → Memory: one page to add, edit, delete and search memories. The toolbar shows the auto-memory queue, can file pending turns immediately, and the System tab holds companion/system switches. Clearing memories on the Data tab also removes their derived knowledge sections.
+World Extensions → "聚合管理" (Concierge): Memory adds, edits, deletes and searches memories; System holds companion/system switches; 音视频 holds audio/video lookup and listen-together switches. Clearing memories on the Data tab also removes their derived knowledge sections.
 
 ## Install
 

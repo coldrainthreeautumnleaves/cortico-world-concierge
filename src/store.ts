@@ -119,6 +119,10 @@ export interface ConciergeSettings {
   systemAdmin: boolean;
   /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
   companionControl: boolean;
+  /** 允许 Coo 在会话里搜歌、解析音乐链接、取歌词、读取正在播放。 */
+  mediaEnabled: boolean;
+  /** 换歌时主动把当前歌曲和歌词交给 Coo，让它像朋友一样有情绪地陪听。 */
+  mediaCompanion: boolean;
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
@@ -132,6 +136,8 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   companionFiles: true,
   systemAdmin: false,
   companionControl: false,
+  mediaEnabled: true,
+  mediaCompanion: true,
 };
 
 export interface VectorIndexData {
@@ -428,6 +434,8 @@ export class ConciergeStore {
         companionFiles: parsed.companionFiles !== false,
         systemAdmin: parsed.systemAdmin === true,
         companionControl: parsed.companionControl === true,
+        mediaEnabled: parsed.mediaEnabled !== false,
+        mediaCompanion: parsed.mediaCompanion !== false,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -450,6 +458,8 @@ export class ConciergeStore {
       ...(typeof patch.companionFiles === 'boolean' ? { companionFiles: patch.companionFiles } : {}),
       ...(typeof patch.systemAdmin === 'boolean' ? { systemAdmin: patch.systemAdmin } : {}),
       ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
+      ...(typeof patch.mediaEnabled === 'boolean' ? { mediaEnabled: patch.mediaEnabled } : {}),
+      ...(typeof patch.mediaCompanion === 'boolean' ? { mediaCompanion: patch.mediaCompanion } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;

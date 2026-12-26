@@ -138,6 +138,14 @@ const ZH = {
   systemConfirmFooter: '只有你本人在这里确认后才会开启。开启后，Coo 每次动这些能力前仍应先向你说明并得到同意。',
   systemConfirmDanger: '我知道风险，仍要开启',
   systemDisabled: '系统级操作已关闭。',
+  mediaTitle: '音视频',
+  mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
+  mediaSwitchesTitle: '开关',
+  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时会在换歌或换视频时主动开口。',
+  mediaEnabledLabel: '音视频解析',
+  mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
+  mediaCompanionLabel: '陪听陪看',
+  mediaCompanionDesc: '检测到换歌或换视频时自动把标题、进度和歌词交给 Coo，让它像真人朋友一样有情绪地夸、吐槽、开玩笑或安慰。',
 };
 
 const EN = {
@@ -275,6 +283,14 @@ const EN = {
   systemConfirmFooter: 'It only turns on after you confirm here. Even after that, Coo should explain what it will do and get your consent before each of these actions.',
   systemConfirmDanger: 'I understand the risk — enable it',
   systemDisabled: 'System-level operations are off.',
+  mediaTitle: 'Audio & Video',
+  mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
+  mediaSwitchesTitle: 'Switches',
+  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes.',
+  mediaEnabledLabel: 'Audio & video lookup',
+  mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
+  mediaCompanionLabel: 'Listen together',
+  mediaCompanionDesc: 'When the song or video changes, Coo receives the title, position and lyrics and reacts in character — praise, roast, joke or comfort.',
 };
 
 const ICONS = {
@@ -286,6 +302,7 @@ const ICONS = {
   screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="11" rx="2"/><path d="M9 20h6M12 15.5V20"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5c0 4.2-2.8 7.2-7 9.5-4.2-2.3-7-5.3-7-9.5V6l7-2.5Z"/><path d="M12 8v4.4M12 15.6v.2"/></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/></svg>',
 };
 
 function makeIcon(name) {
@@ -1528,9 +1545,98 @@ function mountSystem(ctx) {
   void load();
 }
 
+function mountMedia(ctx) {
+  const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
+  const { ui, root } = ctx;
+  root.classList.add('concierge-panel');
+
+  let state = { settings: { mediaEnabled: true, mediaCompanion: true } };
+  const shell = node('div', 'concierge-shell concierge-system concierge-media-panel');
+
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('note'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE · AUDIO & VIDEO'),
+    node('h2', 'concierge-heading', S.mediaTitle),
+    node('p', 'concierge-sub', S.mediaSub),
+  );
+  brand.append(mark, brandText);
+  heroTop.append(brand);
+  hero.append(heroTop);
+
+  const status = ui.msgline('');
+  const card = node('section', 'concierge-card concierge-switch-card concierge-media-card');
+  const head = node('div', 'concierge-card-head');
+  const badge = node('div', 'concierge-card-icon concierge-tone-memory');
+  badge.append(makeIcon('note'));
+  const heading = node('div', 'concierge-card-heading');
+  heading.append(
+    node('h3', 'concierge-card-title', S.mediaSwitchesTitle),
+    node('p', 'concierge-card-desc', S.mediaSwitchesDesc),
+  );
+  head.append(badge, heading);
+
+  const list = node('div', 'concierge-switch-list');
+  const rows = [
+    { key: 'mediaEnabled', label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
+    { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
+  ];
+  const boxes = {};
+  for (const item of rows) {
+    const itemRow = node('div', 'concierge-switch-row');
+    const box = ui.checkbox(item.label, {
+      checked: false,
+      onChange: (checked) => void saveSwitch(item.key, checked),
+    });
+    box.el.classList.add('concierge-check');
+    boxes[item.key] = box;
+    itemRow.append(box.el, node('p', 'concierge-switch-desc', item.desc));
+    list.append(itemRow);
+  }
+  card.append(head, list);
+  shell.append(hero, status, card);
+  root.append(shell);
+
+  function renderSwitch() {
+    for (const item of rows) boxes[item.key].setChecked(Boolean(state.settings?.[item.key]));
+  }
+
+  function setStatus(text, bad) {
+    status.textContent = text;
+    status.classList.toggle('bad', Boolean(bad));
+  }
+
+  async function saveSwitch(key, checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ [key]: checked }]);
+      renderSwitch();
+      setStatus('');
+    } catch (error) {
+      renderSwitch();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function load() {
+    try {
+      state = await ctx.invoke('load');
+      renderSwitch();
+    } catch (error) {
+      setStatus(S.loadError + errorText(error), true);
+    }
+  }
+
+  void load();
+}
+
 export default {
   panels: {
     notebook: { mount: mountNotebook },
     system: { mount: mountSystem },
+    media: { mount: mountMedia },
   },
 };
