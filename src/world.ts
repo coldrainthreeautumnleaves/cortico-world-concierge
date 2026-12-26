@@ -459,8 +459,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastGameCommentAt = 0;
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
   private runPhaseState: RunPhase['state'] = 'idle';
-  /** 朗读队列：一次只念一条；如果气泡来得比朗读快，只保留最新的一条待播，旧的不再补念。 */
-  private voicePending: { text: string; voiceName: string; volume: number; speed: number } | null = null;
+  /** 朗读队列：按气泡出现顺序念，最多排 4 条；积压超过 4 条才丢掉最旧的待播条目，正常气泡不再被覆盖。 */
+  private voicePending: Array<{ text: string; voiceName: string; volume: number; speed: number }> = [];
   private voiceRunning: Promise<void> | null = null;
   /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
   private lastCompanionAt = 0;
@@ -1673,23 +1673,30 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     volume = this.settings.voiceVolume,
     speed = this.settings.voiceSpeed,
   ): Promise<void> {
-    this.voicePending = { text, voiceName, volume, speed };
+    this.voicePending.push({ text, voiceName, volume, speed });
+    while (this.voicePending.length > 4) this.voicePending.shift();
     if (!this.voiceRunning) this.voiceRunning = this.drainVoiceQueue();
     return this.voiceRunning;
   }
 
-  /** 逐条朗读；每说完一条，如果期间来了新气泡，就只念最新的那一条（旧的已被覆盖）。 */
+  /** 按顺序逐条朗读，不再互相覆盖；只有待播队列真的超过 4 条才会丢掉最旧的一条。 */
   private async drainVoiceQueue(): Promise<void> {
     try {
-      while (this.voicePending) {
-        const item = this.voicePending;
-        this.voicePending = null;
+      while (this.voicePending.length > 0) {
+        const item = this.voicePending.shift()!;
         this.voiceSpeaking = true;
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
-          await speakText(item.text, item.voiceName, item.volume, item.speed);
+          const ok = await speakText(item.text, item.voiceName, item.volume, item.speed);
+          if (!ok) {
+            try {
+              this.host?.log?.warn?.('concierge 朗读失败', { voice: item.voiceName });
+            } catch {
+              // Logging is best-effort.
+            }
+          }
         } catch {
           // Speech failures must never break the conversation.
         } finally {
@@ -1702,7 +1709,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     } finally {
       this.voiceSpeaking = false;
       this.voiceRunning = null;
-      if (this.voicePending) this.voiceRunning = this.drainVoiceQueue();
+      if (this.voicePending.length > 0) this.voiceRunning = this.drainVoiceQueue();
     }
   }
 
