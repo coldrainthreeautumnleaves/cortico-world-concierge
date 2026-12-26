@@ -16,7 +16,7 @@ import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
-import { cleanOcrText, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
+import { cleanOcrText, danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -1195,6 +1195,39 @@ describe('Concierge World', () => {
     expect(likelyDanmakuLine({ text: 'what a good song', x: 800, y: 400, width: 150, height: 25 })).toBe(true);
     expect(likelyDanmakuLine({ text: '底部的视频字幕', x: 300, y: 900, width: 300, height: 30 })).toBe(false);
     expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '听抖音', x: 800, y: 400, width: 50, height: 20 })).toBe(false);
+    // 作者水印 @星晚曦：同一帧里带这个名字的标题行也不是弹幕。
+    const frameLines = [
+      { text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 },
+      { text: '一戴上耳机一星晚曦一', x: 400, y: 300, width: 120, height: 20 },
+      { text: '主播好厉害', x: 800, y: 400, width: 150, height: 25 },
+    ];
+    expect(danmakuAuthorNames(frameLines)).toEqual(['星晚曦']);
+  });
+
+  it('自动弹幕过滤：Coo 自己刚说的话被 OCR 读回来时不会当成弹幕再递给自己', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      recordSelfSpeechFromTap: (event: unknown) => void;
+      isSelfSpeechFragment: (key: string) => boolean;
+    };
+    internals.recordSelfSpeechFromTap({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({
+          script: '【happy】「前方高能」刷得满屏都是，大家都憋着等那句高潮呢——我也坐直了喵。',
+        }),
+      },
+    });
+    expect(internals.isSelfSpeechFragment('前方高能刷得满屏都是大家都憨')).toBe(true);
+    expect(internals.isSelfSpeechFragment('着等那句高潮呢一一我也坐直了喵')).toBe(true);
+    const keys = ['主播好厉害', '这歌真好听', 'what a good song'].map((text) =>
+      text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase(),
+    );
+    for (const key of keys) expect(internals.isSelfSpeechFragment(key)).toBe(false);
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

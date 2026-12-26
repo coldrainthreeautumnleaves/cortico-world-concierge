@@ -88,7 +88,7 @@ import {
 } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 import { webSearch } from './web-search.ts';
-import { formatOcrForPrompt, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
+import { danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -466,6 +466,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private danmakuPausedAt = 0;
   private readonly danmakuSeen = new Map<string, number>();
   private pendingDanmaku: Array<{ text: string; zone: string }> = [];
+  /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
+  private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
@@ -535,11 +537,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private recallQueued = false;
   /** 模型调用 pet_say 时拿到的气泡脚本；用来兜底它口头说“记小本本/记下了”却没调用记忆工具的情况。 */
   private readonly spokenTap: OutputTap = {
-    onEvent: (event) => {
-      this.captureSpokenMemoryFromTap(event);
-      this.captureAutoMemoryAssistantFromTap(event);
-      this.speakBubbleFromTap(event);
-    },
+      onEvent: (event) => {
+        this.captureSpokenMemoryFromTap(event);
+        this.captureAutoMemoryAssistantFromTap(event);
+        this.recordSelfSpeechFromTap(event);
+        this.speakBubbleFromTap(event);
+      },
   };
   /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
   private readonly desktop = new DesktopController();
@@ -1460,6 +1463,49 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.pendingDanmaku = [];
   }
 
+  /** 记录 Coo 刚说出的气泡（去掉表情/标记/标点），用于把屏幕 OCR 读回来的自己的话过滤掉。 */
+  private recordSelfSpeechFromTap(event: unknown): void {
+    const streamEvent = event as {
+      type?: string;
+      item?: { type?: string; name?: string; arguments?: unknown };
+    };
+    if (streamEvent.type !== 'response.output_item.done') return;
+    const item = streamEvent.item;
+    if (!item || item.type !== 'function_call' || item.name !== 'pet_say') return;
+    let args: { script?: unknown };
+    try {
+      args =
+        typeof item.arguments === 'string' ? (JSON.parse(item.arguments) as { script?: unknown }) : {};
+    } catch {
+      return;
+    }
+    if (typeof args.script !== 'string') return;
+    const cleaned = this.cleanAssistantText(args.script);
+    const key = cleaned.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
+    if (key.length < 4) return;
+    this.recentSelfSpeech.push({ key, at: Date.now() });
+    while (this.recentSelfSpeech.length > 14) this.recentSelfSpeech.shift();
+  }
+
+  private isSelfSpeechFragment(key: string): boolean {
+    if (key.length < 5) return false;
+    const now = Date.now();
+    while (this.recentSelfSpeech.length > 0 && now - this.recentSelfSpeech[0]!.at > 5 * 60_000) {
+      this.recentSelfSpeech.shift();
+    }
+    for (const entry of this.recentSelfSpeech) {
+      if (entry.key.includes(key)) return true;
+      if (entry.key.length >= 8 && key.includes(entry.key)) return true;
+      if (key.length >= 8) {
+        // OCR 可能把个别字认错：长片段只要有一整段连续 6 字相同，就当作被读回来的自己的话。
+        for (let i = 0; i + 6 <= key.length; i += 1) {
+          if (entry.key.includes(key.slice(i, i + 6))) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * 自动挑弹幕：抖音/抖音网页在前台且陪看开着时，约每 10 秒截屏做一次本地 OCR，
    * 把新出现的右侧直播聊天或上/中部飘屏弹幕收集起来；冷却到点就递给 Coo 自己挑着说。
@@ -1513,7 +1559,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (now - at > DANMAKU_SEEN_TTL_MS) this.danmakuSeen.delete(key);
       }
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
-      const candidates = ocr.lines.filter(likelyDanmakuLine);
+      const authorNames = danmakuAuthorNames(ocr.lines);
+      const candidates = ocr.lines
+        .filter(likelyDanmakuLine)
+        .filter((line) => !authorNames.some((name) => line.text.includes(name)))
+        .filter((line) => !this.isSelfSpeechFragment(keyOf(line.text)));
       if (!this.danmakuPrimed) {
         // 第一次扫描只建立当前屏幕的基线，避免把已有的界面字/视频标题当新弹幕。
         for (const line of candidates) this.danmakuSeen.set(keyOf(line.text), now);
@@ -1545,7 +1595,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       ) {
         return;
       }
-      const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
+      const picks = this.pendingDanmaku
+        .filter((item) => !this.isSelfSpeechFragment(keyOf(item.text)))
+        .slice(-DANMAKU_PUSH_MAX);
+      if (picks.length === 0) return;
       this.pendingDanmaku = [];
       this.companionPreparing = true;
       try {
