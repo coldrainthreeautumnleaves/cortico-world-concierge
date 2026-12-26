@@ -820,6 +820,13 @@ describe('Concierge World', () => {
     const after = await invoke(world, 'load');
     expect(after.settings.voiceEnabled).toBe(false);
     expect(after.settings.voiceName).toBe('zh-CN-XiaoxiaoNeural');
+    expect(after.settings.voiceVolume).toBe(100);
+    await invoke(world, 'saveSettings', { voiceVolume: 35 });
+    expect((await invoke(world, 'load')).settings.voiceVolume).toBe(35);
+    await invoke(world, 'saveSettings', { voiceVolume: 250 });
+    expect((await invoke(world, 'load')).settings.voiceVolume).toBe(100);
+    await invoke(world, 'saveSettings', { voiceVolume: -10 });
+    expect((await invoke(world, 'load')).settings.voiceVolume).toBe(0);
     await world.stop();
   });
 

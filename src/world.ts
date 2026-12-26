@@ -1462,7 +1462,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.enqueueVoice(text, this.settings.voiceName);
   }
 
-  private enqueueVoice(text: string, voiceName = this.settings.voiceName): Promise<void> {
+  private enqueueVoice(
+    text: string,
+    voiceName = this.settings.voiceName,
+    volume = this.settings.voiceVolume,
+  ): Promise<void> {
     const task = this.voiceQueue
       .then(async () => {
         this.voiceSpeaking = true;
@@ -1470,7 +1474,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
-          await speakText(text, voiceName);
+          await speakText(text, voiceName, volume);
         } finally {
           if (this.settings.audioListening) {
             await new Promise((resolve) => setTimeout(resolve, 700));
@@ -2719,10 +2723,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.mediaCompanion === 'boolean' ? arg.mediaCompanion : undefined,
           voiceEnabled:
             typeof arg.voiceEnabled === 'boolean' ? arg.voiceEnabled : undefined,
-          voiceName:
-            typeof arg.voiceName === 'string' && arg.voiceName.trim()
-              ? arg.voiceName.trim()
-              : undefined,
+        voiceName:
+          typeof arg.voiceName === 'string' && arg.voiceName.trim()
+            ? arg.voiceName.trim()
+            : undefined,
+        voiceVolume:
+          typeof arg.voiceVolume === 'number' && Number.isFinite(arg.voiceVolume)
+            ? Math.max(0, Math.min(100, Math.round(arg.voiceVolume)))
+            : undefined,
           audioListening:
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
           gameCompanion:

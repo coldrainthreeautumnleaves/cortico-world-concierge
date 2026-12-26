@@ -1801,6 +1801,27 @@ body:has(.concierge-panel) .pagetab.active {
   outline-offset: 2px;
 }
 
+.concierge-panel .concierge-voice-volume-row {
+  align-items: center;
+}
+
+.concierge-panel .concierge-voice-range {
+  flex: 1 1 180px;
+  min-width: 140px;
+  height: 24px;
+  accent-color: var(--concierge-tone-2, #4f46e5);
+  cursor: pointer;
+}
+
+.concierge-panel .concierge-voice-range-value {
+  flex: none;
+  min-width: 3.4em;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2, #555);
+}
+
 @keyframes concierge-panel-rise {
   from {
     opacity: 0;

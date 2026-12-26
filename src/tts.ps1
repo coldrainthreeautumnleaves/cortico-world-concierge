@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory = $true)]
-  [string]$TextBase64
+  [string]$TextBase64,
+  [int]$Volume = 100
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +15,7 @@ try {
   $chinese = $speaker.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'zh-*' } | Select-Object -First 1
   if ($chinese) { $speaker.SelectVoice($chinese.VoiceInfo.Name) }
   $speaker.Rate = 0
-  $speaker.Volume = 100
+  $speaker.Volume = [Math]::Max(0, [Math]::Min(100, $Volume))
   $speaker.SetOutputToDefaultAudioDevice()
   $speaker.Speak($text)
 } finally {

@@ -13,6 +13,11 @@ const require = createRequire(import.meta.url);
 const TTS_SCRIPT = fileURLToPath(new URL('./tts.ps1', import.meta.url));
 export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural';
 
+function clampVolume(volume: number): number {
+  const value = Number.isFinite(volume) ? Math.round(volume) : 100;
+  return Math.max(0, Math.min(100, value));
+}
+
 function resolveFfplay(): string {
   const configured = process.env.FFPLAY_PATH?.trim();
   if (configured && existsSync(configured)) return configured;
@@ -37,7 +42,7 @@ export function cleanSpeechText(raw: string): string {
     .trim();
 }
 
-async function speakWithEdge(text: string, voice: string): Promise<boolean> {
+async function speakWithEdge(text: string, voice: string, volume: number): Promise<boolean> {
   const { EdgeTTS } = require('node-edge-tts') as {
     EdgeTTS: new (opts: Record<string, unknown>) => { ttsPromise: (text: string, file: string) => Promise<void> };
   };
@@ -64,7 +69,7 @@ async function speakWithEdge(text: string, voice: string): Promise<boolean> {
     if (!ok) return false;
     await execFileAsync(
       resolveFfplay(),
-      ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-i', file],
+      ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(clampVolume(volume)), '-i', file],
       { timeout: 120_000, windowsHide: true, maxBuffer: 256 * 1024 },
     );
     return true;
@@ -75,13 +80,13 @@ async function speakWithEdge(text: string, voice: string): Promise<boolean> {
   }
 }
 
-async function speakWithSapi(text: string): Promise<boolean> {
+async function speakWithSapi(text: string, volume: number): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   const base64 = Buffer.from(text, 'utf8').toString('base64');
   try {
     await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', TTS_SCRIPT, base64],
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', TTS_SCRIPT, base64, String(clampVolume(volume))],
       { timeout: 120_000, windowsHide: true, maxBuffer: 256 * 1024, encoding: 'utf8' },
     );
     return true;
@@ -90,12 +95,12 @@ async function speakWithSapi(text: string): Promise<boolean> {
   }
 }
 
-export async function speakText(raw: string, voiceName = DEFAULT_VOICE): Promise<boolean> {
+export async function speakText(raw: string, voiceName = DEFAULT_VOICE, volume = 100): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   const text = cleanSpeechText(raw);
   if (!text) return false;
   if (voiceName && voiceName !== 'local') {
-    if (await speakWithEdge(text, voiceName)) return true;
+    if (await speakWithEdge(text, voiceName, volume)) return true;
   }
-  return speakWithSapi(text);
+  return speakWithSapi(text, volume);
 }

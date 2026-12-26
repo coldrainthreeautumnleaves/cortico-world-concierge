@@ -168,6 +168,7 @@ const ZH = {
   voicePreview: '试听',
   voicePreviewing: '试听中…',
   voicePreviewError: '试听失败：',
+  voiceVolumeLabel: '音量',
   gameTitle: '游戏',
   gameSub: '打游戏时的陪伴：检测到全屏游戏，Coo 会定时看屏幕，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情。',
   gameSwitchesTitle: '开关',
@@ -341,6 +342,7 @@ const EN = {
   voicePreview: 'Preview',
   voicePreviewing: 'Previewing…',
   voicePreviewError: 'Preview failed: ',
+  voiceVolumeLabel: 'Volume',
   gameTitle: 'Games',
   gameSub: 'Companionship while gaming: when a fullscreen game is in front, Coo peeks at the screen every so often and reacts like a friend — praise, roast, remind and chat about the story.',
   gameSwitchesTitle: 'Switches',
@@ -1697,7 +1699,7 @@ function mountVoice(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { voiceEnabled: true, voiceName: 'zh-CN-XiaoxiaoNeural' } };
+  let state = { settings: { voiceEnabled: true, voiceName: 'zh-CN-XiaoxiaoNeural', voiceVolume: 100 } };
   const shell = node('div', 'concierge-shell concierge-system concierge-voice-panel');
 
   const hero = node('header', 'concierge-hero');
@@ -1751,6 +1753,35 @@ function mountVoice(ctx) {
   pickerRow.append(pickerLabel, picker, previewButton);
   list.append(pickerRow);
 
+  const volumeRow = node('div', 'concierge-switch-row concierge-voice-picker-row concierge-voice-volume-row');
+  const volumeLabel = node('label', 'concierge-voice-picker-label', S.voiceVolumeLabel);
+  const volumeRange = node('input', 'concierge-voice-range');
+  volumeRange.type = 'range';
+  volumeRange.min = '0';
+  volumeRange.max = '100';
+  volumeRange.step = '5';
+  volumeRange.value = '100';
+  volumeRange.setAttribute('aria-label', S.voiceVolumeLabel);
+  const volumeValue = node('span', 'concierge-voice-range-value', '100%');
+  let volumeSaveTimer = null;
+  volumeRange.addEventListener('input', () => {
+    volumeValue.textContent = `${volumeRange.value}%`;
+    if (volumeSaveTimer) clearTimeout(volumeSaveTimer);
+    volumeSaveTimer = setTimeout(() => {
+      volumeSaveTimer = null;
+      void saveVolume(Number(volumeRange.value));
+    }, 250);
+  });
+  volumeRange.addEventListener('change', () => {
+    if (volumeSaveTimer) {
+      clearTimeout(volumeSaveTimer);
+      volumeSaveTimer = null;
+    }
+    void saveVolume(Number(volumeRange.value));
+  });
+  volumeRow.append(volumeLabel, volumeRange, volumeValue);
+  list.append(volumeRow);
+
   card.append(head, list);
   shell.append(hero, status, card);
   root.append(shell);
@@ -1782,6 +1813,22 @@ function mountVoice(ctx) {
     }
   }
 
+  async function saveVolume(value) {
+    if (!Number.isFinite(value)) return;
+    try {
+      state = await ctx.invoke('saveSettings', [{ voiceVolume: Math.round(value) }]);
+      const saved = Number(state.settings?.voiceVolume ?? value);
+      volumeRange.value = String(saved);
+      volumeValue.textContent = `${saved}%`;
+      setStatus('');
+    } catch (error) {
+      const saved = Number(state.settings?.voiceVolume ?? 100);
+      volumeRange.value = String(saved);
+      volumeValue.textContent = `${saved}%`;
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
   async function previewVoice() {
     previewButton.disabled = true;
     setStatus(S.voicePreviewing);
@@ -1802,6 +1849,9 @@ function mountVoice(ctx) {
       state = await ctx.invoke('load');
       box.setChecked(Boolean(state.settings?.voiceEnabled));
       picker.value = state.settings?.voiceName || 'zh-CN-XiaoxiaoNeural';
+      const savedVolume = Number(state.settings?.voiceVolume ?? 100);
+      volumeRange.value = String(savedVolume);
+      volumeValue.textContent = `${savedVolume}%`;
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }
