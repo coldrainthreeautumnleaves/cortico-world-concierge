@@ -129,6 +129,8 @@ export interface ConciergeSettings {
   voiceName: string;
   /** 用 WASAPI 环回真正听系统声音，转成文字后交给 Coo 陪听。默认关。 */
   audioListening: boolean;
+  /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
+  gameCompanion: boolean;
 }
 
 export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
@@ -147,6 +149,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   voiceEnabled: true,
   voiceName: 'zh-CN-XiaoxiaoNeural',
   audioListening: false,
+  gameCompanion: true,
 };
 
 export interface VectorIndexData {
@@ -451,6 +454,7 @@ export class ConciergeStore {
             ? parsed.voiceName.trim()
             : 'zh-CN-XiaoxiaoNeural',
         audioListening: parsed.audioListening === true,
+        gameCompanion: parsed.gameCompanion !== false,
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -480,6 +484,7 @@ export class ConciergeStore {
         ? { voiceName: patch.voiceName.trim() }
         : {}),
       ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
+      ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;

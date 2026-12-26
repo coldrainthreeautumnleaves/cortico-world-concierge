@@ -141,13 +141,13 @@ const ZH = {
   mediaTitle: '音视频',
   mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
   mediaSwitchesTitle: '开关',
-  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时会在换歌或换视频时主动开口。',
+  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会马上接话，同一媒体播放中也会约每 10 秒主动搭一句。',
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '检测到换歌或换视频时自动把标题、进度和歌词交给 Coo；视频会直接附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、开玩笑或安慰。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时马上把标题、进度和歌词交给 Coo，同一首/同一个视频播放中也约每 10 秒主动冒一句；视频会附上当前屏幕画面，让它看着画面、字幕和弹幕像真人朋友一样夸、吐槽、科普、开玩笑或安慰。你自己聊天时它会先让路。',
   mediaAudioLabel: '听声音（系统环回）',
-  mediaAudioDesc: '真正听这台电脑当前播放的声音：每约 12 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
+  mediaAudioDesc: '真正听这台电脑当前播放的声音：每约 6 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。默认关；要用时打开。',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -168,6 +168,12 @@ const ZH = {
   voicePreview: '试听',
   voicePreviewing: '试听中…',
   voicePreviewError: '试听失败：',
+  gameTitle: '游戏',
+  gameSub: '打游戏时的陪伴：检测到全屏游戏，Coo 会定时看屏幕，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情。',
+  gameSwitchesTitle: '开关',
+  gameSwitchesDesc: '关掉后不再自动看游戏画面。',
+  gameEnabledLabel: '打游戏陪伴',
+  gameEnabledDesc: '前台是全屏游戏时，约每 15 秒看一次当前画面（需要「系统」里的查看屏幕也开着），自动附截图给 Coo 陪玩。',
 };
 
 const EN = {
@@ -308,13 +314,13 @@ const EN = {
   mediaTitle: 'Audio & Video',
   mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
   mediaSwitchesTitle: 'Switches',
-  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes.',
+  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up as soon as the song or video changes, and checks in again about every 10 seconds while the same one keeps playing.',
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'When the song or video changes, Coo receives the title, position and lyrics; for videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, joke or comfort.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again about every 10 seconds. For videos it also gets a screenshot of the current screen, then reacts in character — praise, roast, explain, joke or comfort. It steps aside while you are chatting.',
   mediaAudioLabel: 'Hear system audio',
-  mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~12 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
+  mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~6 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Off by default.',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -335,6 +341,12 @@ const EN = {
   voicePreview: 'Preview',
   voicePreviewing: 'Previewing…',
   voicePreviewError: 'Preview failed: ',
+  gameTitle: 'Games',
+  gameSub: 'Companionship while gaming: when a fullscreen game is in front, Coo peeks at the screen every so often and reacts like a friend — praise, roast, remind and chat about the story.',
+  gameSwitchesTitle: 'Switches',
+  gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
+  gameEnabledLabel: 'Game companion',
+  gameEnabledDesc: 'While a fullscreen game is in front, look at the screen about every 15 seconds (requires screen viewing in System) and send Coo a screenshot to react.',
 };
 
 const ICONS = {
@@ -348,6 +360,7 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5c0 4.2-2.8 7.2-7 9.5-4.2-2.3-7-5.3-7-9.5V6l7-2.5Z"/><path d="M12 8v4.4M12 15.6v.2"/></svg>',
   note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/></svg>',
   speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3l4.5 3.5V6L7 9.5H4Z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.5 6.8a7.3 7.3 0 0 1 0 10.4"/></svg>',
+  gamepad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10a4 4 0 0 1 3.6 5.8l-1.2 2.3a2 2 0 0 1-3.4.2L14.8 15H9.2l-1.2 1.3a2 2 0 0 1-3.4-.2l-1.2-2.3A4 4 0 0 1 7 8Z"/><path d="M8.5 11v2M7.5 12h2M15.5 11.2h.01M17 12.6h.01"/></svg>',
 };
 
 function makeIcon(name) {
@@ -1797,11 +1810,87 @@ function mountVoice(ctx) {
   void load();
 }
 
+function mountGame(ctx) {
+  const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
+  const { ui, root } = ctx;
+  root.classList.add('concierge-panel');
+
+  let state = { settings: { gameCompanion: true } };
+  const shell = node('div', 'concierge-shell concierge-system concierge-game-panel');
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('gamepad'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE · GAMES'),
+    node('h2', 'concierge-heading', S.gameTitle),
+    node('p', 'concierge-sub', S.gameSub),
+  );
+  brand.append(mark, brandText);
+  heroTop.append(brand);
+  hero.append(heroTop);
+
+  const status = ui.msgline('');
+  const card = node('section', 'concierge-card concierge-switch-card concierge-game-card');
+  const head = node('div', 'concierge-card-head');
+  const badge = node('div', 'concierge-card-icon concierge-tone-memory');
+  badge.append(makeIcon('gamepad'));
+  const heading = node('div', 'concierge-card-heading');
+  heading.append(
+    node('h3', 'concierge-card-title', S.gameSwitchesTitle),
+    node('p', 'concierge-card-desc', S.gameSwitchesDesc),
+  );
+  head.append(badge, heading);
+
+  const list = node('div', 'concierge-switch-list');
+  const row = node('div', 'concierge-switch-row');
+  const box = ui.checkbox(S.gameEnabledLabel, {
+    checked: true,
+    onChange: (checked) => void saveSwitch(checked),
+  });
+  box.el.classList.add('concierge-check');
+  row.append(box.el, node('p', 'concierge-switch-desc', S.gameEnabledDesc));
+  list.append(row);
+  card.append(head, list);
+  shell.append(hero, status, card);
+  root.append(shell);
+
+  function setStatus(text, bad) {
+    status.textContent = text;
+    status.classList.toggle('bad', Boolean(bad));
+  }
+
+  async function saveSwitch(checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ gameCompanion: checked }]);
+      box.setChecked(Boolean(state.settings?.gameCompanion));
+      setStatus('');
+    } catch (error) {
+      box.setChecked(!checked);
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function load() {
+    try {
+      state = await ctx.invoke('load');
+      box.setChecked(Boolean(state.settings?.gameCompanion));
+    } catch (error) {
+      setStatus(S.loadError + errorText(error), true);
+    }
+  }
+
+  void load();
+}
+
 export default {
   panels: {
     notebook: { mount: mountNotebook },
     system: { mount: mountSystem },
     media: { mount: mountMedia },
     voice: { mount: mountVoice },
+    game: { mount: mountGame },
   },
 };

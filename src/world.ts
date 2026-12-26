@@ -75,6 +75,7 @@ import {
 } from './video.ts';
 import { cleanSpeechText, speakText } from './tts.ts';
 import { reviewDocument, reviewMedia } from './review.ts';
+import { isGameForeground, readForegroundState, type ForegroundState } from './game.ts';
 import {
   loadLoopbackCapture,
   pcmEnergy,
@@ -89,6 +90,7 @@ const COMPANION_PANEL_ID = 'companion';
 const SYSTEM_PANEL_ID = 'system';
 const MEDIA_PANEL_ID = 'media';
 const VOICE_PANEL_ID = 'voice';
+const GAME_PANEL_ID = 'game';
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
@@ -97,9 +99,11 @@ const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
-const MEDIA_POLL_INTERVAL_MS = 8_000;
-const MEDIA_VIDEO_REPEAT_MS = 20_000;
-const AUDIO_WINDOW_MS = 12_000;
+const MEDIA_POLL_INTERVAL_MS = 4_000;
+const MEDIA_VIDEO_REPEAT_MS = 10_000;
+const AUDIO_WINDOW_MS = 6_000;
+const GAME_POLL_INTERVAL_MS = 10_000;
+const GAME_REPEAT_MS = 15_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -422,6 +426,12 @@ export class ConciergeWorld implements World {
   private recentAudioTexts: string[] = [];
   private voiceSpeaking = false;
   private audioCaptureError = '';
+  private gameTimer: ReturnType<typeof setTimeout> | null = null;
+  private gamePolling = false;
+  private lastGameKey = '';
+  private lastGameCommentAt = 0;
+  /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
+  private runPhaseState: RunPhase['state'] = 'idle';
   /** 气泡朗读串行队列，避免多个气泡叠着念。 */
   private voiceQueue: Promise<void> = Promise.resolve();
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
@@ -503,6 +513,13 @@ export class ConciergeWorld implements World {
             ? '气泡朗读：把 Coo 回复气泡里的文字用本机中文语音实时读出来。'
             : 'Bubble voice: read Coo\'s reply bubbles aloud with the local Chinese speech voice.',
         },
+        {
+          id: GAME_PANEL_ID,
+          title: zh ? '游戏' : 'Games',
+          description: zh
+            ? '打游戏陪伴：检测到全屏游戏时定时看当前画面，像朋友一样夸操作、吐槽失误、提醒支招、聊剧情。'
+            : 'Game companion: while a fullscreen game is in the foreground, look at the screen and react like a friend.',
+        },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
       stream: (panel, socket) => this.stream(panel, socket),
@@ -555,6 +572,7 @@ export class ConciergeWorld implements World {
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
     this.scheduleMediaCompanion(2000);
     this.syncAudioListening();
+    this.scheduleGameCompanion(3000);
   }
 
   async stop(): Promise<void> {
@@ -562,6 +580,7 @@ export class ConciergeWorld implements World {
     this.clearAutoMemoryTimer();
     this.clearMediaTimer();
     this.stopAudioListening();
+    this.clearGameTimer();
     this.host = undefined;
     this.lastScreen = null;
     this.desktop.close();
@@ -582,10 +601,23 @@ export class ConciergeWorld implements World {
    * 不能等这一轮结束再查：那时带上的会是上一句的内容，救不了眼前的问题。
    */
   onRunPhase(phase: RunPhase): void {
+    this.runPhaseState = phase.state;
+    if (phase.state !== 'idle') {
+      // Let the user's turn finish first: pause ambient polling and side chats while the model is busy.
+      this.clearMediaTimer();
+      this.clearGameTimer();
+    } else {
+      if (this.settings.mediaEnabled && this.settings.mediaCompanion) this.scheduleMediaCompanion(1200);
+      if (this.settings.gameCompanion) this.scheduleGameCompanion(1200);
+    }
     if (phase.state === 'delivering' && phase.round === undefined) {
       this.scheduleTurnRecall();
       this.beginAutoMemoryTurn();
     }
+  }
+
+  private isConversationBusy(): boolean {
+    return this.runPhaseState !== 'idle';
   }
 
   private scheduleTurnRecall(): void {
@@ -1169,6 +1201,7 @@ export class ConciergeWorld implements World {
     if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion || this.mediaPolling) return;
     this.mediaPolling = true;
     try {
+      if (this.isConversationBusy()) return;
       let now: NowPlaying | null = null;
       try {
         now = await this.readCurrentMediaForCompanion();
@@ -1186,9 +1219,10 @@ export class ConciergeWorld implements World {
       if (now.status !== 'Playing') return;
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}`;
       const isNew = key !== this.lastMediaKey;
-      // 音乐/视频都持续陪：同一首/同一个视频每约 20 秒也会再说一句，而不是只换歌才开口。
+      // 音乐/视频都持续陪：同一首/同一个视频每约 10 秒也会再说一句，而不是只换歌才开口。
       const repeatDue = !isNew && Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
       if (!isNew && !repeatDue) return;
+      if (this.isConversationBusy()) return;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let lyricBlock = '';
       let foundLyric = false;
@@ -1207,7 +1241,7 @@ export class ConciergeWorld implements World {
       let screenshotTaken = false;
       if (videoLike && this.settings.companionScreen) {
         try {
-          const frame = await this.captureScreenFrame();
+          const frame = await this.captureScreenFrame(960);
           if (this.host.modelFacts.accepts('image/jpeg')) {
             videoBlobs = [{
               bytes: frame.bytes,
@@ -1223,17 +1257,18 @@ export class ConciergeWorld implements World {
       }
       const prompt = videoLike
         ? screenshotTaken
-          ? '已附上当前屏幕截图：请直接看实际画面（视频内容、字幕、弹幕），像有情绪的真实朋友一样自然聊你看到的、感受到的——好看就真心夸，不对味就吐槽，也可以接字幕/弹幕开玩笑、猜剧情或问问用户。别编造截图里没有的东西。'
-          : '这看起来是视频或页面，但这次没有附上可用的屏幕截图（可能是屏幕查看开关关着或截图失败）。不要假装看见了画面，可以结合标题自然问一句或聊一句。'
-        : '这是系统自动递来的陪听提醒：请像有情绪的真实朋友一样自然接话——觉得好听就真心夸，不对味就吐槽，也可以接一句歌词开玩笑、聊聊感受或安慰用户。不要机械地报歌名和歌词清单。';
+          ? '已附当前屏幕截图。像坐旁边一起看的朋友一样，直接看画面、字幕、弹幕自然接一句：好看就夸、不对味就吐槽，也可以科普、开玩笑、聊剧情或问用户。别编造截图里没有的。回复短一点（尽量一两句）。'
+          : '没附上可用截图，别假装看见；可以轻轻问一句在看什么或聊视频本身。回复短一点（尽量一两句）。'
+        : '听到这句歌词时，像有情绪的朋友一样自然接一句：好听就夸、不对味就吐槽，也可以接歌词、讲点歌曲/歌手科普或开玩笑。回复短一点（尽量一两句）。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
         lyricBlock,
         prompt,
-        '不要提这条提醒，也不要说“检测到你在听/看”。如果此刻不想多说，就短短应一声或轻轻跟一句。',
+        '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
+      if (this.isConversationBusy()) return;
       try {
         await this.host.pushEvent(
           {
@@ -1241,6 +1276,7 @@ export class ConciergeWorld implements World {
             ts: new Date().toISOString(),
             source: this.id,
             origin: 'internal',
+            ephemeral: true,
             senderKey: 'concierge.media-companion',
             text: lines.join('\n'),
             ...(videoBlobs ? { blobs: videoBlobs } : {}),
@@ -1264,9 +1300,103 @@ export class ConciergeWorld implements World {
       }
     } finally {
       this.mediaPolling = false;
-      if (this.host && this.settings.mediaEnabled && this.settings.mediaCompanion) {
+      if (this.host && this.settings.mediaEnabled && this.settings.mediaCompanion && !this.isConversationBusy()) {
         this.scheduleMediaCompanion();
       }
+    }
+  }
+
+  private clearGameTimer(): void {
+    if (this.gameTimer) {
+      clearTimeout(this.gameTimer);
+      this.gameTimer = null;
+    }
+  }
+
+  private scheduleGameCompanion(delayMs = GAME_POLL_INTERVAL_MS): void {
+    this.clearGameTimer();
+    if (!this.host || !this.settings.gameCompanion) return;
+    const timer = setTimeout(() => {
+      this.gameTimer = null;
+      void this.pollGameCompanion();
+    }, Math.max(100, delayMs));
+    timer.unref?.();
+    this.gameTimer = timer;
+  }
+
+  /** 全屏游戏在前台时，定时截图递给 Coo 陪玩；窗口游戏不触发，避免工作/普通窗口被误判。 */
+  private async pollGameCompanion(): Promise<void> {
+    if (!this.host || !this.settings.gameCompanion || this.gamePolling) return;
+    this.gamePolling = true;
+    try {
+      if (this.isConversationBusy()) return;
+      let fg: ForegroundState | null = null;
+      try {
+        fg = await readForegroundState();
+      } catch {
+        return;
+      }
+      if (!this.host || !this.settings.gameCompanion) return;
+      if (!fg || !isGameForeground(fg)) {
+        this.lastGameKey = '';
+        return;
+      }
+      const key = `${fg.process}\u0000${fg.title}`;
+      const isNew = key !== this.lastGameKey;
+      const repeatDue = !isNew && Date.now() - this.lastGameCommentAt >= GAME_REPEAT_MS;
+      if (!isNew && !repeatDue) return;
+      if (this.isConversationBusy()) return;
+      let blobs: BlobInput[] | undefined;
+      let screenshotTaken = false;
+      if (this.settings.companionScreen) {
+        try {
+          const frame = await this.captureScreenFrame(960);
+          if (this.host.modelFacts.accepts('image/jpeg')) {
+            blobs = [{
+              bytes: frame.bytes,
+              mime: 'image/jpeg',
+              name: 'concierge-game-screen.jpg',
+              fallbackText: '当前游戏画面截图（可能包含游戏 UI、字幕或聊天）。',
+            }];
+            screenshotTaken = true;
+          }
+        } catch {
+          // Best-effort screenshot; fall back to text.
+        }
+      }
+      const title = fg.title || fg.process || '游戏';
+      const lines = [
+        `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
+        screenshotTaken
+          ? '已附当前屏幕截图。像坐在旁边一起玩的朋友一样，看画面自然接一句：操作帅就夸、失误就笑或吐槽、难关给简短提醒/支招，也可以聊剧情、科普游戏知识或开玩笑。别编造截图里没有的，回复短一点（尽量一两句）。'
+          : '没附上可用截图，别假装看见；可以自然问一句玩到哪了，或聊游戏本身。回复短一点（尽量一两句）。',
+        '不要提这条提醒，也不要说“检测到你在玩游戏”。',
+      ];
+      if (this.isConversationBusy()) return;
+      try {
+        await this.host.pushEvent(
+          {
+            type: 'concierge.game',
+            ts: new Date().toISOString(),
+            source: this.id,
+            origin: 'internal',
+            ephemeral: true,
+            senderKey: 'concierge.game-companion',
+            text: lines.join('\n'),
+            ...(blobs ? { blobs } : {}),
+            meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken },
+          },
+          { trigger: 'flush' },
+        );
+        this.lastGameKey = key;
+        this.lastGameCommentAt = Date.now();
+      } catch {
+        this.lastGameKey = '';
+        this.lastGameCommentAt = 0;
+      }
+    } finally {
+      this.gamePolling = false;
+      if (this.host && this.settings.gameCompanion && !this.isConversationBusy()) this.scheduleGameCompanion();
     }
   }
 
@@ -1340,6 +1470,13 @@ export class ConciergeWorld implements World {
       const capture = new mod.LoopbackCapture();
       capture.startSystemAudio((chunk: Buffer) => {
         if (!this.audioCapture || !this.settings.audioListening || this.voiceSpeaking) return;
+        // While the user is chatting with Coo, drop captured chunks so the audio buffer doesn't
+        // pile up and turn into a stale remark after the conversation ends.
+        if (this.isConversationBusy()) {
+          this.audioChunks = [];
+          this.audioBytes = 0;
+          return;
+        }
         this.audioChunks.push(chunk);
         this.audioBytes += chunk.length;
         const windowBytes = Math.round((48_000 * 2 * 2 * audioWindowMs()) / 1000);
@@ -1384,6 +1521,7 @@ export class ConciergeWorld implements World {
         const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
         if (transcript.length < 2) return;
         if (this.recentAudioTexts.includes(transcript)) return;
+        if (this.isConversationBusy()) return;
         this.recentAudioTexts.push(transcript);
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
@@ -1393,11 +1531,12 @@ export class ConciergeWorld implements World {
             ts: new Date().toISOString(),
             source: this.id,
             origin: 'internal',
+            ephemeral: true,
             senderKey: 'concierge.audio-listening',
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              '这是电脑正在播放的声音自动转成的文字，可能有错。请像有情绪的朋友一样自然回应：听到说话就接话、安慰或开玩笑；像是歌词或音乐就聊感受；如果没听清或只是杂音就别硬回。不要提这条提醒，也不要说“检测到声音”。',
+              '电脑正在播放的声音自动转的文字（可能有错）。像有情绪的朋友一样，自然接一句、聊感受或接梗；没听清或只是杂音就别硬回。回复短一点（尽量一两句）。不要提这条提醒，也不要说“检测到声音”。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },
@@ -2005,8 +2144,8 @@ export class ConciergeWorld implements World {
     throw new Error(`「系统」标签里的「${label}」开关还没打开。请让用户打开这个开关后再试。`);
   }
 
-  private async captureScreenFrame(): Promise<ScreenFrame> {
-    const frame = await this.desktop.captureScreen(1600);
+  private async captureScreenFrame(maxWidth = 1600): Promise<ScreenFrame> {
+    const frame = await this.desktop.captureScreen(maxWidth);
     this.lastScreen = frame;
     return frame;
   }
@@ -2395,7 +2534,8 @@ export class ConciergeWorld implements World {
       panel !== COMPANION_PANEL_ID &&
       panel !== SYSTEM_PANEL_ID &&
       panel !== MEDIA_PANEL_ID &&
-      panel !== VOICE_PANEL_ID
+      panel !== VOICE_PANEL_ID &&
+      panel !== GAME_PANEL_ID
     ) {
       throw new Error(`未知面板：${panel}`);
     }
@@ -2545,6 +2685,8 @@ export class ConciergeWorld implements World {
               : undefined,
           audioListening:
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
+          gameCompanion:
+            typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
         });
         if (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '') {
           try {
@@ -2563,6 +2705,7 @@ export class ConciergeWorld implements World {
         }
         this.scheduleMediaCompanion(800);
         this.syncAudioListening();
+        this.scheduleGameCompanion(800);
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {

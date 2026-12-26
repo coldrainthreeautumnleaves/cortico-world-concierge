@@ -13,6 +13,7 @@ import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../sr
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
+import { isGameForeground } from '../src/game.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -63,7 +64,7 @@ describe('Concierge World', () => {
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media', 'voice']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media', 'voice', 'game']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -636,6 +637,7 @@ describe('Concierge World', () => {
     expect(state.settings.mediaEnabled).toBe(true);
     expect(state.settings.mediaCompanion).toBe(true);
     expect(state.settings.audioListening).toBe(false);
+    expect(state.settings.gameCompanion).toBe(true);
   });
 
   it('视频与弹幕：解析 B 站链接、抽弹幕、搜索标题（离线桩）', async () => {
@@ -723,7 +725,7 @@ describe('Concierge World', () => {
     await (world as unknown as { pollMediaCompanion: () => Promise<void> }).pollMediaCompanion();
     const event = host.events.find((entry) => entry.type === 'concierge.media');
     expect(event).toBeTruthy();
-    expect(event?.text).toContain('已附上当前屏幕截图');
+    expect(event?.text).toContain('已附当前屏幕截图');
     expect(event?.text).toContain('抖音-记录美好生活');
     expect(event?.text).not.toContain('歌词来源');
     expect(event?.blobs).toHaveLength(1);
@@ -789,6 +791,15 @@ describe('Concierge World', () => {
     expect(out).toContain('标题结构');
     expect(out).toContain('TODO');
     expect(out).toContain('代码围栏数量是奇数');
+  });
+
+  it('游戏陪伴：全屏 D3D 或未知全屏程序判定为游戏，浏览器/桌面不算', () => {
+    const base = { active: true, process: '', title: '', fullscreen: false, state: 0, width: 0, height: 0 };
+    expect(isGameForeground({ ...base, process: 'eldenring', state: 3 })).toBe(true);
+    expect(isGameForeground({ ...base, process: 'eldenring', fullscreen: true })).toBe(true);
+    expect(isGameForeground({ ...base, process: 'chrome', fullscreen: true })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'explorer', state: 3 })).toBe(false);
+    expect(isGameForeground({ ...base, active: false })).toBe(false);
   });
 
   it('向量检索（可选）：测试连接、建向量索引，并能语义补到关键词没命中的资料', async () => {
