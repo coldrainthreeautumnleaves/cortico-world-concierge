@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-concierge",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "type": "module",
   "description": "Concierge: a growing toolbox for the Coopanion desktop pet. First module: local memory and knowledge base — one shared memory, one knowledge base, keyword search, stored only on this computer.",
   "license": "MIT",
@@ -66,6 +66,7 @@
   },
   "dependencies": {
     "loopback-capture": "^3.0.2",
-    "node-edge-tts": "^1.2.12"
+    "node-edge-tts": "^1.2.12",
+    "shazamio-core": "^1.3.1"
   }
 }

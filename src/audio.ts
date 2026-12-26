@@ -54,6 +54,45 @@ export function pcmToWav16kMono(chunks: Buffer[]): Buffer {
   return encodeWavPcm16(samples, 16_000);
 }
 
+/** 录一小段电脑正在播放的声音（默认 8 秒）→ 16k 单声道 WAV，用于听歌识曲。 */
+export function captureLoopbackWav16k(durationMs = 8_000): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let capture: LoopbackHandle;
+    try {
+      capture = new (loadLoopbackCapture().LoopbackCapture)();
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try {
+        capture.stop();
+      } catch {
+        // The capture can already be closed after a device change.
+      }
+      try {
+        resolve(pcmToWav16kMono(chunks));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    timer = setTimeout(finish, Math.max(1_000, Math.min(20_000, durationMs)));
+    try {
+      capture.startSystemAudio((chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+    } catch (error) {
+      settled = true;
+      if (timer) clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
 export function encodeWavPcm16(samples: Int16Array, sampleRate: number): Buffer {
   const dataBytes = samples.length * 2;
   const buffer = Buffer.alloc(44 + dataBytes);

@@ -79,12 +79,14 @@ import { cleanSpeechText, speakText } from './tts.ts';
 import { reviewDocument, reviewMedia } from './review.ts';
 import { isGameForeground, readForegroundState, type ForegroundState } from './game.ts';
 import {
+  captureLoopbackWav16k,
   loadLoopbackCapture,
   pcmEnergy,
   pcmToWav16kMono,
   transcribeWav,
   type LoopbackHandle,
 } from './audio.ts';
+import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -267,7 +269,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_media',
     description:
-      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐或视频）、播到第几秒。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。',
+      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐或视频）、播到第几秒，也可以直接听系统声音识别正在放的歌（Shazam 音频指纹，不依赖播放器标题）。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它；媒体标题只是抖音/直播站点名、用户问真实歌名时用 recognize。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。',
     tags: ['read'],
     parameters: {
       type: 'object',
@@ -275,8 +277,8 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
       properties: {
         action: {
           type: 'string',
-          enum: ['now_playing', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku', 'subtitles', 'live_danmaku'],
-          description: 'now_playing=当前播放和歌词进度；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕；subtitles=读B站视频字幕；live_danmaku=读B站直播间弹幕',
+          enum: ['now_playing', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku', 'subtitles', 'live_danmaku', 'recognize'],
+          description: 'now_playing=当前播放和歌词进度；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕；subtitles=读B站视频字幕；live_danmaku=读B站直播间弹幕；recognize=听系统声音识曲（Shazam，不依赖媒体标题，约 8 秒）',
         },
         query: { type: 'string', description: '歌名、歌手、视频关键词或歌词片段；lyrics 不填时取当前正在播放歌曲的歌词' },
         url: { type: 'string', description: '网易云音乐、QQ 音乐、B站视频链接 / BV 号、B站直播间链接或房间号（parse / lyrics / danmaku / subtitles / live_danmaku 时用）' },
@@ -423,6 +425,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
+  private lastRecognizeKey = '';
+  private lastRecognizeAt = 0;
+  private lastRecognizedSong: RecognizedSong | null = null;
   private audioCapture: LoopbackHandle | null = null;
   private audioChunks: Buffer[] = [];
   private audioBytes = 0;
@@ -951,6 +956,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /** 录 8 秒电脑正在播放的声音，用 Shazam 音频指纹识别真实歌名（不依赖播放器标题）。 */
+  private async recognizeSongFromAudio(durationMs = 8_000): Promise<RecognizedSong | null> {
+    if (process.platform !== 'win32') return null;
+    try {
+      const wav = await captureLoopbackWav16k(durationMs);
+      return await recognizeSongFromWav(wav);
+    } catch {
+      return null;
+    }
+  }
+
   private formatLyricResult(song: SongInfo, lyric: LyricData | null, now?: NowPlaying): string {
     if (!lyric || !lyric.plain.trim()) throw new Error('这首歌暂时没有歌词。');
     const lines = [`歌曲：${formatSong(song)}`];
@@ -962,6 +978,34 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     lines.push('', clip(lyric.plain, 12_000));
     if (lyric.translation.trim()) {
       lines.push('', '翻译：', clip(lyric.translation, 6000));
+    }
+    return lines.join('\n');
+  }
+
+  private async mediaRecognizeSong(): Promise<string> {
+    const found = await this.recognizeSongFromAudio();
+    if (!found) {
+      return '没听出来。现在可能是说话、环境声，或者这首歌不在识曲库里；等音乐响一点再让我听一次也可以。';
+    }
+    const lines = [`听歌识曲（Shazam 音频指纹）：《${found.title}》${found.artist ? ` — ${found.artist}` : ''}`];
+    try {
+      const lyric = await findLyrics([found.title, found.artist].filter(Boolean).join(' '));
+      if (lyric?.lyric?.plain?.trim()) {
+        lines.push('', '歌词：', clip(lyric.lyric.plain.replace(/\s+/g, ' '), 900));
+      }
+    } catch {
+      // Lyrics are optional; the recognized title alone is useful.
+    }
+    try {
+      const now = await readNowPlaying();
+      if (now?.title) {
+        lines.push(
+          '',
+          `（媒体会话标题：${now.title}${now.artist ? ` — ${now.artist}` : ''}；媒体标题可能是直播/视频名，不一定是歌名。）`,
+        );
+      }
+    } catch {
+      // The media session is advisory only.
     }
     return lines.join('\n');
   }
@@ -980,7 +1024,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     ];
     if (includeLyric) {
       if (!this.nowPlayingLooksLikeSong(now)) {
-        lines.push('这看起来是视频或页面（没有可匹配的歌手），没有对应歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。');
+        lines.push(
+          '这看起来是视频或页面（没有可匹配的歌手），没有对应歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。如果用户问正在放什么歌，可以用 action=recognize 直接听系统声音识曲（Shazam）。',
+        );
       } else {
         const found = await this.findNowPlayingLyrics(now);
         if (found?.lyric) {
@@ -1046,6 +1092,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         switch (action) {
           case 'now_playing':
             return this.mediaNowPlaying(true);
+          case 'recognize':
+            return this.mediaRecognizeSong();
           case 'search_music': {
             const query = typeof arg.query === 'string' ? arg.query.trim() : '';
             if (!query) throw new Error('要搜什么歌？给我歌名或歌手。');
@@ -1264,19 +1312,50 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
+      let recognizedSong: RecognizedSong | null = null;
+      if (!looksLikeSong) {
+        const sameRecognizeKey = this.lastRecognizeKey === key;
+        const recognizeStale = Date.now() - this.lastRecognizeAt >= 180_000;
+        if (sameRecognizeKey && this.lastRecognizedSong && !recognizeStale) {
+          recognizedSong = this.lastRecognizedSong;
+        } else if (!sameRecognizeKey || recognizeStale) {
+          // 播放器标题不是歌名（直播、抖音页面等）：听一段系统声音，用 Shazam 指纹识别真实歌名。
+          this.lastRecognizeKey = key;
+          this.lastRecognizeAt = Date.now();
+          if (this.isConversationBusy()) return;
+          const found = await this.recognizeSongFromAudio();
+          if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return;
+          if (this.isConversationBusy()) return;
+          this.lastRecognizedSong = found;
+          recognizedSong = found;
+        } else {
+          recognizedSong = this.lastRecognizedSong;
+        }
+      } else {
+        this.lastRecognizeKey = key;
+        this.lastRecognizedSong = null;
+      }
+      const songLike = looksLikeSong || Boolean(recognizedSong);
+      const effectiveNow: NowPlaying = recognizedSong
+        ? { ...now, title: recognizedSong.title, artist: recognizedSong.artist, album: '', positionSeconds: 0 }
+        : now;
       let lyricBlock = '';
       let foundLyric = false;
-      if (looksLikeSong) {
-        const found = await this.findNowPlayingLyrics(now);
+      if (songLike) {
+        const found = await this.findNowPlayingLyrics(effectiveNow);
         if (found?.lyric) {
           foundLyric = true;
-          const at = currentLyricAt(found.lyric.raw, now.positionSeconds);
-          lyricBlock = at
-            ? `歌词来源：${formatSong(found.song)}\n当前歌词：${at.current || '（间奏）'}${at.next ? `\n下一句：${at.next}` : ''}`
-            : `找到了这首歌的歌词（暂时没有时间轴）。`;
+          if (recognizedSong) {
+            lyricBlock = `歌词来源：${formatSong(found.song)}\n歌词节选：${clip(found.lyric.plain.replace(/\s+/g, ' '), 500)}`;
+          } else {
+            const at = currentLyricAt(found.lyric.raw, now.positionSeconds);
+            lyricBlock = at
+              ? `歌词来源：${formatSong(found.song)}\n当前歌词：${at.current || '（间奏）'}${at.next ? `\n下一句：${at.next}` : ''}`
+              : `找到了这首歌的歌词（暂时没有时间轴）。`;
+          }
         }
       }
-      const videoLike = !looksLikeSong || !foundLyric;
+      const videoLike = !songLike || !foundLyric;
       let videoBlobs: BlobInput[] | undefined;
       let screenshotTaken = false;
       if (videoLike && this.settings.companionScreen) {
@@ -1299,10 +1378,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         ? screenshotTaken
           ? '已附当前屏幕截图。别思考、别分析：在同一条回复里先用 pet_say 说一两句（像坐旁边一起看的朋友一样，看画面、字幕、弹幕自然接话，好看就夸、不对味就吐槽，也可以科普、开玩笑或聊剧情；别编造截图里没有的），紧接着调用 end_turn 收尾。开头用贴合语气的【happy】/【surprised】等表情，不要写【thinking】或分析过程。'
           : '没附上可用截图，别假装看见；别思考、别分析：在同一条回复里先用 pet_say 说一两句（轻轻问一句在看什么或聊视频本身），再紧接 end_turn 收尾。开头别用【thinking】。'
-        : '别思考、别分析：在同一条回复里先用 pet_say 说一两句（像有情绪的朋友一样，听到这句歌词自然接话——好听就夸、不对味就吐槽，也可以接歌词、讲点歌曲/歌手科普或开玩笑），再紧接 end_turn 收尾。开头用【happy】等自然表情，不要写【thinking】或分析过程。';
+        : recognizedSong
+          ? '别思考、别分析：在同一条回复里先用 pet_say 说一两句（这是从电脑正在播放的声音里识曲听到的歌，媒体会话标题可能不是歌名；像有情绪的朋友一样聊聊这首歌/歌手/歌词，可以夸、吐槽、科普或问用户是不是在听这首），再紧接 end_turn 收尾。开头用【happy】等自然表情，不要写【thinking】或分析过程。'
+          : '别思考、别分析：在同一条回复里先用 pet_say 说一两句（像有情绪的朋友一样，听到这句歌词自然接话——好听就夸、不对味就吐槽，也可以接歌词、讲点歌曲/歌手科普或开玩笑），再紧接 end_turn 收尾。开头用【happy】等自然表情，不要写【thinking】或分析过程。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
+        recognizedSong
+          ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
+          : '',
         `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
         lyricBlock,
         prompt,
@@ -1326,6 +1410,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               album: now.album,
               positionSeconds: now.positionSeconds,
               screenshot: screenshotTaken,
+              ...(recognizedSong
+                ? { recognized: { title: recognizedSong.title, artist: recognizedSong.artist, provider: recognizedSong.provider } }
+                : {}),
             },
           },
           { trigger: 'flush' },

@@ -14,6 +14,7 @@ import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src
 import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
+import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -753,6 +754,40 @@ describe('Concierge World', () => {
     expect(videos[0]).toMatchObject({ bvid: 'BV1GJ411x7h7', title: '【官方 MV】测试' });
   });
 
+  it('听歌识曲：解析 Shazam 结果，用音频指纹请求识别接口', async () => {
+    expect(
+      parseShazamResponse({
+        matches: [{ id: '1' }],
+        track: { title: '给你一瓶魔法药水', subtitle: '告五人', url: 'https://www.shazam.com/track/1' },
+      }),
+    ).toEqual({
+      title: '给你一瓶魔法药水',
+      artist: '告五人',
+      provider: 'shazam',
+      url: 'https://www.shazam.com/track/1',
+    });
+    expect(parseShazamResponse({ matches: [] })).toBeNull();
+    expect(parseShazamResponse({ matches: [{}], track: { title: '   ' } })).toBeNull();
+    let requestedUrl = '';
+    let requestedInit: RequestInit | undefined;
+    const stub = (async (url: string | URL | Request, init?: RequestInit) => {
+      requestedUrl = String(url);
+      requestedInit = init;
+      return new Response(
+        JSON.stringify({
+          matches: [{ id: '1' }],
+          track: { title: '给你一瓶魔法药水', subtitle: '告五人' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const result = await recognizeSignature('sig://abc', 9000, stub);
+    expect(requestedUrl).toContain('amp.shazam.com/discovery/v5/zh-CN/CN');
+    const body = JSON.parse(String(requestedInit?.body));
+    expect(body.signature).toEqual({ uri: 'sig://abc', samplems: 9000 });
+    expect(result).toMatchObject({ title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' });
+  });
+
   it('陪听陪看：视频事件会附带当前屏幕截图，不再只靠媒体标题', async () => {
     const world = makeWorld();
     const host = new FakeHost();
@@ -778,6 +813,7 @@ describe('Concierge World', () => {
       originX: 0,
       originY: 0,
     });
+    (world as unknown as { recognizeSongFromAudio: () => Promise<unknown> }).recognizeSongFromAudio = async () => null;
     await world.start(host);
     await invoke(world, 'saveSettings', { mediaCompanion: true });
     await (world as unknown as { pollMediaCompanion: () => Promise<void> }).pollMediaCompanion();
