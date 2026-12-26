@@ -99,11 +99,11 @@ const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
-const MEDIA_POLL_INTERVAL_MS = 4_000;
+const MEDIA_POLL_INTERVAL_MS = 2_000;
 const MEDIA_VIDEO_REPEAT_MS = 10_000;
-const AUDIO_WINDOW_MS = 6_000;
-const GAME_POLL_INTERVAL_MS = 10_000;
-const GAME_REPEAT_MS = 15_000;
+const AUDIO_WINDOW_MS = 3_000;
+const GAME_POLL_INTERVAL_MS = 5_000;
+const GAME_REPEAT_MS = 8_000;
 const execFileAsync = promisify(execFile);
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -570,9 +570,9 @@ export class ConciergeWorld implements World {
     }
     this.scheduleAutoIndex();
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
-    this.scheduleMediaCompanion(2000);
+    this.scheduleMediaCompanion(500);
     this.syncAudioListening();
-    this.scheduleGameCompanion(3000);
+    this.scheduleGameCompanion(500);
   }
 
   async stop(): Promise<void> {
@@ -607,8 +607,8 @@ export class ConciergeWorld implements World {
       this.clearMediaTimer();
       this.clearGameTimer();
     } else {
-      if (this.settings.mediaEnabled && this.settings.mediaCompanion) this.scheduleMediaCompanion(1200);
-      if (this.settings.gameCompanion) this.scheduleGameCompanion(1200);
+      if (this.settings.mediaEnabled && this.settings.mediaCompanion) this.scheduleMediaCompanion(250);
+      if (this.settings.gameCompanion) this.scheduleGameCompanion(250);
     }
     if (phase.state === 'delivering' && phase.round === undefined) {
       this.scheduleTurnRecall();
