@@ -115,13 +115,14 @@ export function encodeWavPcm16(samples: Int16Array, sampleRate: number): Buffer 
 
 export async function transcribeWav(
   wav: Buffer,
-  config: { url: string; model: string; key: string },
+  config: { url: string; model: string; key: string; language?: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
   if (!config.url || !config.model || !config.key) throw new Error('语音转文字接口还没配置好。');
   const form = new FormData();
   form.append('file', new Blob([wav], { type: 'audio/wav' }), 'hearing.wav');
   form.append('model', config.model);
+  if (config.language) form.append('language', config.language);
   const response = await fetchImpl(config.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.key}` },

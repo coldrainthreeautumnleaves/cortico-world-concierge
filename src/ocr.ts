@@ -24,6 +24,22 @@ export interface OcrResult {
   lines: OcrLine[];
 }
 
+const DANMAKU_UI_WORDS =
+  /^(搜索|搜索你感兴趣的内容|通知|消息|投稿|关注|朋友|我的|直播|小游戏|精选|推荐|壁纸|充值|充钻石|标准模式|任务管理|对话轨迹统计|编辑|发送|表情|礼物|分享|收藏|评论|点赞|设置|系统|文件|查看|复制|保存|取消|确定|返回|首页)$/;
+
+/** 从整屏 OCR 行里挑出像直播右侧聊天/视频飘屏弹幕的候选（不保证准确，Coo 还要自己筛）。 */
+export function likelyDanmakuLine(line: OcrLine): boolean {
+  const text = line.text.trim();
+  const length = Array.from(text).length;
+  if (length < 2 || length > 50) return false;
+  if (!/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return false;
+  if (DANMAKU_UI_WORDS.test(text)) return false;
+  // 直播右侧聊天/弹幕区：靠右的一段；视频飘屏弹幕：上/中部的短句（下方字幕不算）。
+  const rightChat = line.x >= 600 && line.y >= 80 && line.width <= 520;
+  const floating = line.y >= 40 && line.y <= 650 && line.x >= 70 && line.x <= 900 && length <= 32;
+  return rightChat || floating;
+}
+
 interface RawOcrLine {
   text?: unknown;
   x?: unknown;

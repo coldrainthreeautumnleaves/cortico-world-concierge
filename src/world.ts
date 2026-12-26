@@ -88,7 +88,7 @@ import {
 } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 import { webSearch } from './web-search.ts';
-import { formatOcrForPrompt, ocrImageBytes } from './ocr.ts';
+import { formatOcrForPrompt, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -110,12 +110,20 @@ const MEDIA_POLL_INTERVAL_MS = 800;
 const MEDIA_VIDEO_REPEAT_MS = 30_000;
 /** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
 const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
+/** 抖音直播/视频飘屏弹幕：在前台时约每 10 秒本地 OCR 一次，收集新出现的弹幕候选。 */
+const DANMAKU_POLL_INTERVAL_MS = 10_000;
+const DANMAKU_SEEN_TTL_MS = 45_000;
+const DANMAKU_PENDING_MAX = 12;
+const DANMAKU_PUSH_MAX = 6;
 /** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
-const AUDIO_WINDOW_MS = 3_000;
+const AUDIO_WINDOW_MS = 4_000;
 const AUDIO_MIN_CAPTURE_MS = 1_000;
-const AUDIO_SILENCE_GAP_MS = 350;
+const AUDIO_SILENCE_GAP_MS = 500;
 const AUDIO_SILENCE_CHUNK_ENERGY = 120;
 const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
+/** 冷却期间保留最近 2 秒作为前导，冷却一结束能接上正在说的句子；中间有 0.5 秒停顿就不带旧声音。 */
+const AUDIO_PREROLL_MS = 2_000;
+const AUDIO_PREROLL_SILENCE_MS = 500;
 const GAME_POLL_INTERVAL_MS = 5_000;
 const GAME_REPEAT_MS = 8_000;
 /** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
@@ -451,6 +459,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 音乐陪听：当前歌只自动开口一次，换歌才重新触发。 */
   private mediaTimer: ReturnType<typeof setTimeout> | null = null;
   private mediaPolling = false;
+  private danmakuTimer: ReturnType<typeof setTimeout> | null = null;
+  private danmakuPolling = false;
+  private danmakuPrimed = false;
+  private readonly danmakuSeen = new Map<string, number>();
+  private pendingDanmaku: Array<{ text: string; zone: string }> = [];
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
@@ -487,6 +500,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private audioBytes = 0;
   /** 当前缓冲末尾连续安静了多少字节（10ms 小块，用于在自然停顿处收句）。 */
   private audioSilenceBytes = 0;
+  private audioPrerollChunks: Buffer[] = [];
+  private audioPrerollBytes = 0;
+  private audioPrerollSilenceBytes = 0;
   private audioTask: Promise<void> | null = null;
   private recentAudioTexts: string[] = [];
   private voiceSpeaking = false;
@@ -505,7 +521,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastCompanionAt = 0;
   /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
   private companionPreparing = false;
-  private lastCompanionKind: 'audio' | 'media' | 'game' | '' = '';
+  private lastCompanionKind: 'audio' | 'media' | 'game' | 'danmaku' | '' = '';
   private gameActiveSeenAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
@@ -677,6 +693,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.scheduleAutoIndex();
     if (this.settings.autoMemory) this.scheduleAutoMemoryIdle();
     this.scheduleMediaCompanion(500);
+    this.scheduleDanmakuWatcher(3_000);
     this.syncAudioListening();
     this.syncMediaWatcher();
     this.scheduleGameCompanion(500);
@@ -686,6 +703,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.finishAutoMemoryTurn();
     this.clearAutoMemoryTimer();
     this.clearMediaTimer();
+    this.clearDanmakuTimer();
     this.stopAudioListening();
     this.clearGameTimer();
     stopNowPlayingWatch();
@@ -1402,6 +1420,148 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.mediaTimer = timer;
   }
 
+  private clearDanmakuTimer(): void {
+    if (this.danmakuTimer) {
+      clearTimeout(this.danmakuTimer);
+      this.danmakuTimer = null;
+    }
+  }
+
+  private scheduleDanmakuWatcher(delayMs = DANMAKU_POLL_INTERVAL_MS): void {
+    this.clearDanmakuTimer();
+    if (!this.host) return;
+    const timer = setTimeout(() => {
+      this.danmakuTimer = null;
+      void this.pollDanmakuWatcher().finally(() => {
+        if (this.host) this.scheduleDanmakuWatcher();
+      });
+    }, Math.max(1_000, delayMs));
+    timer.unref?.();
+    this.danmakuTimer = timer;
+  }
+
+  private resetDanmakuWatcherState(): void {
+    this.danmakuPrimed = false;
+    this.danmakuSeen.clear();
+    this.pendingDanmaku = [];
+  }
+
+  /**
+   * 自动挑弹幕：抖音/抖音网页在前台且陪看开着时，约每 10 秒截屏做一次本地 OCR，
+   * 把新出现的右侧直播聊天或上/中部飘屏弹幕收集起来；冷却到点就递给 Coo 自己挑着说。
+   */
+  private async pollDanmakuWatcher(): Promise<void> {
+    if (this.danmakuPolling) return;
+    if (
+      !this.host ||
+      !this.settings.companionScreen ||
+      !this.settings.mediaEnabled ||
+      !this.settings.mediaCompanion ||
+      this.isConversationBusy()
+    ) {
+      return;
+    }
+    let fg: ForegroundState | null = null;
+    try {
+      fg = await readForegroundState();
+    } catch {
+      return;
+    }
+    if (!fg || !fg.active) {
+      this.resetDanmakuWatcherState();
+      return;
+    }
+    const proc = fg.process.trim().toLowerCase();
+    const title = fg.title || '';
+    const isDouyin = proc === 'douyin' || proc.includes('douyin');
+    const isBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].some(
+      (name) => proc === name || proc.startsWith(`${name}.`) || proc.startsWith(name),
+    );
+    const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|直播|视频/i.test(title);
+    if (!isDouyin && !browserVideo) {
+      this.resetDanmakuWatcherState();
+      return;
+    }
+    this.danmakuPolling = true;
+    try {
+      const frame = await this.captureScreenFrame(1600);
+      let ocr;
+      try {
+        ocr = await ocrImageBytes(frame.bytes, 'jpg');
+      } catch {
+        return;
+      }
+      const now = Date.now();
+      for (const [key, at] of this.danmakuSeen) {
+        if (now - at > DANMAKU_SEEN_TTL_MS) this.danmakuSeen.delete(key);
+      }
+      const keyOf = (text: string) => text.replace(/\s+/g, '').toLowerCase();
+      const candidates = ocr.lines.filter(likelyDanmakuLine);
+      if (!this.danmakuPrimed) {
+        // 第一次扫描只建立当前屏幕的基线，避免把已有的界面字/视频标题当新弹幕。
+        for (const line of candidates) this.danmakuSeen.set(keyOf(line.text), now);
+        this.danmakuPrimed = true;
+        return;
+      }
+      for (const line of candidates) {
+        const key = keyOf(line.text);
+        if (this.danmakuSeen.has(key)) {
+          this.danmakuSeen.set(key, now);
+          continue;
+        }
+        this.danmakuSeen.set(key, now);
+        if (!this.pendingDanmaku.some((item) => keyOf(item.text) === key)) {
+          this.pendingDanmaku.push({
+            text: line.text,
+            zone: line.x >= 600 ? '偏右' : line.y <= 220 ? '上部' : '中部',
+          });
+        }
+      }
+      while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
+      if (this.pendingDanmaku.length === 0) return;
+      if (
+        this.isConversationBusy() ||
+        this.companionCooldownActive() ||
+        this.companionTurnGamePreferred() ||
+        !this.host ||
+        !this.settings.mediaCompanion
+      ) {
+        return;
+      }
+      const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
+      this.pendingDanmaku = [];
+      this.companionPreparing = true;
+      try {
+        await this.host.pushEvent(
+          {
+            type: 'concierge.danmaku',
+            ts: new Date().toISOString(),
+            source: this.id,
+            origin: 'internal',
+            ephemeral: true,
+            senderKey: 'concierge.danmaku-watch',
+            text: [
+              '【陪看 · 屏幕弹幕（OCR）】',
+              '刚刚屏幕上新出现的弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
+              ...picks.map((item) => `- ${item.text}（${item.zone}）`),
+              '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
+            ].join('\n'),
+            meta: { lines: picks.map((item) => item.text) },
+          },
+          { trigger: 'flush' },
+        );
+        this.lastCompanionAt = Date.now();
+        this.lastCompanionKind = 'danmaku';
+      } finally {
+        this.companionPreparing = false;
+      }
+    } catch {
+      // Screen/OCR failures are best-effort; the next poll will try again.
+    } finally {
+      this.danmakuPolling = false;
+    }
+  }
+
   /** 陪听陪看开着时用常驻 PowerShell 探测媒体会话，读取从约 1 秒降到几乎瞬时。 */
   private syncMediaWatcher(): void {
     const wanted = Boolean(this.host && this.settings.mediaEnabled && this.settings.mediaCompanion);
@@ -1911,7 +2071,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     );
   }
 
-  private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
+  private audioTranscribeConfig(): { url: string; model: string; key: string; language?: string } | null {
     const key = this.asrKey();
     if (!key) return null;
     let url = this.settings.asrUrl.trim();
@@ -1926,6 +2086,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       process.env.CONCIERGE_ASR_MODEL?.trim() ||
       this.settings.asrModel.trim() ||
       'Qwen/Qwen3-ASR-1.7B';
+    // 不强制语言：Qwen3-ASR 自动判断，全英文内容就按英文转写；中文时偶发的英文碎片在下面过滤。
     return { url, model, key };
   }
 
@@ -1946,12 +2107,22 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (!this.audioCapture || !this.settings.audioListening || this.voiceSpeaking) return;
         // While the user is chatting with Coo, drop captured chunks so the audio buffer doesn't
         // pile up and turn into a stale remark after the conversation ends.
-        if (this.isConversationBusy() || this.companionCooldownActive() || this.companionTurnGamePreferred()) {
+        if (this.isConversationBusy()) {
           this.audioChunks = [];
           this.audioBytes = 0;
           this.audioSilenceBytes = 0;
+          this.clearAudioPreroll();
           return;
         }
+        if (this.companionCooldownActive() || this.companionTurnGamePreferred()) {
+          // 冷却中不转写，但保留最近一小段连续声音作为前导，避免冷却一结束就从半句中间开始听。
+          this.audioChunks = [];
+          this.audioBytes = 0;
+          this.audioSilenceBytes = 0;
+          this.pushAudioPreroll(chunk);
+          return;
+        }
+        if (this.audioChunks.length === 0 && this.audioPrerollChunks.length > 0) this.takeAudioPreroll();
         this.audioChunks.push(chunk);
         this.audioBytes += chunk.length;
         if (pcmEnergy([chunk]) < AUDIO_SILENCE_CHUNK_ENERGY) this.audioSilenceBytes += chunk.length;
@@ -1982,12 +2153,46 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  private clearAudioPreroll(): void {
+    this.audioPrerollChunks = [];
+    this.audioPrerollBytes = 0;
+    this.audioPrerollSilenceBytes = 0;
+  }
+
+  private pushAudioPreroll(chunk: Buffer): void {
+    this.audioPrerollChunks.push(chunk);
+    this.audioPrerollBytes += chunk.length;
+    if (pcmEnergy([chunk]) < AUDIO_SILENCE_CHUNK_ENERGY) this.audioPrerollSilenceBytes += chunk.length;
+    else this.audioPrerollSilenceBytes = 0;
+    const maxBytes = Math.round(AUDIO_BYTES_PER_MS * AUDIO_PREROLL_MS);
+    while (this.audioPrerollBytes > maxBytes && this.audioPrerollChunks.length > 1) {
+      const dropped = this.audioPrerollChunks.shift()!;
+      this.audioPrerollBytes -= dropped.length;
+    }
+    if (this.audioPrerollSilenceBytes > this.audioPrerollBytes) {
+      this.audioPrerollSilenceBytes = this.audioPrerollBytes;
+    }
+    if (this.audioPrerollSilenceBytes >= AUDIO_BYTES_PER_MS * AUDIO_PREROLL_SILENCE_MS) {
+      this.clearAudioPreroll();
+    }
+  }
+
+  private takeAudioPreroll(): void {
+    this.audioChunks = this.audioPrerollChunks;
+    this.audioBytes = this.audioPrerollBytes;
+    this.audioSilenceBytes = this.audioPrerollSilenceBytes;
+    this.audioPrerollChunks = [];
+    this.audioPrerollBytes = 0;
+    this.audioPrerollSilenceBytes = 0;
+  }
+
   private stopAudioListening(): void {
     const capture = this.audioCapture;
     this.audioCapture = null;
     this.audioChunks = [];
     this.audioBytes = 0;
     this.audioSilenceBytes = 0;
+    this.clearAudioPreroll();
     if (!capture) return;
     try {
       capture.stop();
@@ -2002,9 +2207,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (this.companionCooldownActive() || this.companionTurnGamePreferred()) return;
     const config = this.audioTranscribeConfig();
     const chunks = this.audioChunks;
-    this.audioChunks = [];
-    this.audioBytes = 0;
-    this.audioSilenceBytes = 0;
+        this.audioChunks = [];
+        this.audioBytes = 0;
+        this.audioSilenceBytes = 0;
+        this.clearAudioPreroll();
     if (!config || chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     const wav = pcmToWav16kMono(chunks);
     this.companionPreparing = true;
@@ -2017,7 +2223,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       );
       for (const model of models) {
         try {
-          transcript = (await transcribeWav(wav, { ...config, model })).replace(/\s+/g, ' ').trim();
+          const callConfig = model.includes('Qwen3-ASR')
+            ? { ...config, model }
+            : { ...config, model, language: undefined };
+          transcript = (await transcribeWav(wav, callConfig)).replace(/\s+/g, ' ').trim();
           break;
         } catch (error) {
           transcribeError = error;
@@ -2029,7 +2238,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       // 既会让 Coo 每次只能沉默，也会白白消耗 20 秒冷却。
       const spoken = transcript.replace(/[\p{Extended_Pictographic}\s.,，。!?！？、~～…'"“”‘’()（）:：;；-]/gu, '');
       if (spoken.length < 2) return;
-      if (!/[\u4e00-\u9fff]/.test(spoken) && /^(yes|yeah|no|oh|ah|uh|ok|okay|hmm|hey|wow|ha|haha)$/i.test(spoken)) return;
+      const hasCjk = /[\u3400-\u9fff]/.test(transcript);
+      const englishOnly = !hasCjk && /[A-Za-z]/.test(transcript);
+      if (englishOnly) {
+        const words = transcript.replace(/[^A-Za-z'\s]/g, ' ').split(/\s+/).filter(Boolean);
+        const alpha = transcript.replace(/[^A-Za-z]/g, '');
+        if (/^(yes|yeah|no|oh|ah|uh|ok|okay|hmm|hey|wow|ha|haha|teda|tada)$/i.test(alpha)) return;
+        if (words.every((word) => /^(yes|yeah|no|oh|ah|uh|ok|okay|hmm|hey|wow|ha|haha|la|da|teda|tada)$/i.test(word))) return;
+        // 只有一个孤立的短英文词通常是糊声误识（如 teda / Everyone / You）；完整的英文句子才按英文处理。
+        if (words.length <= 1 && alpha.length <= 8) return;
+      }
       if (this.recentAudioTexts.includes(transcript)) return;
         if (this.isConversationBusy()) return;
         this.recentAudioTexts.push(transcript);
@@ -2047,9 +2265,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
               ...this.heardMediaContextLines(),
+              ...(englishOnly
+                ? ['这条听声是全英文内容：按英文理解，直接用简短、自然的英文接一句，不要翻译成中文复述，也别当噪音跳过。']
+                : []),
               '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；但如果字面清楚、只是不认识其中的地名或人名，别说“没听清/没听出来”，直接说不认识这个名字、照常接大意就好；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
-            meta: { transcript: clip(transcript, 200) },
+            meta: { transcript: clip(transcript, 200), ...(englishOnly ? { english: true } : {}) },
           },
           { trigger: 'flush' },
         );

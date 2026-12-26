@@ -16,7 +16,7 @@ import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
-import { cleanOcrText, formatOcrForPrompt } from '../src/ocr.ts';
+import { cleanOcrText, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -1183,6 +1183,13 @@ describe('Concierge World', () => {
     });
     expect(formatted).toContain('主播好厉害（偏右中部）');
     expect(formatted).toContain('这是弹幕（居中上部）');
+
+    // 自动挑弹幕候选：右侧聊天/上方飘屏保留，底部字幕/常见界面词/过长句子过滤掉。
+    expect(likelyDanmakuLine({ text: '主播好厉害', x: 800, y: 400, width: 150, height: 25 })).toBe(true);
+    expect(likelyDanmakuLine({ text: '这歌声好轻啊，就像是要飘起来一样', x: 100, y: 150, width: 300, height: 25 })).toBe(true);
+    expect(likelyDanmakuLine({ text: '精选', x: 100, y: 150, width: 60, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '底部的视频字幕', x: 300, y: 900, width: 300, height: 30 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
