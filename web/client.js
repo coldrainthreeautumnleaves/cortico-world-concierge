@@ -148,6 +148,18 @@ const ZH = {
   mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。看视频/直播时**以听系统声音为主**：画面截图只在换新内容时马上看一次，同一段内容约每 2 分钟才再看一次；音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动陪聊（看/听/游戏）共用 20 秒冷却，说完一句不会马上又说；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: '真正听这台电脑当前播放的声音：约每 2 秒把非静音片段转成文字交给 Coo 陪听，静音不转写、中间不存盘。自动搭话和陪看共用 20 秒冷却，不会一直说。默认关；要用时打开。',
+  asrTitle: '听声转写（语音识别）',
+  asrDesc: '付费的 Qwen3-ASR-1.7B 更快、歌词更准；接口地址和模型留空时用默认（https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B），想用免费的或别的模型可直接改。密钥只保存在这台电脑上；留空时沿用「索引设置」里的密钥。',
+  asrUrlLabel: '接口地址',
+  asrUrlPlaceholder: '留空默认：https://api.siliconflow.cn/v1/audio/transcriptions',
+  asrModelLabel: '模型',
+  asrModelPlaceholder: '留空默认：Qwen/Qwen3-ASR-1.7B（免费可填 FunAudioLLM/SenseVoiceSmall）',
+  asrKeyLabel: '密钥',
+  asrKeyPlaceholder: 'API Key（需要时自己填）',
+  asrKeyFallback: '已沿用索引设置的密钥（要换就填新的）',
+  asrKeySaved: '已保存（留空不改）',
+  asrSave: '保存听声设置',
+  asrSaved: '听声转写设置已保存。',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -330,6 +342,18 @@ const EN = {
   mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. Video/live companionship is **sound-first**: a screenshot is taken right away for new content, then at most about every 2 minutes for the same content; music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All ambient companion chat (watch/listen/game) shares a 20-second cooldown so Coo does not talk nonstop; it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: 'Actually listen to this computer\'s sound: every ~2 seconds a non-silent slice is transcribed and handed to Coo. Silence is skipped and audio isn\'t saved to disk. Ambient chat shares a 20-second cooldown with video companion comments so Coo does not talk nonstop. Off by default.',
+  asrTitle: 'Hearing transcription (speech recognition)',
+  asrDesc: 'Paid Qwen3-ASR-1.7B is faster and more accurate on lyrics. Leave endpoint/model blank for the defaults (https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B), or enter your own — e.g. the free FunAudioLLM/SenseVoiceSmall. The key stays on this computer; if blank, the key from Index settings is reused.',
+  asrUrlLabel: 'Endpoint',
+  asrUrlPlaceholder: 'Default: https://api.siliconflow.cn/v1/audio/transcriptions',
+  asrModelLabel: 'Model',
+  asrModelPlaceholder: 'Default: Qwen/Qwen3-ASR-1.7B (free: FunAudioLLM/SenseVoiceSmall)',
+  asrKeyLabel: 'Key',
+  asrKeyPlaceholder: 'API key (fill in if needed)',
+  asrKeyFallback: 'Using the key from Index settings (enter a new one to override)',
+  asrKeySaved: 'Saved (leave blank to keep)',
+  asrSave: 'Save hearing settings',
+  asrSaved: 'Hearing transcription settings saved.',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -1411,12 +1435,72 @@ function mountCompanion(ctx) {
     list.append(wrap);
   }
   card.append(head, list);
-  shell.append(hero, status, card);
+
+  const asrCard = node('section', 'concierge-card concierge-asr-card');
+  const asrHead = node('div', 'concierge-card-head');
+  const asrBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  asrBadge.append(makeIcon('note'));
+  const asrHeading = node('div', 'concierge-card-heading');
+  asrHeading.append(
+    node('h3', 'concierge-card-title', S.asrTitle),
+    node('p', 'concierge-card-desc', S.asrDesc),
+  );
+  asrHead.append(asrBadge, asrHeading);
+
+  const asrUrlInput = ui.input({ placeholder: S.asrUrlPlaceholder });
+  asrUrlInput.classList.add('concierge-embed-input');
+  asrUrlInput.setAttribute('aria-label', S.asrUrlLabel);
+  const asrModelInput = ui.input({ placeholder: S.asrModelPlaceholder });
+  asrModelInput.classList.add('concierge-embed-input');
+  asrModelInput.setAttribute('aria-label', S.asrModelLabel);
+  const asrKeyInput = ui.input({ type: 'password', placeholder: S.asrKeyPlaceholder });
+  asrKeyInput.classList.add('concierge-embed-input');
+  asrKeyInput.setAttribute('aria-label', S.asrKeyLabel);
+  const asrFields = node('div', 'concierge-embed-fields');
+  asrFields.append(
+    ui.field(S.asrUrlLabel, asrUrlInput),
+    ui.field(S.asrModelLabel, asrModelInput),
+    ui.field(S.asrKeyLabel, asrKeyInput),
+  );
+  const asrActions = ui.rowbar();
+  const asrSaveButton = ui.button(S.asrSave, {
+    size: 'sm',
+    variant: 'primary',
+    onClick: () => void saveAsr(),
+  });
+  asrActions.append(asrSaveButton);
+  asrCard.append(asrHead, asrFields, asrActions);
+  shell.append(hero, status, card, asrCard);
   root.append(shell);
 
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle('bad', Boolean(bad));
+  }
+
+  function syncAsrForm() {
+    asrUrlInput.value = state.settings?.asrUrl ?? '';
+    asrModelInput.value = state.settings?.asrModel ?? '';
+    asrKeyInput.value = '';
+    asrKeyInput.placeholder = state.settings?.asrHasOwnKey
+      ? S.asrKeySaved
+      : state.settings?.asrHasKey
+        ? S.asrKeyFallback
+        : S.asrKeyPlaceholder;
+  }
+
+  async function saveAsr() {
+    try {
+      state = await ctx.invoke('saveSettings', [{
+        asrUrl: asrUrlInput.value,
+        asrModel: asrModelInput.value,
+        asrKey: asrKeyInput.value,
+      }]);
+      syncAsrForm();
+      setStatus(S.asrSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
   }
 
   function renderSettings() {
@@ -1613,6 +1697,7 @@ function mountSystem(ctx) {
     try {
       state = await ctx.invoke('load');
       renderSwitch();
+      syncAsrForm();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }

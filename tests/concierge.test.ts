@@ -1096,6 +1096,53 @@ describe('Concierge World', () => {
     expect(verified).not.toContain('系统媒体会话信息已经停住没更新');
   });
 
+  it('听声转写设置：可单独填接口、模型和密钥；密钥留空时沿用索引设置密钥', async () => {
+    const secrets: Record<string, string> = { CONCIERGE_EMBEDDING_KEY: 'embedding-key' };
+    const ctx = fakeWorldContext(CONCIERGE, { scratchDir }) as unknown as {
+      secret: (name: string) => string;
+      storeSecret: (name: string, value: string) => void;
+    };
+    ctx.secret = (name) => secrets[name] ?? '';
+    ctx.storeSecret = (name, value) => {
+      secrets[name] = value;
+    };
+    const world = CONCIERGE.create(ctx as never) as ConciergeWorld;
+    await world.start(new FakeHost());
+    try {
+      const before = (world as unknown as {
+        audioTranscribeConfig: () => { url: string; model: string; key: string } | null;
+      }).audioTranscribeConfig();
+      expect(before).toEqual({
+        url: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+        model: 'Qwen/Qwen3-ASR-1.7B',
+        key: 'embedding-key',
+      });
+
+      let state: any = await invoke(world, 'saveSettings', {
+        asrUrl: 'https://api.example.com/v1/audio/transcriptions',
+        asrModel: 'FunAudioLLM/SenseVoiceSmall',
+        asrKey: 'own-asr-key',
+      });
+      expect(state.settings.asrUrl).toBe('https://api.example.com/v1/audio/transcriptions');
+      expect(state.settings.asrModel).toBe('FunAudioLLM/SenseVoiceSmall');
+      expect(state.settings.asrHasOwnKey).toBe(true);
+      const after = (world as unknown as {
+        audioTranscribeConfig: () => { url: string; model: string; key: string } | null;
+      }).audioTranscribeConfig();
+      expect(after).toEqual({
+        url: 'https://api.example.com/v1/audio/transcriptions',
+        model: 'FunAudioLLM/SenseVoiceSmall',
+        key: 'own-asr-key',
+      });
+      // Saving unrelated settings keeps the ASR settings intact.
+      state = await invoke(world, 'saveSettings', { mediaCompanion: true });
+      expect(state.settings.asrModel).toBe('FunAudioLLM/SenseVoiceSmall');
+      expect(secrets.CONCIERGE_ASR_KEY).toBe('own-asr-key');
+    } finally {
+      await world.stop();
+    }
+  });
+
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
     const silent = Buffer.alloc(48_000 * 2 * 2);
     expect(pcmEnergy([silent])).toBe(0);

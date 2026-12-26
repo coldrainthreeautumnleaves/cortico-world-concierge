@@ -99,6 +99,7 @@ const GAME_PANEL_ID = 'game';
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
+const ASR_KEY_NAME = 'CONCIERGE_ASR_KEY';
 const SEMANTIC_MIN = 0.25;
 const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
@@ -1880,14 +1881,20 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string } | null {
-    const key = this.embeddingKey();
+    const key = this.asrKey();
     if (!key) return null;
-    const baseUrl = this.settings.embeddingUrl.replace(/\/+$/, '');
-    const url = /\/embeddings$/.test(baseUrl)
-      ? baseUrl.replace(/\/embeddings$/, '/audio/transcriptions')
-      : 'https://api.siliconflow.cn/v1/audio/transcriptions';
+    let url = this.settings.asrUrl.trim();
+    if (!url) {
+      const baseUrl = this.settings.embeddingUrl.replace(/\/+$/, '');
+      url = /\/embeddings$/.test(baseUrl)
+        ? baseUrl.replace(/\/embeddings$/, '/audio/transcriptions')
+        : 'https://api.siliconflow.cn/v1/audio/transcriptions';
+    }
     // Qwen3-ASR 实测比 SenseVoiceSmall 更快、歌词/对话更准；可用环境变量换回或指定别的模型。
-    const model = process.env.CONCIERGE_ASR_MODEL?.trim() || 'Qwen/Qwen3-ASR-1.7B';
+    const model =
+      process.env.CONCIERGE_ASR_MODEL?.trim() ||
+      this.settings.asrModel.trim() ||
+      'Qwen/Qwen3-ASR-1.7B';
     return { url, model, key };
   }
 
@@ -2200,6 +2207,23 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       return this.opts.secret?.(EMBEDDING_KEY_NAME) ?? '';
     } catch {
       return '';
+    }
+  }
+
+  private asrKey(): string {
+    try {
+      const own = this.opts.secret?.(ASR_KEY_NAME) ?? '';
+      return own.trim() || this.embeddingKey();
+    } catch {
+      return this.embeddingKey();
+    }
+  }
+
+  private asrHasOwnKey(): boolean {
+    try {
+      return Boolean((this.opts.secret?.(ASR_KEY_NAME) ?? '').trim());
+    } catch {
+      return false;
     }
   }
 
@@ -2967,7 +2991,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         autoStatus: this.autoIndexStatus,
         autoError: this.autoIndexError,
       },
-      settings: { ...this.settings, embeddingHasKey: this.embeddingKey() !== '' },
+    settings: {
+      ...this.settings,
+      embeddingHasKey: this.embeddingKey() !== '',
+      asrHasKey: this.asrKey() !== '',
+      asrHasOwnKey: this.asrHasOwnKey(),
+    },
       embedding: this.vectorInfo(),
     };
   }
@@ -3167,6 +3196,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           embeddingEnabled,
           embeddingUrl,
           embeddingModel,
+          asrUrl: typeof arg.asrUrl === 'string' ? arg.asrUrl.trim() : undefined,
+          asrModel: typeof arg.asrModel === 'string' ? arg.asrModel.trim() : undefined,
           companionScreen:
             typeof arg.companionScreen === 'boolean' ? arg.companionScreen : undefined,
           companionMedia: typeof arg.companionMedia === 'boolean' ? arg.companionMedia : undefined,
@@ -3204,6 +3235,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             throw new Error(`embedding 密钥保存失败：${error instanceof Error ? error.message : String(error)}`);
           }
           this.settings = this.store.readSettings();
+        }
+        if (typeof arg.asrKey === 'string' && arg.asrKey.trim() !== '') {
+          try {
+            this.opts.storeSecret?.(ASR_KEY_NAME, arg.asrKey.trim());
+          } catch (error) {
+            throw new Error(`听声密钥保存失败：${error instanceof Error ? error.message : String(error)}`);
+          }
         }
         if (embeddingChanged) this.scheduleAutoIndex();
         if (!this.settings.autoMemory) {

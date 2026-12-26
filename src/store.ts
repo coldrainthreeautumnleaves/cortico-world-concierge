@@ -111,6 +111,10 @@ export interface ConciergeSettings {
   embeddingEnabled: boolean;
   embeddingUrl: string;
   embeddingModel: string;
+  /** 听声（系统环回）语音转写的接口；留空用 embedding 同源的 /audio/transcriptions 或默认硅基流动。 */
+  asrUrl: string;
+  /** 听声转写模型；留空默认 Qwen/Qwen3-ASR-1.7B（免费可用 FunAudioLLM/SenseVoiceSmall）。 */
+  asrModel: string;
   /** 陪看能力开关：看屏幕 / 看图片视频 / 查本地文件 / 操控鼠标键盘。 */
   companionScreen: boolean;
   companionMedia: boolean;
@@ -143,6 +147,8 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   embeddingEnabled: false,
   embeddingUrl: '',
   embeddingModel: '',
+  asrUrl: '',
+  asrModel: '',
   companionScreen: true,
   companionMedia: true,
   companionFiles: true,
@@ -447,6 +453,8 @@ export class ConciergeStore {
         embeddingEnabled: parsed.embeddingEnabled === true,
         embeddingUrl: typeof parsed.embeddingUrl === 'string' ? parsed.embeddingUrl.trim() : '',
         embeddingModel: typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
+        asrUrl: typeof parsed.asrUrl === 'string' ? parsed.asrUrl.trim() : '',
+        asrModel: typeof parsed.asrModel === 'string' ? parsed.asrModel.trim() : '',
         companionScreen: parsed.companionScreen !== false,
         companionMedia: parsed.companionMedia !== false,
         companionFiles: parsed.companionFiles !== false,
@@ -486,6 +494,8 @@ export class ConciergeStore {
       ...(typeof patch.embeddingEnabled === 'boolean' ? { embeddingEnabled: patch.embeddingEnabled } : {}),
       ...(typeof patch.embeddingUrl === 'string' ? { embeddingUrl: patch.embeddingUrl.trim() } : {}),
       ...(typeof patch.embeddingModel === 'string' ? { embeddingModel: patch.embeddingModel.trim() } : {}),
+      ...(typeof patch.asrUrl === 'string' ? { asrUrl: patch.asrUrl.trim() } : {}),
+      ...(typeof patch.asrModel === 'string' ? { asrModel: patch.asrModel.trim() } : {}),
       ...(typeof patch.companionScreen === 'boolean' ? { companionScreen: patch.companionScreen } : {}),
       ...(typeof patch.companionMedia === 'boolean' ? { companionMedia: patch.companionMedia } : {}),
       ...(typeof patch.companionFiles === 'boolean' ? { companionFiles: patch.companionFiles } : {}),
