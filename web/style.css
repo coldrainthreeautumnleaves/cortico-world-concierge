@@ -1515,6 +1515,10 @@ body:has(.concierge-panel) .pagetab.active {
   padding: 2px 9px;
 }
 
+.concierge-panel .concierge-knowledge-status {
+  color: color-mix(in srgb, var(--concierge-tone-2) 62%, var(--ink-soft, #5c5c60));
+}
+
 .concierge-panel .concierge-card {
   border-radius: 22px;
   background:

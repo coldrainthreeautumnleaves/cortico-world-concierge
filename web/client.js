@@ -25,8 +25,13 @@ const ZH = {
   autoMemoryDigesting: '自动记忆 · 整理中…',
   autoMemoryFailed: '自动记忆 · 上次整理失败',
   autoMemoryDone: '自动记忆 · 上次已整理',
+  autoMemoryArchived: '自动记忆 · 上次仅归档',
   autoMemoryNow: '立即整理',
   autoMemoryRunError: '自动整理失败：',
+  autoMemoryArchivedOnly: '已归档原文；模型判断这段对话没有值得长期保留的内容，没有写入记忆。',
+  autoMemorySaved: (title) => `已写入记忆：${title}；知识库已同步。`,
+  knowledgeSynced: (count, chars) =>
+    count > 0 ? `知识库已同步 · ${count} 条 · ${chars} 字` : '知识库 · 空',
   indexSettingsButton: '索引设置',
   autoRecall: '自动回忆',
   autoMemory: '自动记忆',
@@ -157,8 +162,13 @@ const EN = {
   autoMemoryDigesting: 'Auto memory · filing…',
   autoMemoryFailed: 'Auto memory · last run failed',
   autoMemoryDone: 'Auto memory · last run filed',
+  autoMemoryArchived: 'Auto memory · last run archived only',
   autoMemoryNow: 'File now',
   autoMemoryRunError: 'Auto memory failed: ',
+  autoMemoryArchivedOnly: 'Raw transcript archived; the model judged nothing worth keeping long-term, so nothing was written to memory.',
+  autoMemorySaved: (title) => `Saved to memory: ${title}; knowledge base synced.`,
+  knowledgeSynced: (count, chars) =>
+    count > 0 ? `Knowledge synced · ${count} entries · ${chars} chars` : 'Knowledge base · empty',
   indexSettingsButton: 'Index settings',
   autoRecall: 'Auto recall',
   autoMemory: 'Auto memory',
@@ -399,6 +409,8 @@ function mountNotebook(ctx) {
   const autoIndexState = node('span', 'concierge-auto-index', S.autoIndexSynced);
   autoIndexState.setAttribute('role', 'status');
   autoIndexState.setAttribute('aria-live', 'polite');
+  const knowledgeStatus = node('span', 'concierge-auto-index concierge-knowledge-status', '');
+  knowledgeStatus.setAttribute('role', 'status');
   const memoryStatus = node('span', 'concierge-auto-index concierge-memory-status', S.autoMemoryIdle);
   memoryStatus.setAttribute('role', 'status');
   memoryStatus.setAttribute('aria-live', 'polite');
@@ -409,7 +421,7 @@ function mountNotebook(ctx) {
   const indexSettingsButton = ui.button(S.indexSettingsButton, { size: 'sm', onClick: () => openIndexDialog() });
   indexSettingsButton.classList.add('concierge-ghost');
   const toolsLeft = node('div', 'concierge-tools-group');
-  toolsLeft.append(indexInfo, autoIndexState, memoryStatus, memoryNowButton, indexSettingsButton);
+  toolsLeft.append(indexInfo, autoIndexState, knowledgeStatus, memoryStatus, memoryNowButton, indexSettingsButton);
 
   const autoRecallBox = ui.checkbox(S.autoRecall, {
     checked: true,
@@ -811,6 +823,11 @@ function mountNotebook(ctx) {
     indexDialogInfo.textContent = indexInfo.textContent;
     renderAutoIndex(autoIndexState);
     renderAutoIndex(indexDialogAuto);
+    knowledgeStatus.textContent = S.knowledgeSynced(
+      state.memories.length,
+      state.knowledgeFile?.chars ?? 0,
+    );
+    knowledgeStatus.title = state.knowledgeFile?.path ? S.knowledgeFilePath(state.knowledgeFile.path) : '';
     autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
     autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
     const autoMemoryInfo = state.autoMemory ?? {
@@ -836,7 +853,9 @@ function mountNotebook(ctx) {
         memoryStatus.title = S.autoMemoryPendingHint(autoMemoryInfo.idleMinutes ?? 30);
         memoryStatus.classList.add('is-indexing');
       } else if (autoMemoryInfo.lastResult) {
-        memoryStatus.textContent = S.autoMemoryDone;
+        memoryStatus.textContent = autoMemoryInfo.lastResult.includes('没有值得')
+          ? S.autoMemoryArchived
+          : S.autoMemoryDone;
         memoryStatus.title = autoMemoryInfo.lastResult;
       } else {
         memoryStatus.textContent = S.autoMemoryIdle;
@@ -944,8 +963,15 @@ function mountNotebook(ctx) {
       state = await ctx.invoke('runAutoMemory');
       if (state.autoMemory?.lastError) {
         setStatus(S.autoMemoryRunError + state.autoMemory.lastError, true);
-      } else if (state.autoMemory?.lastResult) {
-        setStatus(state.autoMemory.lastResult);
+      } else {
+        const result = String(state.autoMemory?.lastResult ?? '');
+        if (result.startsWith('已入记忆：')) {
+          setStatus(S.autoMemorySaved(result.slice('已入记忆：'.length)));
+        } else if (result === '这段对话没有值得长期保留的内容') {
+          setStatus(S.autoMemoryArchivedOnly);
+        } else if (result) {
+          setStatus(result);
+        }
       }
       afterStateChange();
     } catch (error) {
