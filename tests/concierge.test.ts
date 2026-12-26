@@ -1208,6 +1208,7 @@ describe('Concierge World', () => {
       { text: '主播好厉害', x: 800, y: 400, width: 150, height: 25 },
     ];
     expect(danmakuAuthorNames(frameLines)).toEqual(['星晚曦']);
+    expect(danmakuAuthorNames([{ text: '_@星晚 · 1 周', x: 400, y: 300, width: 80, height: 20 }])).toEqual(['星晚']);
   });
 
   it('自动弹幕过滤：Coo 自己刚说的话被 OCR 读回来时不会当成弹幕再递给自己', () => {
