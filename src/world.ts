@@ -1506,7 +1506,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       for (const [key, at] of this.danmakuSeen) {
         if (now - at > DANMAKU_SEEN_TTL_MS) this.danmakuSeen.delete(key);
       }
-      const keyOf = (text: string) => text.replace(/\s+/g, '').toLowerCase();
+      const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
       const candidates = ocr.lines.filter(likelyDanmakuLine);
       if (!this.danmakuPrimed) {
         // 第一次扫描只建立当前屏幕的基线，避免把已有的界面字/视频标题当新弹幕。

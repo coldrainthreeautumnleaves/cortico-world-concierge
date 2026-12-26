@@ -25,15 +25,24 @@ export interface OcrResult {
 }
 
 const DANMAKU_UI_WORDS =
-  /^(搜索|搜索你感兴趣的内容|通知|消息|投稿|关注|朋友|我的|直播|小游戏|精选|推荐|壁纸|充值|充钻石|标准模式|任务管理|对话轨迹统计|编辑|发送|表情|礼物|分享|收藏|评论|点赞|设置|系统|文件|查看|复制|保存|取消|确定|返回|首页)$/;
+  /^(搜索|搜索你感兴趣的内容|通知|消息|投稿|关注|朋友|我的|直播|小游戏|精选|推荐|壁纸|充值|充钻石|标准模式|任务管理|对话轨迹统计|编辑|发送|表情|礼物|分享|收藏|评论|点赞|设置|系统|文件|查看|复制|保存|取消|确定|返回|首页|智能|倍速|连播|清屏|连播清屏|高清|超清|流畅|标清|原画|自动连播|自动|全屏|退出全屏|静音|暂停|播放|输入弹幕|发个弹幕|发送弹幕|弹幕设置|更多|展开|收起)$/;
 
 /** 从整屏 OCR 行里挑出像直播右侧聊天/视频飘屏弹幕的候选（不保证准确，Coo 还要自己筛）。 */
 export function likelyDanmakuLine(line: OcrLine): boolean {
   const text = line.text.trim();
   const length = Array.from(text).length;
-  if (length < 2 || length > 50) return false;
+  if (length < 3 || length > 50) return false;
   if (!/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return false;
   if (DANMAKU_UI_WORDS.test(text)) return false;
+  if (/周前|天前|小时前|分钟前|次播放|人在看|粉丝|关注|点赞|评论|收藏|分享|举报|不感兴趣|倍速|连播|清屏|智能|高清|原画|流畅|超清|标清|弹幕设置|全屏|退出全屏/.test(text)) {
+    return false;
+  }
+  const meaningful = text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '');
+  if (meaningful.length < 3) return false;
+  const cjkCount = (meaningful.match(/[\u3400-\u9fff]/g) ?? []).length;
+  const latinWords = text.match(/[A-Za-z]{2,}/g) ?? [];
+  const looksLikeLanguage = cjkCount >= 3 || latinWords.length >= 2 || (latinWords.length >= 1 && latinWords[0]!.length >= 5);
+  if (!looksLikeLanguage) return false;
   // 直播右侧聊天/弹幕区：靠右的一段；视频飘屏弹幕：上/中部的短句（下方字幕不算）。
   const rightChat = line.x >= 600 && line.y >= 80 && line.width <= 520;
   const floating = line.y >= 40 && line.y <= 650 && line.x >= 70 && line.x <= 900 && length <= 32;

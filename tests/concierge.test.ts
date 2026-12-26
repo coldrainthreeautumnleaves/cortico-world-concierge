@@ -1188,6 +1188,11 @@ describe('Concierge World', () => {
     expect(likelyDanmakuLine({ text: '主播好厉害', x: 800, y: 400, width: 150, height: 25 })).toBe(true);
     expect(likelyDanmakuLine({ text: '这歌声好轻啊，就像是要飘起来一样', x: 100, y: 150, width: 300, height: 25 })).toBe(true);
     expect(likelyDanmakuLine({ text: '精选', x: 100, y: 150, width: 60, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '倍速', x: 800, y: 400, width: 40, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '@星晚曦。 1 周前', x: 400, y: 300, width: 120, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: 'E-EI- 机一', x: 400, y: 300, width: 120, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '哈哈哈哈', x: 100, y: 150, width: 80, height: 25 })).toBe(true);
+    expect(likelyDanmakuLine({ text: 'what a good song', x: 800, y: 400, width: 150, height: 25 })).toBe(true);
     expect(likelyDanmakuLine({ text: '底部的视频字幕', x: 300, y: 900, width: 300, height: 30 })).toBe(false);
     expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
   });
