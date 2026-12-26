@@ -1,33 +1,43 @@
 /**
  * Concierge · 记忆与知识库 · 浏览器面板。
- * 宿主只发这一个文件：不 imports 别的文件，不直连 /api/，只通过 ctx.invoke 调本面板数据面。
+ * 宿主只发这一个文件：不 import 别的文件，不直连 /api/，只通过 ctx.invoke 调本面板数据面。
  */
 
 const ZH = {
-  summary: (memories, docs) => `记忆 ${memories} 条 · 知识库 ${docs} 篇 · 数据只存在本机`,
-  searchTitle: '搜索',
-  searchDesc: '在记忆和知识库里按关键词查一查。',
-  searchPlaceholder: '输入关键词…',
+  heroTitle: '记忆与知识库',
+  heroSub: '把想让我记住的事和资料放在这里。整个 Coo 共用一份，只存在这台电脑上。',
+  statMemories: '条记忆',
+  statDocs: '篇资料',
+  searchPlaceholder: '在记忆和知识库里搜一搜…',
+  clear: '清除',
   memoryTitle: '记忆',
-  memoryDesc: '一句话一条，整个 Coo 共用一份。',
+  memoryDesc: '一句话一条，记住关于你的事。',
   memoryPlaceholder: '记一条，比如：我喜欢喝美式',
   remember: '记下',
-  emptyMemory: '还没有记忆。',
+  emptyMemory: '还没有记忆',
+  emptyMemoryHint: '在上面写一句想让我记住的话。',
   knowledgeTitle: '知识库',
-  knowledgeDesc: '存整份资料，Coo 需要时会按关键词查。',
+  knowledgeDesc: '存整份资料，需要的时候我按关键词查。',
   titlePlaceholder: '标题（可不填）',
   contentPlaceholder: '把资料正文贴在这里…',
   addDoc: '存进知识库',
-  emptyDocs: '知识库还是空的。',
+  emptyDocs: '知识库还是空的',
+  emptyDocsHint: '贴一份资料进来，以后就能问我。',
   edit: '编辑',
   del: '删除',
   save: '保存',
   cancel: '取消',
-  back: '返回',
+  back: '返回库',
   open: '打开',
   chars: (n) => `${n} 字`,
-  noHit: '没有找到相关内容。',
+  countMemories: (n) => `${n} 条`,
+  countDocs: (n) => `${n} 篇`,
+  noHitMemory: '记忆里没有找到',
+  noHitMemoryHint: '换个关键词试试。',
+  noHitDocs: '知识库里没有找到',
+  noHitDocsHint: '换个关键词试试。',
   searching: '查找中…',
+  searchSummary: (q, memories, docs) => `搜索「${q}」：记忆 ${memories} 条 · 资料 ${docs} 篇`,
   confirmDelMemory: '删掉这条记忆？',
   confirmDelDoc: '删掉这份资料？',
   confirmDelDocBody: (title) => `《${title}》删掉后就找不回来了。`,
@@ -35,34 +45,45 @@ const ZH = {
   opError: '操作失败：',
   needMemory: '先写点要记的内容。',
   saved: '已保存。',
-  docTitle: '资料',
+  editorEyebrow: '知识库资料',
+  editorTitlePlaceholder: '给这份资料起个标题',
 };
 
 const EN = {
-  summary: (memories, docs) => `${memories} memories · ${docs} documents · stored on this computer only`,
-  searchTitle: 'Search',
-  searchDesc: 'Search the memories and the knowledge base by keyword.',
-  searchPlaceholder: 'Type a keyword…',
+  heroTitle: 'Memory & Knowledge',
+  heroSub: 'Keep the things worth remembering and the documents worth keeping. One shared copy for all of Coo, on this computer only.',
+  statMemories: 'memories',
+  statDocs: 'documents',
+  searchPlaceholder: 'Search memories and documents…',
+  clear: 'Clear',
   memoryTitle: 'Memories',
-  memoryDesc: 'One sentence each, shared by the whole of Coo.',
+  memoryDesc: 'One sentence each, facts about you.',
   memoryPlaceholder: 'Remember something, e.g. I like black coffee',
   remember: 'Remember',
-  emptyMemory: 'No memories yet.',
+  emptyMemory: 'No memories yet',
+  emptyMemoryHint: 'Write one sentence above to remember it.',
   knowledgeTitle: 'Knowledge base',
   knowledgeDesc: 'Keep whole documents. Coo searches them by keyword when needed.',
   titlePlaceholder: 'Title (optional)',
   contentPlaceholder: 'Paste the document here…',
   addDoc: 'Add to knowledge base',
-  emptyDocs: 'The knowledge base is empty.',
+  emptyDocs: 'The knowledge base is empty',
+  emptyDocsHint: 'Paste a document here and ask about it later.',
   edit: 'Edit',
   del: 'Delete',
   save: 'Save',
   cancel: 'Cancel',
-  back: 'Back',
+  back: 'Back to library',
   open: 'Open',
   chars: (n) => `${n} chars`,
-  noHit: 'Nothing found.',
+  countMemories: (n) => `${n} memories`,
+  countDocs: (n) => `${n} docs`,
+  noHitMemory: 'Nothing found in memories',
+  noHitMemoryHint: 'Try another keyword.',
+  noHitDocs: 'Nothing found in the knowledge base',
+  noHitDocsHint: 'Try another keyword.',
   searching: 'Searching…',
+  searchSummary: (q, memories, docs) => `Search "${q}": ${memories} memories · ${docs} documents`,
   confirmDelMemory: 'Delete this memory?',
   confirmDelDoc: 'Delete this document?',
   confirmDelDocBody: (title) => `"${title}" will be gone for good.`,
@@ -70,8 +91,25 @@ const EN = {
   opError: 'Failed: ',
   needMemory: 'Write something to remember first.',
   saved: 'Saved.',
-  docTitle: 'Document',
+  editorEyebrow: 'Knowledge document',
+  editorTitlePlaceholder: 'Give this document a title',
 };
+
+const ICONS = {
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.4C10.4 5.2 8.4 4.6 6 4.6c-.8 0-1.4.1-2 .2v13c.6-.1 1.2-.2 2-.2 2.4 0 4.4.6 6 1.8 1.6-1.2 3.6-1.8 6-1.8.8 0 1.4.1 2 .2v-13c-.6-.1-1.2-.2-2-.2-2.4 0-4.4.6-6 1.8Z"/><path d="M12 6.4v13"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m20 20-3.7-3.7"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3.6 13.7 8.5 18.6 10.2 13.7 11.9 12 16.8 10.3 11.9 5.4 10.2 10.3 8.5 12 3.6Z"/><path d="m18.6 15.2.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5v4h4"/><path d="M9 12h6M9 16h6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg>',
+};
+
+function makeIcon(name) {
+  const span = document.createElement('span');
+  span.className = 'concierge-icon';
+  span.setAttribute('aria-hidden', 'true');
+  span.innerHTML = ICONS[name] ?? '';
+  return span;
+}
 
 function errorText(error) {
   return String(error && error.message ? error.message : error ?? '');
@@ -96,11 +134,35 @@ function mountNotebook(ctx) {
   let editingMemoryId = null;
   let openDoc = null;
 
-  const summary = node('p', 'concierge-summary', S.summary(0, 0));
-  const status = ui.msgline('');
+  const shell = node('div', 'concierge-shell');
 
-  // ── 搜索 ────────────────────────────────────────────────────────────────
-  const searchCard = ui.sheet({ title: S.searchTitle, desc: S.searchDesc });
+  // ── 顶部概览 + 搜索 ────────────────────────────────────────────────────────
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('book'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE'),
+    node('h2', 'concierge-heading', S.heroTitle),
+    node('p', 'concierge-sub', S.heroSub),
+  );
+  brand.append(mark, brandText);
+
+  const stats = node('div', 'concierge-stats');
+  const memoryStat = node('div', 'concierge-stat');
+  const memoryStatNum = node('span', 'concierge-stat-num', '0');
+  memoryStat.append(memoryStatNum, node('span', 'concierge-stat-label', S.statMemories));
+  const docStat = node('div', 'concierge-stat');
+  const docStatNum = node('span', 'concierge-stat-num', '0');
+  docStat.append(docStatNum, node('span', 'concierge-stat-label', S.statDocs));
+  stats.append(memoryStat, docStat);
+  heroTop.append(brand, stats);
+
+  const searchWrap = node('div', 'concierge-search');
+  searchWrap.setAttribute('role', 'search');
+  searchWrap.append(makeIcon('search'));
   const searchInput = ui.input({
     type: 'search',
     placeholder: S.searchPlaceholder,
@@ -110,11 +172,40 @@ function mountNotebook(ctx) {
       void refreshSearch();
     },
   });
-  searchInput.style.width = '100%';
-  searchCard.body.append(searchInput);
+  searchInput.classList.add('concierge-search-input');
+  searchInput.setAttribute('aria-label', S.searchPlaceholder);
+  const clearSearchButton = ui.button(S.clear, {
+    size: 'sm',
+    onClick: () => {
+      searchInput.value = '';
+      query = '';
+      editingMemoryId = null;
+      void refreshSearch();
+    },
+  });
+  clearSearchButton.classList.add('concierge-search-clear');
+  searchWrap.append(searchInput, clearSearchButton);
+  hero.append(heroTop, searchWrap);
 
-  // ── 记忆 ────────────────────────────────────────────────────────────────
-  const memoryCard = ui.sheet({ title: S.memoryTitle, desc: S.memoryDesc });
+  const searchSummary = node('div', 'concierge-search-summary');
+  searchSummary.hidden = true;
+  const status = ui.msgline('');
+
+  // ── 卡片：记忆 + 知识库 ───────────────────────────────────────────────────
+  const grid = node('div', 'concierge-grid');
+
+  const memoryCard = node('section', 'concierge-card concierge-memory');
+  const memoryHead = node('div', 'concierge-card-head');
+  const memoryBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  memoryBadge.append(makeIcon('spark'));
+  const memoryHeadText = node('div', 'concierge-card-heading');
+  memoryHeadText.append(
+    node('h3', 'concierge-card-title', S.memoryTitle),
+    node('p', 'concierge-card-desc', S.memoryDesc),
+  );
+  const memoryCount = node('span', 'concierge-count', '0');
+  memoryHead.append(memoryBadge, memoryHeadText, memoryCount);
+
   const memoryAdd = node('div', 'concierge-add');
   const memoryInput = ui.input({
     placeholder: S.memoryPlaceholder,
@@ -122,100 +213,208 @@ function mountNotebook(ctx) {
       void addMemory();
     },
   });
-  memoryInput.style.flex = '1 1 240px';
-  const rememberButton = ui.button(S.remember, { variant: 'primary', onClick: () => void addMemory() });
+  memoryInput.classList.add('concierge-add-input');
+  memoryInput.setAttribute('aria-label', S.memoryPlaceholder);
+  const rememberButton = ui.button(S.remember, {
+    variant: 'primary',
+    onClick: () => void addMemory(),
+  });
+  rememberButton.classList.add('concierge-primary');
   memoryAdd.append(memoryInput, rememberButton);
-  const memoryList = node('div', 'concierge-list');
-  memoryCard.body.append(memoryAdd, memoryList);
+  memoryCard.append(memoryHead, memoryAdd, node('div', 'concierge-list'));
 
-  // ── 知识库 ──────────────────────────────────────────────────────────────
-  const knowledgeCard = ui.sheet({ title: S.knowledgeTitle, desc: S.knowledgeDesc });
-  const docAdd = node('div', 'concierge-add concierge-add-doc');
-  const docTitleInput = ui.input({ placeholder: S.titlePlaceholder });
-  const docContentInput = ui.textarea({ rows: 4, placeholder: S.contentPlaceholder });
-  const addDocButton = ui.button(S.addDoc, { variant: 'primary', onClick: () => void addDoc() });
-  const addDocBar = ui.rowbar();
-  addDocBar.append(addDocButton);
-  docAdd.append(docTitleInput, docContentInput, addDocBar);
-  const docList = node('div', 'concierge-list');
-  knowledgeCard.body.append(docAdd, docList);
-
-  // ── 资料编辑 ────────────────────────────────────────────────────────────
-  const docCard = ui.sheet({ title: S.docTitle });
-  const docTitleEdit = ui.input({ placeholder: S.titlePlaceholder });
-  const docContentEdit = ui.textarea({ rows: 14, placeholder: S.contentPlaceholder });
-  const docActions = ui.rowbar();
-  docActions.classList.add('concierge-actions');
-  docActions.append(
-    ui.button(S.back, { size: 'sm', onClick: () => { openDoc = null; render(); } }),
-    ui.button(S.save, { size: 'sm', variant: 'primary', onClick: () => void saveDoc() }),
-    ui.button(S.del, { size: 'sm', variant: 'danger', onClick: () => void deleteOpenDoc() }),
+  const knowledgeCard = node('section', 'concierge-card concierge-knowledge');
+  const knowledgeHead = node('div', 'concierge-card-head');
+  const knowledgeBadge = node('div', 'concierge-card-icon concierge-tone-doc');
+  knowledgeBadge.append(makeIcon('doc'));
+  const knowledgeHeadText = node('div', 'concierge-card-heading');
+  knowledgeHeadText.append(
+    node('h3', 'concierge-card-title', S.knowledgeTitle),
+    node('p', 'concierge-card-desc', S.knowledgeDesc),
   );
-  docCard.body.append(docTitleEdit, docContentEdit, docActions);
+  const docCount = node('span', 'concierge-count', '0');
+  knowledgeHead.append(knowledgeBadge, knowledgeHeadText, docCount);
 
-  root.append(summary, status, searchCard.el, memoryCard.el, knowledgeCard.el, docCard.el);
+  const docAdd = node('div', 'concierge-add-doc');
+  const docTitleInput = ui.input({ placeholder: S.titlePlaceholder });
+  docTitleInput.classList.add('concierge-add-title');
+  docTitleInput.setAttribute('aria-label', S.titlePlaceholder);
+  const docContentInput = ui.textarea({ rows: 4, placeholder: S.contentPlaceholder });
+  docContentInput.classList.add('concierge-add-content');
+  docContentInput.setAttribute('aria-label', S.contentPlaceholder);
+  const addDocButton = ui.button(S.addDoc, {
+    variant: 'primary',
+    onClick: () => void addDoc(),
+  });
+  addDocButton.classList.add('concierge-primary');
+  const addDocRow = node('div', 'concierge-add-footer');
+  addDocRow.append(addDocButton);
+  docAdd.append(docTitleInput, docContentInput, addDocRow);
+  knowledgeCard.append(knowledgeHead, docAdd, node('div', 'concierge-list'));
+
+  grid.append(memoryCard, knowledgeCard);
+  const memoryList = memoryCard.querySelector('.concierge-list');
+  const docList = knowledgeCard.querySelector('.concierge-list');
+
+  // ── 资料编辑视图 ─────────────────────────────────────────────────────────
+  const editor = node('section', 'concierge-editor');
+  editor.hidden = true;
+  const editorTop = node('div', 'concierge-editor-top');
+  const backButton = ui.button(S.back, {
+    onClick: () => {
+      openDoc = null;
+      render();
+    },
+  });
+  backButton.classList.add('concierge-ghost', 'concierge-back');
+  backButton.prepend(makeIcon('back'));
+  editorTop.append(backButton, node('span', 'concierge-editor-eyebrow', S.editorEyebrow));
+
+  const editorCard = node('div', 'concierge-editor-card');
+  const docTitleEdit = ui.input({ placeholder: S.editorTitlePlaceholder });
+  docTitleEdit.classList.add('concierge-editor-title');
+  docTitleEdit.setAttribute('aria-label', S.editorTitlePlaceholder);
+  const docContentEdit = ui.textarea({ rows: 16, placeholder: S.contentPlaceholder });
+  docContentEdit.classList.add('concierge-editor-content');
+  docContentEdit.setAttribute('aria-label', S.contentPlaceholder);
+  const editorMeta = node('span', 'concierge-editor-meta', '');
+  docContentEdit.addEventListener(
+    'input',
+    () => {
+      editorMeta.textContent = S.chars(Array.from(docContentEdit.value).length);
+    },
+    { signal: ctx.signal },
+  );
+  const editorFooter = node('div', 'concierge-editor-footer');
+  const editorActions = node('div', 'concierge-editor-actions');
+  const deleteDocButton = ui.button(S.del, {
+    variant: 'danger',
+    onClick: () => void deleteOpenDoc(),
+  });
+  deleteDocButton.classList.add('concierge-ghost');
+  const saveDocButton = ui.button(S.save, {
+    variant: 'primary',
+    onClick: () => void saveDoc(),
+  });
+  saveDocButton.classList.add('concierge-primary');
+  editorActions.append(deleteDocButton, saveDocButton);
+  editorFooter.append(editorMeta, editorActions);
+  editorCard.append(docTitleEdit, docContentEdit, editorFooter);
+  editor.append(editorTop, editorCard);
+
+  shell.append(hero, searchSummary, status, grid, editor);
+  root.append(shell);
 
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle('bad', Boolean(bad));
   }
 
+  function emptyState(title, hint, iconName) {
+    const box = node('div', 'concierge-empty');
+    const glyph = node('div', 'concierge-empty-glyph');
+    glyph.append(makeIcon(iconName));
+    box.append(glyph, node('div', 'concierge-empty-title', title));
+    if (hint) box.append(node('div', 'concierge-empty-hint', hint));
+    return box;
+  }
+
+  function ghostButton(label, onClick, variant) {
+    const button = ui.button(label, { size: 'sm', variant, onClick });
+    button.classList.add('concierge-ghost');
+    return button;
+  }
+
   function memoryRow(memory) {
-    const row = node('div', 'concierge-item');
+    const row = node('div', 'concierge-item concierge-memory-item');
     if (editingMemoryId !== memory.id) {
       row.append(node('div', 'concierge-text', memory.text));
-      const actions = ui.rowbar();
-      actions.classList.add('concierge-actions');
+      const actions = node('div', 'concierge-item-actions');
       actions.append(
-        ui.button(S.edit, {
-          size: 'sm',
-          onClick: () => {
-            editingMemoryId = memory.id;
-            render();
-          },
+        ghostButton(S.edit, () => {
+          editingMemoryId = memory.id;
+          render();
         }),
-        ui.button(S.del, { size: 'sm', variant: 'danger', onClick: () => void removeMemory(memory) }),
+        ghostButton(S.del, () => void removeMemory(memory), 'danger'),
       );
       row.append(actions);
       return row;
     }
     let draft = memory.text;
-    const editor = ui.textarea({
+    const area = ui.textarea({
       rows: 2,
       value: memory.text,
       onInput: (value) => {
         draft = value;
       },
     });
-    const actions = ui.rowbar();
-    actions.classList.add('concierge-actions');
+    area.classList.add('concierge-memory-edit');
+    const actions = node('div', 'concierge-item-actions');
     actions.append(
+      ghostButton(S.cancel, () => {
+        editingMemoryId = null;
+        render();
+      }),
       ui.button(S.save, {
         size: 'sm',
         variant: 'primary',
         onClick: () => void saveMemory(memory.id, draft),
       }),
-      ui.button(S.cancel, {
-        size: 'sm',
-        onClick: () => {
-          editingMemoryId = null;
-          render();
-        },
-      }),
     );
-    row.append(editor, actions);
+    row.append(area, actions);
+    return row;
+  }
+
+  function docMain(title, meta) {
+    const main = node('div', 'concierge-doc-main');
+    const glyph = node('span', 'concierge-doc-glyph');
+    glyph.append(makeIcon('doc'));
+    const text = node('div', 'concierge-doc-text');
+    text.append(node('div', 'concierge-doc-title', title));
+    if (meta) text.append(node('div', 'concierge-doc-meta', meta));
+    main.append(glyph, text);
+    return main;
+  }
+
+  function docRow(doc) {
+    const row = node('div', 'concierge-item concierge-doc-item');
+    const actions = node('div', 'concierge-item-actions');
+    actions.append(
+      ghostButton(S.open, () => void openDocById(doc.id)),
+      ghostButton(S.del, () => void removeDoc(doc), 'danger'),
+    );
+    row.append(docMain(doc.title, S.chars(doc.chars)), actions);
+    return row;
+  }
+
+  function docHit(hit) {
+    const row = node('div', 'concierge-item concierge-doc-item is-search-hit');
+    const actions = node('div', 'concierge-item-actions');
+    actions.append(ghostButton(S.open, () => void openDocById(hit.id)));
+    row.append(docMain(hit.title, ''), actions);
+    row.append(node('div', 'concierge-snippet', hit.snippet));
     return row;
   }
 
   function render() {
-    summary.textContent = S.summary(state.memories.length, state.docs.length);
+    memoryStatNum.textContent = String(state.memories.length);
+    docStatNum.textContent = String(state.docs.length);
+    memoryCount.textContent = S.countMemories(state.memories.length);
+    docCount.textContent = S.countDocs(state.docs.length);
 
     const inDoc = Boolean(openDoc);
-    searchCard.el.hidden = inDoc;
-    memoryCard.el.hidden = inDoc;
-    knowledgeCard.el.hidden = inDoc;
-    docCard.el.hidden = !inDoc;
+    editor.hidden = !inDoc;
+    hero.hidden = inDoc;
+    grid.hidden = inDoc;
+    searchSummary.hidden = inDoc || query.length === 0;
     if (inDoc) return;
+
+    clearSearchButton.hidden = query.length === 0;
+    if (query.length > 0) {
+      searchSummary.textContent = searchResult
+        ? S.searchSummary(query, searchResult.memories.length, searchResult.docs.length)
+        : S.searching;
+    }
 
     const searching = query.length > 0;
     memoryAdd.hidden = searching;
@@ -223,51 +422,38 @@ function mountNotebook(ctx) {
 
     memoryList.replaceChildren();
     if (searching) {
-      if (!searchResult) memoryList.append(ui.placeholder(S.searching));
-      else if (searchResult.memories.length === 0) memoryList.append(ui.placeholder(S.noHit));
-      else {
+      if (!searchResult) memoryList.append(emptyState(S.searching, '', 'search'));
+      else if (searchResult.memories.length === 0) {
+        memoryList.append(emptyState(S.noHitMemory, S.noHitMemoryHint, 'search'));
+      } else {
         for (const hit of searchResult.memories) {
-          memoryList.append(node('div', 'concierge-text concierge-hit', hit.text));
+          memoryList.append(node('div', 'concierge-item concierge-memory-item is-search-hit', hit.text));
         }
       }
     } else if (state.memories.length === 0) {
-      memoryList.append(ui.placeholder(S.emptyMemory));
+      memoryList.append(emptyState(S.emptyMemory, S.emptyMemoryHint, 'spark'));
     } else {
       for (const memory of state.memories) memoryList.append(memoryRow(memory));
     }
 
     docList.replaceChildren();
     if (searching) {
-      if (!searchResult) docList.append(ui.placeholder(S.searching));
-      else if (searchResult.docs.length === 0) docList.append(ui.placeholder(S.noHit));
-      else {
-        for (const hit of searchResult.docs) {
-          const row = node('div', 'concierge-item');
-          const head = node('div', 'concierge-item-head');
-          head.append(node('div', 'concierge-title', hit.title));
-          head.append(ui.button(S.open, { size: 'sm', onClick: () => void openDocById(hit.id) }));
-          row.append(head, node('div', 'concierge-snippet', hit.snippet));
-          docList.append(row);
-        }
+      if (!searchResult) docList.append(emptyState(S.searching, '', 'search'));
+      else if (searchResult.docs.length === 0) {
+        docList.append(emptyState(S.noHitDocs, S.noHitDocsHint, 'search'));
+      } else {
+        for (const hit of searchResult.docs) docList.append(docHit(hit));
       }
     } else if (state.docs.length === 0) {
-      docList.append(ui.placeholder(S.emptyDocs));
+      docList.append(emptyState(S.emptyDocs, S.emptyDocsHint, 'doc'));
     } else {
-      for (const doc of state.docs) {
-        const row = node('div', 'concierge-item');
-        const head = node('div', 'concierge-item-head');
-        head.append(node('div', 'concierge-title', doc.title));
-        head.append(node('div', 'concierge-meta', S.chars(doc.chars)));
-        const actions = ui.rowbar();
-        actions.classList.add('concierge-actions');
-        actions.append(
-          ui.button(S.open, { size: 'sm', onClick: () => void openDocById(doc.id) }),
-          ui.button(S.del, { size: 'sm', variant: 'danger', onClick: () => void removeDoc(doc) }),
-        );
-        row.append(head, actions);
-        docList.append(row);
-      }
+      for (const doc of state.docs) docList.append(docRow(doc));
     }
+  }
+
+  function afterStateChange() {
+    if (query.length > 0) void refreshSearch();
+    else render();
   }
 
   async function refreshSearch() {
@@ -278,6 +464,7 @@ function mountNotebook(ctx) {
       return;
     }
     const mine = ++searchSeq;
+    searchResult = null;
     render();
     try {
       const result = await ctx.invoke('search', [{ query }]);
@@ -335,7 +522,7 @@ function mountNotebook(ctx) {
       state = await ctx.invoke('removeMemory', [{ id: memory.id }]);
       if (editingMemoryId === memory.id) editingMemoryId = null;
       setStatus('');
-      render();
+      afterStateChange();
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }
@@ -359,6 +546,7 @@ function mountNotebook(ctx) {
       openDoc = doc;
       docTitleEdit.value = doc.title;
       docContentEdit.value = doc.content;
+      editorMeta.textContent = S.chars(Array.from(doc.content).length);
       editingMemoryId = null;
       render();
     } catch (error) {
@@ -376,7 +564,7 @@ function mountNotebook(ctx) {
       }]);
       openDoc = null;
       setStatus('');
-      render();
+      afterStateChange();
       ui.toast(S.saved, 'ok');
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
@@ -395,7 +583,7 @@ function mountNotebook(ctx) {
       state = await ctx.invoke('removeDoc', [{ id: openDoc.id }]);
       openDoc = null;
       setStatus('');
-      render();
+      afterStateChange();
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }
@@ -411,7 +599,7 @@ function mountNotebook(ctx) {
     try {
       state = await ctx.invoke('removeDoc', [{ id: doc.id }]);
       setStatus('');
-      render();
+      afterStateChange();
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }

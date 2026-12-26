@@ -1,37 +1,371 @@
 /*
- * Concierge 面板的样式。只限定在 .concierge-panel 里，不碰宿主其他地方。
- * 颜色走宿主变量（--ink-soft / --line / --ink-dim），深浅主题自动跟随。
+ * Concierge 面板样式。
+ * 只限定在 .concierge-panel 里；颜色走宿主变量（--sheet / --ink / --line / --accent …），深浅主题自动跟随。
  */
 
 .concierge-panel {
+  --concierge-tone: var(--accent, #00a870);
+  --concierge-tone-2: var(--ink-blue, var(--accent, #00a870));
+  font-family: var(--sans, inherit);
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.6;
+  color: var(--ink, #1b1a1e);
+  padding-bottom: 26px;
 }
 
-.concierge-panel .concierge-summary {
-  margin: 0 0 12px;
-  color: var(--ink-soft, #666);
-  font-size: 13px;
+.concierge-panel [hidden] {
+  display: none !important;
 }
+
+.concierge-panel .concierge-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.concierge-panel .concierge-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+}
+
+.concierge-panel .concierge-icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── 顶部概览 + 搜索 ─────────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 24px 26px 22px;
+  border: 1px solid var(--line, #e3e4e3);
+  border-radius: 22px;
+  background:
+    radial-gradient(120% 150% at 100% 0%, color-mix(in srgb, var(--concierge-tone) 15%, transparent) 0%, transparent 48%),
+    linear-gradient(135deg, color-mix(in srgb, var(--concierge-tone) 7%, var(--sheet, #fbfbfb)), var(--sheet, #fbfbfb) 52%, color-mix(in srgb, var(--concierge-tone-2) 8%, var(--sheet, #fbfbfb)));
+  box-shadow: 0 26px 48px -42px rgba(0, 0, 0, 0.45);
+}
+
+.concierge-panel .concierge-hero::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -62px;
+  top: -86px;
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  border: 34px solid color-mix(in srgb, var(--concierge-tone) 6%, transparent);
+  pointer-events: none;
+}
+
+.concierge-panel .concierge-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px 24px;
+}
+
+.concierge-panel .concierge-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  min-width: 0;
+}
+
+.concierge-panel .concierge-mark {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+  color: var(--on-accent, #082a1e);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--concierge-tone) 86%, #fff), var(--concierge-tone));
+  box-shadow:
+    0 12px 22px -14px color-mix(in srgb, var(--concierge-tone) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.concierge-panel .concierge-mark .concierge-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.concierge-panel .concierge-brand-text {
+  min-width: 0;
+}
+
+.concierge-panel .concierge-eyebrow {
+  font-size: 10.5px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: color-mix(in srgb, var(--concierge-tone) 68%, var(--ink, #1b1a1e));
+}
+
+.concierge-panel .concierge-heading {
+  margin: 3px 0 5px;
+  font-size: 26px;
+  line-height: 1.22;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-sub {
+  margin: 0;
+  max-width: 46em;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .concierge-stats {
+  display: flex;
+  gap: 9px;
+  flex: none;
+}
+
+.concierge-panel .concierge-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 84px;
+  padding: 10px 15px 9px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 88%, transparent);
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 76%, transparent);
+}
+
+.concierge-panel .concierge-stat-num {
+  font-size: 25px;
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-stat-label {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-soft, #5c5c60);
+  white-space: nowrap;
+}
+
+.concierge-panel .concierge-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 5px 7px 5px 14px;
+  border: 1px solid var(--line-2, #d0d2d0);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sheet, #fbfbfb) 92%, transparent);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.concierge-panel .concierge-search:focus-within {
+  border-color: color-mix(in srgb, var(--concierge-tone) 52%, var(--line-2, #d0d2d0));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--concierge-tone) 13%, transparent);
+}
+
+.concierge-panel .concierge-search > .concierge-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.concierge-panel .concierge-search-input.field {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  padding: 7px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  font-size: 14px;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-search-clear.btn {
+  flex: none;
+  height: auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The panel has its own Clear button; hide the browser's second cancel button. */
+.concierge-panel .concierge-search-input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.concierge-panel .concierge-search-summary {
+  margin: -5px 3px -3px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft, #5c5c60);
+}
+
+/* ── 两张卡片 ─────────────────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.28fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .concierge-panel .concierge-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.concierge-panel .concierge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px 22px 22px;
+  border: 1px solid var(--line, #e3e4e3);
+  border-radius: 18px;
+  background: var(--sheet, #fbfbfb);
+  box-shadow: 0 18px 36px -34px rgba(0, 0, 0, 0.5);
+}
+
+.concierge-panel .concierge-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.concierge-panel .concierge-card-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+}
+
+.concierge-panel .concierge-card-icon .concierge-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.concierge-panel .concierge-tone-memory {
+  background: color-mix(in srgb, var(--concierge-tone) 12%, var(--sheet, #fbfbfb));
+  color: color-mix(in srgb, var(--concierge-tone) 82%, var(--ink, #1b1a1e));
+}
+
+.concierge-panel .concierge-tone-doc {
+  background: color-mix(in srgb, var(--concierge-tone-2) 11%, var(--sheet, #fbfbfb));
+  color: var(--concierge-tone-2);
+}
+
+.concierge-panel .concierge-card-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.concierge-panel .concierge-card-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-card-desc {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .concierge-count {
+  flex: none;
+  margin-top: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--sheet-2, #f2f3f2);
+  color: var(--ink-soft, #5c5c60);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ── 添加表单 ─────────────────────────────────────────────────────────────── */
 
 .concierge-panel .concierge-add {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  align-items: flex-start;
-  margin-bottom: 12px;
+  align-items: center;
+}
+
+.concierge-panel .field {
+  border-radius: 12px;
+}
+
+.concierge-panel .concierge-add-input.field {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  font-size: 13.5px;
+}
+
+.concierge-panel .concierge-primary.btn {
+  border-radius: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .concierge-panel .concierge-add-doc {
+  display: flex;
   flex-direction: column;
-  align-items: stretch;
+  gap: 8px;
 }
 
-.concierge-panel .concierge-add-doc input.field,
-.concierge-panel .concierge-add-doc textarea.field {
-  width: 100%;
-  box-sizing: border-box;
+.concierge-panel .concierge-add-title.field {
+  padding: 9px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
+
+.concierge-panel .concierge-add-content.field {
+  width: 100%;
+  min-height: 92px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.concierge-panel .concierge-add-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── 列表 ─────────────────────────────────────────────────────────────────── */
 
 .concierge-panel .concierge-list {
   display: flex;
@@ -40,66 +374,294 @@
 }
 
 .concierge-panel .concierge-item {
-  padding-top: 8px;
-  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 78%, var(--sheet, #fbfbfb));
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.concierge-panel .concierge-item:first-child {
-  padding-top: 0;
-  border-top: none;
+.concierge-panel .concierge-item:hover {
+  border-color: var(--line, #e3e4e3);
+}
+
+.concierge-panel .concierge-memory-item {
+  padding-left: 19px;
+}
+
+.concierge-panel .concierge-memory-item::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 15px;
+  bottom: 15px;
+  width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--concierge-tone) 55%, transparent);
 }
 
 .concierge-panel .concierge-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink, #1b1a1e);
 }
 
-.concierge-panel .concierge-hit {
-  padding-top: 6px;
-  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+.concierge-panel .concierge-memory-edit.field {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
 }
 
-.concierge-panel .concierge-hit:first-child {
-  padding-top: 0;
-  border-top: none;
-}
-
-.concierge-panel .concierge-item-head {
+.concierge-panel .concierge-item-actions {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: -2px;
 }
 
-.concierge-panel .concierge-title {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.concierge-panel .concierge-meta {
-  color: var(--ink-dim, var(--ink-soft, #888));
+.concierge-panel .btn.concierge-ghost {
+  height: auto;
+  min-height: 0;
+  padding: 4px 9px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-soft, #5c5c60);
   font-size: 12px;
-  white-space: nowrap;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.concierge-panel .btn.concierge-ghost:hover {
+  background: var(--sheet-3, #e8e9e8);
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .btn.concierge-ghost.danger {
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .btn.concierge-ghost.danger:hover {
+  background: color-mix(in srgb, var(--danger, #b45950) 10%, transparent);
+  color: var(--danger, #b45950);
+}
+
+.concierge-panel .concierge-doc-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.concierge-panel .concierge-doc-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.concierge-panel .concierge-doc-glyph {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--concierge-tone-2) 10%, var(--sheet, #fbfbfb));
+  color: var(--concierge-tone-2);
+}
+
+.concierge-panel .concierge-doc-glyph .concierge-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.concierge-panel .concierge-doc-text {
+  min-width: 0;
+}
+
+.concierge-panel .concierge-doc-title {
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-doc-meta {
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.concierge-panel .concierge-doc-item .concierge-item-actions {
+  margin: 0;
 }
 
 .concierge-panel .concierge-snippet {
+  grid-column: 1 / -1;
   margin-top: 2px;
-  color: var(--ink-soft, #666);
-  font-size: 13px;
   overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-soft, #5c5c60);
 }
 
-.concierge-panel .concierge-actions {
-  margin-top: 6px;
-  justify-content: flex-end;
-  gap: 6px;
+.concierge-panel .concierge-item.is-search-hit {
+  background: color-mix(in srgb, var(--concierge-tone) 5%, var(--sheet-2, #f2f3f2));
+}
+
+/* ── 空状态 ───────────────────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 118px;
+  padding: 18px 12px;
+  border: 1px dashed var(--line-2, #d0d2d0);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sheet-2, #f2f3f2) 45%, transparent);
+  text-align: center;
+}
+
+.concierge-panel .concierge-empty-glyph {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 2px;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.concierge-panel .concierge-empty-glyph .concierge-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.concierge-panel .concierge-empty-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .concierge-empty-hint {
+  font-size: 11.5px;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+/* ── 资料编辑视图 ─────────────────────────────────────────────────────────── */
+
+.concierge-panel .concierge-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.concierge-panel .concierge-editor-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.concierge-panel .concierge-back .concierge-icon {
+  width: 15px;
+  height: 15px;
+  margin-right: 2px;
+}
+
+.concierge-panel .concierge-editor-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-dim, #8b8b8f);
+}
+
+.concierge-panel .concierge-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 24px;
+  border: 1px solid var(--line, #e3e4e3);
+  border-radius: 20px;
+  background: var(--sheet, #fbfbfb);
+  box-shadow: 0 22px 42px -38px rgba(0, 0, 0, 0.45);
+}
+
+.concierge-panel .concierge-editor-title.field {
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
+  padding: 4px 2px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line, #e3e4e3);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-editor-title.field:focus {
+  outline: none;
+  border-bottom-color: color-mix(in srgb, var(--concierge-tone) 60%, var(--line, #e3e4e3));
+  box-shadow: none;
+}
+
+.concierge-panel .concierge-editor-content.field {
+  width: 100%;
+  min-height: 360px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.75;
+  resize: vertical;
+}
+
+.concierge-panel .concierge-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.concierge-panel .concierge-editor-meta {
+  font-size: 12px;
+  color: var(--ink-dim, #8b8b8f);
+  font-variant-numeric: tabular-nums;
+}
+
+.concierge-panel .concierge-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .concierge-panel .msgline {
   font-size: 13px;
 }
 
-.concierge-panel [hidden] {
-  display: none !important;
+@media (prefers-reduced-motion: reduce) {
+  .concierge-panel * {
+    transition: none !important;
+  }
 }
