@@ -40,6 +40,13 @@ function writeList<T>(file: string, list: T[]): void {
   renameSync(tmp, file);
 }
 
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  renameSync(tmp, file);
+}
+
 function cleanMemoryText(value: unknown): string {
   const text = String(value ?? '').trim();
   if (!text) throw new Error('记忆内容不能为空。');
@@ -69,13 +76,29 @@ export interface AddResult<T> {
   count: number;
 }
 
+export interface ConciergeSettings {
+  /** 每轮结束后，用最后一句用户消息预取相关记忆/资料，搭下一批投递。 */
+  autoRecall: boolean;
+  /** 开启后，把用户明确说「记住…」的话自动存进记忆。默认关。 */
+  autoMemory: boolean;
+}
+
+export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
+  autoRecall: true,
+  autoMemory: false,
+};
+
 export class ConciergeStore {
   readonly memoryFile: string;
   readonly knowledgeFile: string;
+  readonly indexFile: string;
+  readonly settingsFile: string;
 
   constructor(readonly dataDir: string) {
     this.memoryFile = join(dataDir, 'concierge-memory.json');
     this.knowledgeFile = join(dataDir, 'concierge-knowledge.json');
+    this.indexFile = join(dataDir, 'concierge-index.json');
+    this.settingsFile = join(dataDir, 'concierge-settings.json');
   }
 
   listMemories(): MemoryEntry[] {
@@ -165,5 +188,34 @@ export class ConciergeStore {
 
   clearDocs(): void {
     writeList(this.knowledgeFile, []);
+  }
+
+  readSettings(): ConciergeSettings {
+    try {
+      const parsed = JSON.parse(readFileSync(this.settingsFile, 'utf8')) as Partial<ConciergeSettings>;
+      return {
+        autoRecall: parsed.autoRecall !== false,
+        autoMemory: parsed.autoMemory === true,
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // A broken settings file falls back to the defaults instead of blocking the panel.
+      }
+      return { ...CONCIERGE_DEFAULT_SETTINGS };
+    }
+  }
+
+  writeSettings(patch: Partial<ConciergeSettings>): ConciergeSettings {
+    const next: ConciergeSettings = {
+      ...this.readSettings(),
+      ...(typeof patch.autoRecall === 'boolean' ? { autoRecall: patch.autoRecall } : {}),
+      ...(typeof patch.autoMemory === 'boolean' ? { autoMemory: patch.autoMemory } : {}),
+    };
+    writeJson(this.settingsFile, next);
+    return next;
+  }
+
+  writeIndex(index: unknown): void {
+    writeJson(this.indexFile, index);
   }
 }

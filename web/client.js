@@ -10,6 +10,20 @@ const ZH = {
   statDocs: '篇资料',
   searchPlaceholder: '在记忆和知识库里搜一搜…',
   clear: '清除',
+  exportLabel: '导出',
+  importLabel: '导入',
+  reindex: '重建索引',
+  indexInfo: (chunks, terms) => `索引：${chunks} 块 · ${terms} 词条`,
+  autoRecall: '自动回忆',
+  autoMemory: '自动记忆',
+  updated: (time) => `更新于 ${time}`,
+  exported: '已导出备份文件。',
+  reindexed: '索引已重建。',
+  importTitle: '导入备份？',
+  importBody: (memories, docs) => `会合并 ${memories} 条记忆、${docs} 篇资料到现有内容里；已有的相同内容会跳过。`,
+  imported: (r) => `已导入：记忆 ${r.memories} 条 · 资料 ${r.docs} 篇 · 跳过 ${r.skipped} 条。`,
+  importFailed: '导入失败：',
+  importBadFile: '这不是 Concierge 的导出文件。',
   memoryTitle: '记忆',
   memoryDesc: '一句话一条，记住关于你的事。',
   memoryPlaceholder: '记一条，比如：我喜欢喝美式',
@@ -56,6 +70,20 @@ const EN = {
   statDocs: 'documents',
   searchPlaceholder: 'Search memories and documents…',
   clear: 'Clear',
+  exportLabel: 'Export',
+  importLabel: 'Import',
+  reindex: 'Rebuild index',
+  indexInfo: (chunks, terms) => `Index: ${chunks} chunks · ${terms} terms`,
+  autoRecall: 'Auto recall',
+  autoMemory: 'Auto memory',
+  updated: (time) => `updated ${time}`,
+  exported: 'Backup exported.',
+  reindexed: 'Index rebuilt.',
+  importTitle: 'Import this backup?',
+  importBody: (memories, docs) => `This merges ${memories} memories and ${docs} documents into what you already have; duplicates are skipped.`,
+  imported: (r) => `Imported: ${r.memories} memories · ${r.docs} documents · ${r.skipped} skipped.`,
+  importFailed: 'Import failed: ',
+  importBadFile: 'This is not a Concierge export file.',
   memoryTitle: 'Memories',
   memoryDesc: 'One sentence each, facts about you.',
   memoryPlaceholder: 'Remember something, e.g. I like black coffee',
@@ -122,12 +150,42 @@ function node(tag, className, text) {
   return element;
 }
 
+/** Split text on the query terms and wrap matches in <mark>; text stays text nodes, never HTML. */
+function appendHighlighted(container, text, terms) {
+  const list = Array.from(new Set((terms ?? []).filter(Boolean))).sort((a, b) => b.length - a.length);
+  if (list.length === 0) {
+    container.append(document.createTextNode(text));
+    return;
+  }
+  const pattern = new RegExp(list.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) container.append(document.createTextNode(text.slice(last, match.index)));
+    const mark = node('mark', 'concierge-mark', match[0]);
+    container.append(mark);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) container.append(document.createTextNode(text.slice(last)));
+}
+
+function shortTime(iso) {
+  const date = new Date(iso ?? '');
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function mountNotebook(ctx) {
   const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { memories: [], docs: [] };
+  let state = {
+    memories: [],
+    docs: [],
+    index: { chunks: 0, terms: 0, builtAt: '' },
+    settings: { autoRecall: true, autoMemory: false },
+  };
   let query = '';
   let searchResult = null;
   let searchSeq = 0;
@@ -185,7 +243,40 @@ function mountNotebook(ctx) {
   });
   clearSearchButton.classList.add('concierge-search-clear');
   searchWrap.append(searchInput, clearSearchButton);
-  hero.append(heroTop, searchWrap);
+
+  const indexInfo = node('span', 'concierge-index-info', S.indexInfo(0, 0));
+  const reindexButton = ui.button(S.reindex, { size: 'sm', onClick: () => void rebuildIndex() });
+  reindexButton.classList.add('concierge-ghost');
+  const toolsLeft = node('div', 'concierge-tools-group');
+  toolsLeft.append(indexInfo, reindexButton);
+
+  const autoRecallBox = ui.checkbox(S.autoRecall, {
+    checked: true,
+    onChange: (checked) => void saveSettings({ autoRecall: checked }),
+  });
+  autoRecallBox.el.classList.add('concierge-check');
+  const autoMemoryBox = ui.checkbox(S.autoMemory, {
+    checked: false,
+    onChange: (checked) => void saveSettings({ autoMemory: checked }),
+  });
+  autoMemoryBox.el.classList.add('concierge-check');
+  const exportButton = ui.button(S.exportLabel, { size: 'sm', onClick: () => void exportBackup() });
+  exportButton.classList.add('concierge-ghost');
+  const importButton = ui.button(S.importLabel, { size: 'sm', onClick: () => importInput.click() });
+  importButton.classList.add('concierge-ghost');
+  const toolsRight = node('div', 'concierge-tools-group concierge-tools-right');
+  toolsRight.append(autoRecallBox.el, autoMemoryBox.el, exportButton, importButton);
+  const toolsBar = node('div', 'concierge-tools');
+  toolsBar.append(toolsLeft, toolsRight);
+
+  const importInput = node('input', 'concierge-import-input');
+  importInput.type = 'file';
+  importInput.accept = '.json,application/json';
+  importInput.hidden = true;
+  importInput.addEventListener('change', () => void importBackup(), { signal: ctx.signal });
+  root.append(importInput);
+
+  hero.append(heroTop, searchWrap, toolsBar);
 
   const searchSummary = node('div', 'concierge-search-summary');
   searchSummary.hidden = true;
@@ -329,6 +420,9 @@ function mountNotebook(ctx) {
     const row = node('div', 'concierge-item concierge-memory-item');
     if (editingMemoryId !== memory.id) {
       row.append(node('div', 'concierge-text', memory.text));
+      if (memory.updatedAt) {
+        row.append(node('div', 'concierge-item-meta', S.updated(shortTime(memory.updatedAt))));
+      }
       const actions = node('div', 'concierge-item-actions');
       actions.append(
         ghostButton(S.edit, () => {
@@ -365,12 +459,15 @@ function mountNotebook(ctx) {
     return row;
   }
 
-  function docMain(title, meta) {
+  function docMain(title, meta, terms) {
     const main = node('div', 'concierge-doc-main');
     const glyph = node('span', 'concierge-doc-glyph');
     glyph.append(makeIcon('doc'));
     const text = node('div', 'concierge-doc-text');
-    text.append(node('div', 'concierge-doc-title', title));
+    const titleNode = node('div', 'concierge-doc-title');
+    if (terms && terms.length > 0) appendHighlighted(titleNode, title, terms);
+    else titleNode.textContent = title;
+    text.append(titleNode);
     if (meta) text.append(node('div', 'concierge-doc-meta', meta));
     main.append(glyph, text);
     return main;
@@ -383,7 +480,10 @@ function mountNotebook(ctx) {
       ghostButton(S.open, () => void openDocById(doc.id)),
       ghostButton(S.del, () => void removeDoc(doc), 'danger'),
     );
-    row.append(docMain(doc.title, S.chars(doc.chars)), actions);
+    const meta = [S.chars(doc.chars), doc.updatedAt ? S.updated(shortTime(doc.updatedAt)) : '']
+      .filter(Boolean)
+      .join(' · ');
+    row.append(docMain(doc.title, meta), actions);
     return row;
   }
 
@@ -391,8 +491,11 @@ function mountNotebook(ctx) {
     const row = node('div', 'concierge-item concierge-doc-item is-search-hit');
     const actions = node('div', 'concierge-item-actions');
     actions.append(ghostButton(S.open, () => void openDocById(hit.id)));
-    row.append(docMain(hit.title, ''), actions);
-    row.append(node('div', 'concierge-snippet', hit.snippet));
+    const terms = searchResult?.terms ?? [];
+    row.append(docMain(hit.title, '', terms), actions);
+    const snippet = node('div', 'concierge-snippet');
+    appendHighlighted(snippet, hit.snippet, terms);
+    row.append(snippet);
     return row;
   }
 
@@ -401,6 +504,9 @@ function mountNotebook(ctx) {
     docStatNum.textContent = String(state.docs.length);
     memoryCount.textContent = S.countMemories(state.memories.length);
     docCount.textContent = S.countDocs(state.docs.length);
+    indexInfo.textContent = S.indexInfo(state.index?.chunks ?? 0, state.index?.terms ?? 0);
+    autoRecallBox.setChecked(Boolean(state.settings?.autoRecall));
+    autoMemoryBox.setChecked(Boolean(state.settings?.autoMemory));
 
     const inDoc = Boolean(openDoc);
     editor.hidden = !inDoc;
@@ -428,7 +534,9 @@ function mountNotebook(ctx) {
       } else {
         for (const hit of searchResult.memories) {
           const hitRow = node('div', 'concierge-item concierge-memory-item is-search-hit');
-          hitRow.append(node('div', 'concierge-text', hit.text));
+          const hitText = node('div', 'concierge-text');
+          appendHighlighted(hitText, hit.text, searchResult.terms ?? []);
+          hitRow.append(hitText);
           memoryList.append(hitRow);
         }
       }
@@ -456,6 +564,74 @@ function mountNotebook(ctx) {
   function afterStateChange() {
     if (query.length > 0) void refreshSearch();
     else render();
+  }
+
+  async function rebuildIndex() {
+    try {
+      state = await ctx.invoke('reindex');
+      setStatus(S.reindexed);
+      afterStateChange();
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveSettings(patch) {
+    try {
+      state = await ctx.invoke('saveSettings', [patch]);
+      setStatus('');
+      render();
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+      render();
+    }
+  }
+
+  async function exportBackup() {
+    try {
+      const data = await ctx.invoke('exportData');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+      anchor.href = url;
+      anchor.download = `concierge-backup-${stamp}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      ctx.timeout(() => URL.revokeObjectURL(url), 2000);
+      setStatus(S.exported);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function importBackup() {
+    const file = importInput.files && importInput.files[0];
+    importInput.value = '';
+    if (!file) return;
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch (error) {
+      setStatus(S.importFailed + errorText(error), true);
+      return;
+    }
+    if (!payload || payload.format !== 'concierge-export' || payload.version !== 1) {
+      setStatus(S.importFailed + S.importBadFile, true);
+      return;
+    }
+    const memories = Array.isArray(payload.memories) ? payload.memories.length : 0;
+    const docs = Array.isArray(payload.docs) ? payload.docs.length : 0;
+    const ok = await ui.confirm({ title: S.importTitle, body: S.importBody(memories, docs) });
+    if (!ok) return;
+    try {
+      state = await ctx.invoke('importData', [{ payload }]);
+      setStatus(S.imported(state.imported ?? { memories: 0, docs: 0, skipped: 0 }));
+      afterStateChange();
+    } catch (error) {
+      setStatus(S.importFailed + errorText(error), true);
+    }
   }
 
   async function refreshSearch() {

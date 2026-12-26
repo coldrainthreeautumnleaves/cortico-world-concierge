@@ -166,7 +166,7 @@ describe('Concierge World', () => {
     const declared = CONCIERGE.describe!;
     expect(describe.tools.map((entry) => entry.name)).toEqual(declared.tools.map((entry) => entry.name));
     expect(describe.tools.map((entry) => entry.parameters)).toEqual(declared.tools.map((entry) => entry.parameters));
-    expect(describe.events).toEqual([]);
+    expect(describe.events).toEqual(declared.events);
     const prompt = describe.prompts.find((entry) => entry.key === 'worlds.concierge.envPrompt');
     expect(prompt?.role).toBe('envPrompt');
     expect(prompt?.content).toContain('concierge_search');
@@ -182,5 +182,102 @@ describe('Concierge World', () => {
     expect(/[\u4e00-\u9fff]/.test(pkg.description)).toBe(false);
     expect(pkg.cortico.locales?.zh?.displayName).toBe('聚合管理');
     expect(pkg.cortico.locales?.zh?.description).toContain('聚合工具箱');
+  });
+
+  it('知识库按段落切块进索引，可重建，结果带命中的段落', async () => {
+    const world = makeWorld();
+    const body = `${'第一段'.repeat(60)}\n\n雪豹住在高山岩石带。\n\n第三段也有内容。`;
+    await tool(world, 'concierge_add_knowledge').handler({ title: '动物笔记', content: body }, call);
+    let state = await invoke(world, 'load');
+    expect(state.index.chunks).toBeGreaterThanOrEqual(3);
+    expect(state.index.terms).toBeGreaterThan(0);
+    const hits = await invoke(world, 'search', { query: '雪豹' });
+    expect(hits.docs).toHaveLength(1);
+    expect(hits.docs[0].snippet).toContain('雪豹');
+    expect(hits.terms).toContain('雪豹');
+    state = await invoke(world, 'reindex');
+    expect(state.index.chunks).toBeGreaterThanOrEqual(3);
+  });
+
+  it('导出后再导入：能还原内容，重复导入会跳过', async () => {
+    const world = makeWorld();
+    await tool(world, 'concierge_remember').handler({ text: '我喜欢海边' }, call);
+    await tool(world, 'concierge_add_knowledge').handler({ title: '海边笔记', content: '傍晚的海边有橘子色的天。' }, call);
+    const exported = await invoke(world, 'exportData');
+    expect(exported.format).toBe('concierge-export');
+    expect(exported.memories).toHaveLength(1);
+    expect(exported.docs).toHaveLength(1);
+
+    let state = await invoke(world, 'load');
+    await invoke(world, 'removeMemory', { id: state.memories[0].id });
+    await invoke(world, 'removeDoc', { id: state.docs[0].id });
+    state = await invoke(world, 'importData', { payload: exported });
+    expect(state.imported).toEqual({ memories: 1, docs: 1, skipped: 0 });
+    expect(state.memories[0].text).toBe('我喜欢海边');
+    expect(state.docs[0].title).toBe('海边笔记');
+
+    state = await invoke(world, 'importData', { payload: exported });
+    expect(state.imported).toEqual({ memories: 0, docs: 0, skipped: 2 });
+    expect(state.memories).toHaveLength(1);
+    await expect(invoke(world, 'importData', { payload: { hello: 'world' } })).rejects.toThrow();
+  });
+
+  it('自动回忆：每轮结束按最后一句用户消息预取相关记忆，piggyback 搭下一批', async () => {
+    const world = makeWorld();
+    await tool(world, 'concierge_remember').handler({ text: '我喜欢美式咖啡，不加糖。' }, call);
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 5,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：今天想喝美式咖啡',
+      meta: { text: '今天想喝美式咖啡', via: 'chat' },
+    }];
+    await world.start(host);
+    world.onTurnEnded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const recall = host.events.find((event) => event.type === 'concierge.recall');
+    expect(recall).toBeTruthy();
+    expect(recall?.text).toContain('美式咖啡');
+    const idx = host.events.indexOf(recall!);
+    expect(host.pushOpts[idx]?.trigger).toBe('piggyback');
+  });
+
+  it('自动记忆：开启后把「记住…」整句自动存成记忆，默认关', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 8,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：记住：我喜欢雨天',
+      meta: { text: '记住：我喜欢雨天', via: 'chat' },
+    }];
+    await world.start(host);
+    world.onTurnEnded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await invoke(world, 'load')).memories).toEqual([]);
+
+    await invoke(world, 'saveSettings', { autoRecall: false, autoMemory: true });
+    const host2 = new FakeHost();
+    (host2.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 9,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：记住：我喜欢雨天',
+      meta: { text: '记住：我喜欢雨天', via: 'chat' },
+    }];
+    await world.start(host2);
+    world.onTurnEnded();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const state = await invoke(world, 'load');
+    expect(state.memories.map((entry: { text: string }) => entry.text)).toContain('我喜欢雨天');
+    expect(state.settings.autoMemory).toBe(true);
   });
 });

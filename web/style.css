@@ -712,6 +712,62 @@
   font-size: 13px;
 }
 
+/* ── 索引 / 自动回忆 / 自动记忆 / 导入导出 工具条 ───────────────────────── */
+
+.concierge-panel .concierge-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 72%, transparent);
+  font-size: 12px;
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .concierge-tools-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.concierge-panel .concierge-tools-right {
+  margin-left: auto;
+}
+
+.concierge-panel .concierge-index-info {
+  color: var(--ink-dim, #8b8b8f);
+  font-variant-numeric: tabular-nums;
+}
+
+.concierge-panel .concierge-check {
+  font-size: 12px;
+  color: var(--ink-soft, #5c5c60);
+}
+
+.concierge-panel .concierge-item-meta {
+  margin-top: -2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-dim, #8b8b8f);
+  font-variant-numeric: tabular-nums;
+}
+
+.concierge-panel .concierge-mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent, #00a870) 22%, transparent);
+  color: inherit;
+}
+
+@media (max-width: 780px) {
+  .concierge-panel .concierge-tools-right {
+    margin-left: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .concierge-panel * {
     transition: none !important;
