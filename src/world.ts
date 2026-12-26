@@ -462,6 +462,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private danmakuTimer: ReturnType<typeof setTimeout> | null = null;
   private danmakuPolling = false;
   private danmakuPrimed = false;
+  /** 用户短暂切走（比如切到聊天窗口）时暂停，30 秒内切回不丢已收集的弹幕和基线。 */
+  private danmakuPausedAt = 0;
   private readonly danmakuSeen = new Map<string, number>();
   private pendingDanmaku: Array<{ text: string; zone: string }> = [];
   private lastMediaKey = '';
@@ -1453,6 +1455,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private resetDanmakuWatcherState(): void {
     this.danmakuPrimed = false;
+    this.danmakuPausedAt = 0;
     this.danmakuSeen.clear();
     this.pendingDanmaku = [];
   }
@@ -1463,13 +1466,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    */
   private async pollDanmakuWatcher(): Promise<void> {
     if (this.danmakuPolling) return;
-    if (
-      !this.host ||
-      !this.settings.companionScreen ||
-      !this.settings.mediaEnabled ||
-      !this.settings.mediaCompanion ||
-      this.isConversationBusy()
-    ) {
+    if (!this.host) return;
+    if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) {
+      this.resetDanmakuWatcherState();
+      return;
+    }
+    if (this.isConversationBusy()) {
       return;
     }
     let fg: ForegroundState | null = null;
@@ -1479,7 +1481,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       return;
     }
     if (!fg || !fg.active) {
-      this.resetDanmakuWatcherState();
+      if (this.danmakuPausedAt === 0) this.danmakuPausedAt = Date.now();
       return;
     }
     const proc = fg.process.trim().toLowerCase();
@@ -1490,8 +1492,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     );
     const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|直播|视频/i.test(title);
     if (!isDouyin && !browserVideo) {
-      this.resetDanmakuWatcherState();
+      if (this.danmakuPausedAt === 0) this.danmakuPausedAt = Date.now();
       return;
+    }
+    if (this.danmakuPausedAt > 0) {
+      if (Date.now() - this.danmakuPausedAt > 30_000) this.resetDanmakuWatcherState();
+      this.danmakuPausedAt = 0;
     }
     this.danmakuPolling = true;
     try {
