@@ -104,6 +104,24 @@ const ZH = {
   companionFilesDesc: 'Coo 可以列目录、读文本文件。',
   companionControlLabel: '操控鼠标键盘',
   companionControlDesc: 'Coo 可以移动、点击、拖拽鼠标，滚动，打字，按快捷键。',
+  systemTitle: '系统',
+  systemSub: '系统级文件操作、卸载应用和清理。默认关闭，开启需要你通过红色确认弹窗确认。',
+  systemSwitchesTitle: '开关',
+  systemSwitchesDesc: '系统级操作默认关闭；开启前会让你确认风险。',
+  systemAdminLabel: '系统级操作',
+  systemAdminDesc: '开启后，Coo 在会话里可以使用 concierge_system：修改/移动/删除文件、卸载应用、清理临时文件。关闭时一律拒绝。',
+  systemRiskTitle: '高风险操作',
+  systemRiskDesc: '可能修改、移动或删除这台电脑上的任意文件，卸载应用，清理系统临时文件；操作可能无法恢复。',
+  systemConfirmTitle: '开启系统级操作？',
+  systemConfirmIntro: '开启后，Coo 在会话里可以执行这些系统级操作：',
+  systemConfirmBullets: [
+    '修改、覆盖、追加或创建任意文件',
+    '移动、复制或删除文件和文件夹（删除默认移到回收站）',
+    '卸载应用、清理临时目录中超过指定天数的文件',
+  ],
+  systemConfirmFooter: '只有你本人在这里确认后才会开启。开启后，Coo 每次动这些能力前仍应先向你说明并得到同意。',
+  systemConfirmDanger: '我知道风险，仍要开启',
+  systemDisabled: '系统级操作已关闭。',
 };
 
 const EN = {
@@ -207,6 +225,24 @@ const EN = {
   companionFilesDesc: 'Coo can list folders and read text files.',
   companionControlLabel: 'Control mouse and keyboard',
   companionControlDesc: 'Coo can move, click and drag the mouse, scroll, type and press shortcuts.',
+  systemTitle: 'System',
+  systemSub: 'System-level file operations, app uninstalls and cleanup. Off by default; turning it on requires your confirmation in a red warning dialog.',
+  systemSwitchesTitle: 'Switches',
+  systemSwitchesDesc: 'System-level operations are off by default; you confirm the risk before enabling them.',
+  systemAdminLabel: 'System-level operations',
+  systemAdminDesc: 'When on, Coo can use concierge_system in the conversation: edit/move/delete files, uninstall apps and clean temporary files. When off, everything is refused.',
+  systemRiskTitle: 'High-risk operations',
+  systemRiskDesc: 'This may edit, move or delete any file on this computer, uninstall apps and clean temporary files; actions may be hard to undo.',
+  systemConfirmTitle: 'Enable system-level operations?',
+  systemConfirmIntro: 'Once enabled, Coo can use these system-level operations in the conversation:',
+  systemConfirmBullets: [
+    'Edit, overwrite, append to or create any file',
+    'Move, copy or delete files and folders (deletion goes to the Recycle Bin by default)',
+    'Uninstall apps and clean temporary files older than the chosen number of days',
+  ],
+  systemConfirmFooter: 'It only turns on after you confirm here. Even after that, Coo should explain what it will do and get your consent before each of these actions.',
+  systemConfirmDanger: 'I understand the risk — enable it',
+  systemDisabled: 'System-level operations are off.',
 };
 
 const ICONS = {
@@ -217,6 +253,7 @@ const ICONS = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg>',
   screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="11" rx="2"/><path d="M9 20h6M12 15.5V20"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 19 6v5c0 4.2-2.8 7.2-7 9.5-4.2-2.3-7-5.3-7-9.5V6l7-2.5Z"/><path d="M12 8v4.4M12 15.6v.2"/></svg>',
 };
 
 function makeIcon(name) {
@@ -1166,9 +1203,153 @@ function mountCompanion(ctx) {
   void load();
 }
 
+function mountSystem(ctx) {
+  const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
+  const { ui, root } = ctx;
+  root.classList.add('concierge-panel');
+
+  let state = { settings: { systemAdmin: false } };
+  const shell = node('div', 'concierge-shell concierge-system');
+
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('shield'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE · SYSTEM'),
+    node('h2', 'concierge-heading', S.systemTitle),
+    node('p', 'concierge-sub', S.systemSub),
+  );
+  brand.append(mark, brandText);
+  heroTop.append(brand);
+  hero.append(heroTop);
+
+  const status = ui.msgline('');
+  const card = node('section', 'concierge-card concierge-switch-card concierge-system-card');
+  const head = node('div', 'concierge-card-head');
+  const badge = node('div', 'concierge-card-icon concierge-tone-memory');
+  badge.append(makeIcon('shield'));
+  const heading = node('div', 'concierge-card-heading');
+  heading.append(
+    node('h3', 'concierge-card-title', S.systemSwitchesTitle),
+    node('p', 'concierge-card-desc', S.systemSwitchesDesc),
+  );
+  head.append(badge, heading);
+
+  const list = node('div', 'concierge-switch-list');
+  const row = node('div', 'concierge-switch-row');
+  const systemBox = ui.checkbox(S.systemAdminLabel, {
+    checked: false,
+    onChange: (checked) => {
+      if (!checked) {
+        void saveSystem(false);
+        return;
+      }
+      systemBox.setChecked(false);
+      openConfirm();
+    },
+  });
+  systemBox.el.classList.add('concierge-check');
+  row.append(systemBox.el, node('p', 'concierge-switch-desc', S.systemAdminDesc));
+  list.append(row);
+
+  const risk = node('div', 'concierge-system-risk');
+  risk.append(
+    node('strong', 'concierge-system-risk-title', S.systemRiskTitle),
+    node('p', 'concierge-system-risk-desc', S.systemRiskDesc),
+  );
+  card.append(head, list, risk);
+  shell.append(hero, status, card);
+  root.append(shell);
+
+  const dialog = node('dialog', 'concierge-dialog concierge-system-confirm');
+  dialog.setAttribute('aria-label', S.systemConfirmTitle);
+  const panel = node('div', 'concierge-dialog-panel');
+  const dialogHead = node('div', 'concierge-dialog-head');
+  const dialogTitles = node('div', 'concierge-dialog-titles');
+  dialogTitles.append(
+    node('h3', 'concierge-dialog-title', S.systemConfirmTitle),
+    node('p', 'concierge-dialog-desc', S.systemConfirmIntro),
+  );
+  const close = node('button', 'concierge-dialog-close', '×');
+  close.type = 'button';
+  close.setAttribute('aria-label', S.dialogClose);
+  close.addEventListener('click', () => dialog.close());
+  dialogHead.append(dialogTitles, close);
+  const dialogBody = node('div', 'concierge-dialog-body');
+  const warning = node('div', 'concierge-system-warning');
+  warning.append(node('strong', 'concierge-system-warning-title', `⚠ ${S.systemRiskTitle}`));
+  const bullets = node('ul', 'concierge-system-list');
+  for (const item of S.systemConfirmBullets) bullets.append(node('li', '', item));
+  warning.append(bullets, node('p', 'concierge-system-warning-note', S.systemConfirmFooter));
+  dialogBody.append(warning);
+  const dialogFooter = node('div', 'concierge-dialog-footer');
+  const cancel = ui.button(S.cancel, { size: 'sm', onClick: () => dialog.close() });
+  cancel.classList.add('concierge-ghost');
+  const confirm = ui.button(S.systemConfirmDanger, { variant: 'danger', onClick: () => void confirmSystem() });
+  dialogFooter.append(cancel, confirm);
+  panel.append(dialogHead, dialogBody, dialogFooter);
+  dialog.append(panel);
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  root.append(dialog);
+
+  function setStatus(text, bad) {
+    status.textContent = text;
+    status.classList.toggle('bad', Boolean(bad));
+  }
+
+  function renderSwitch() {
+    systemBox.setChecked(Boolean(state.settings?.systemAdmin));
+  }
+
+  function openConfirm() {
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function confirmSystem() {
+    try {
+      state = await ctx.invoke('saveSettings', [{ systemAdmin: true }]);
+      dialog.close();
+      renderSwitch();
+      setStatus('');
+    } catch (error) {
+      dialog.close();
+      renderSwitch();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveSystem(value) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ systemAdmin: value }]);
+      renderSwitch();
+      setStatus(value ? '' : S.systemDisabled);
+    } catch (error) {
+      renderSwitch();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function load() {
+    try {
+      state = await ctx.invoke('load');
+      renderSwitch();
+    } catch (error) {
+      setStatus(S.loadError + errorText(error), true);
+    }
+  }
+
+  void load();
+}
+
 export default {
   panels: {
     notebook: { mount: mountNotebook },
     companion: { mount: mountCompanion },
+    system: { mount: mountSystem },
   },
 };

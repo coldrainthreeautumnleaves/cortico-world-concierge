@@ -89,6 +89,8 @@ export interface ConciergeSettings {
   companionScreen: boolean;
   companionMedia: boolean;
   companionFiles: boolean;
+  /** 最高风险的系统级操作：修改/移动/删除文件、卸载应用、清理临时文件。默认关，开启需红色确认。 */
+  systemAdmin: boolean;
   /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
   companionControl: boolean;
 }
@@ -102,6 +104,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   companionScreen: true,
   companionMedia: true,
   companionFiles: true,
+  systemAdmin: false,
   companionControl: false,
 };
 
@@ -231,6 +234,7 @@ export class ConciergeStore {
         companionScreen: parsed.companionScreen !== false,
         companionMedia: parsed.companionMedia !== false,
         companionFiles: parsed.companionFiles !== false,
+        systemAdmin: parsed.systemAdmin === true,
         companionControl: parsed.companionControl === true,
       };
     } catch (error) {
@@ -252,6 +256,7 @@ export class ConciergeStore {
       ...(typeof patch.companionScreen === 'boolean' ? { companionScreen: patch.companionScreen } : {}),
       ...(typeof patch.companionMedia === 'boolean' ? { companionMedia: patch.companionMedia } : {}),
       ...(typeof patch.companionFiles === 'boolean' ? { companionFiles: patch.companionFiles } : {}),
+      ...(typeof patch.systemAdmin === 'boolean' ? { systemAdmin: patch.systemAdmin } : {}),
       ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
     };
     writeJson(this.settingsFile, next);

@@ -2,9 +2,9 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, stat, unlink } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { Language } from 'cortico/core/language.ts';
@@ -39,6 +39,7 @@ import { DesktopController, keysToSendKeys, type ScreenFrame } from './desktop.t
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
 const COMPANION_PANEL_ID = 'companion';
+const SYSTEM_PANEL_ID = 'system';
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
@@ -174,6 +175,34 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
       required: ['action'],
     },
   },
+  {
+    name: 'concierge_system',
+    description:
+      '系统级操作：写入/追加/复制/移动/删除文件和文件夹、卸载应用、清理临时文件。必须先在「系统」标签用红色确认弹窗开启「系统级操作」，默认关闭。只在用户明确要求时使用；每次删除、覆盖、移动、卸载或清理前先在对话里说明具体对象和后果并得到用户确认。',
+    tags: ['act'],
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['write', 'append', 'make_dir', 'copy', 'move', 'delete', 'uninstall_app', 'clean_temp'],
+        },
+        path: { type: 'string', description: '目标文件或文件夹的路径；copy/move 时为源路径' },
+        to: { type: 'string', description: 'copy/move 的目标路径' },
+        content: { type: 'string', maxLength: 2000000, description: 'write/append 的文本内容' },
+        app: { type: 'string', description: 'uninstall_app 时要卸载的应用名' },
+        id: { type: 'string', description: 'uninstall_app 时可选：winget 的精确应用 id' },
+        olderThanDays: {
+          type: 'number',
+          minimum: 0,
+          maximum: 365,
+          description: 'clean_temp 时只清理超过多少天的临时文件，默认 7',
+        },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -264,6 +293,7 @@ export class ConciergeWorld implements World {
       this.lookTool(),
       this.filesTool(),
       this.controlTool(),
+      this.systemTool(),
     ];
   }
 
@@ -283,6 +313,13 @@ export class ConciergeWorld implements World {
           description: zh
             ? '打开或关闭陪看能力的开关；在会话里让 Coo 使用它们。'
             : 'Switches for companion abilities; ask Coo to use them in the conversation.',
+        },
+        {
+          id: SYSTEM_PANEL_ID,
+          title: zh ? '系统' : 'System',
+          description: zh
+            ? '系统级操作开关：修改/移动/删除文件、卸载应用、清理临时文件。默认关闭，开启需红色确认。'
+            : 'Switches for system-level operations: edit/move/delete files, uninstall apps and clean temp files. Off by default; enabling requires red confirmation.',
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
@@ -976,6 +1013,160 @@ export class ConciergeWorld implements World {
     return `文件：${target}（${formatFileSize(info.size)}）\n\n${clipped}`;
   }
 
+  private requireSystemAdmin(): void {
+    if (!this.settings.systemAdmin) {
+      throw new Error('「系统」里的「系统级操作」开关还没打开。请让用户在「系统」标签的红色确认弹窗里打开后再试。');
+    }
+  }
+
+  private absolutePath(value: unknown, name = 'path'): string {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) throw new Error(`${name} 不能为空。`);
+    return resolve(raw);
+  }
+
+  private guardDestructivePath(target: string): void {
+    if (dirname(target) === target) throw new Error('不能对整个磁盘根目录执行这个操作。');
+    if (target.toLowerCase() === resolve(homedir()).toLowerCase()) {
+      throw new Error('不能对用户主目录本身执行这个操作。');
+    }
+  }
+
+  private async recyclePath(target: string): Promise<string> {
+    this.guardDestructivePath(target);
+    let info;
+    try {
+      info = await stat(target);
+    } catch {
+      throw new Error(`找不到要删除的路径：${target}`);
+    }
+    if (process.platform !== 'win32') {
+      await rm(target, { recursive: info.isDirectory(), force: false });
+      return `已删除 ${target}。`;
+    }
+    const escaped = target.replace(/'/g, "''");
+    const method = info.isDirectory() ? 'DeleteDirectory' : 'DeleteFile';
+    const script =
+      'Add-Type -AssemblyName Microsoft.VisualBasic; ' +
+      `[Microsoft.VisualBasic.FileIO.FileSystem]::${method}('${escaped}', ` +
+      '[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, ' +
+      '[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)';
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      timeout: 25_000,
+      windowsHide: true,
+    });
+    return `已把 ${target} 移到回收站。`;
+  }
+
+  private async cleanTempFiles(daysRaw: unknown): Promise<string> {
+    const days = this.clampInt(daysRaw, 0, 365, 7);
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const dir = tmpdir();
+    const entries = await readdir(dir, { withFileTypes: true });
+    let removed = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        skipped += 1;
+        continue;
+      }
+      const full = join(dir, entry.name);
+      try {
+        const info = await stat(full);
+        if (info.mtimeMs > cutoff) {
+          skipped += 1;
+          continue;
+        }
+        await rm(full, { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return `临时目录 ${dir}：清理了 ${removed} 项超过 ${days} 天的内容，跳过 ${skipped} 项，${failed} 项无法清理。`;
+  }
+
+  private async uninstallApplication(args: Record<string, unknown>): Promise<string> {
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    const app = typeof args.app === 'string' ? args.app.trim() : '';
+    if (!id && !app) throw new Error('uninstall_app 需要 app 或 id。');
+    const cli = id
+      ? ['uninstall', '--id', id, '--exact', '--silent', '--accept-source-agreements', '--disable-interactivity']
+      : ['uninstall', '--name', app, '--silent', '--accept-source-agreements', '--disable-interactivity'];
+    try {
+      const result = await execFileAsync('winget', cli, {
+        timeout: 180_000,
+        windowsHide: true,
+        maxBuffer: 1024 * 1024,
+      });
+      const output = `${result.stdout}\n${result.stderr}`.trim();
+      return `已尝试卸载 ${id || app}：\n${clip(output, 2000) || 'winget 没有输出更多内容。'}`;
+    } catch (error) {
+      throw new Error(`卸载失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private systemTool(): ToolDef {
+    return {
+      ...CONCIERGE_TOOL_DECLS[6],
+      handler: async (args) => {
+        this.requireSystemAdmin();
+        const action = String(args.action ?? '');
+        switch (action) {
+          case 'write': {
+            const target = this.absolutePath(args.path);
+            const content = typeof args.content === 'string' ? args.content : '';
+            await mkdir(dirname(target), { recursive: true });
+            await writeFile(target, content, 'utf8');
+            return `已写入 ${target}（${Array.from(content).length} 个字符）。`;
+          }
+          case 'append': {
+            const target = this.absolutePath(args.path);
+            const content = typeof args.content === 'string' ? args.content : '';
+            await mkdir(dirname(target), { recursive: true });
+            await appendFile(target, content, 'utf8');
+            return `已追加写入 ${target}（${Array.from(content).length} 个字符）。`;
+          }
+          case 'make_dir': {
+            const target = this.absolutePath(args.path);
+            await mkdir(target, { recursive: true });
+            return `已创建目录 ${target}。`;
+          }
+          case 'copy': {
+            const from = this.absolutePath(args.path);
+            const to = this.absolutePath(args.to, 'to');
+            await mkdir(dirname(to), { recursive: true });
+            await cp(from, to, { recursive: true, errorOnExist: true, force: false });
+            return `已复制 ${from} → ${to}。`;
+          }
+          case 'move': {
+            const from = this.absolutePath(args.path);
+            const to = this.absolutePath(args.to, 'to');
+            this.guardDestructivePath(from);
+            await mkdir(dirname(to), { recursive: true });
+            try {
+              await rename(from, to);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+              await cp(from, to, { recursive: true, errorOnExist: true, force: false });
+              await rm(from, { recursive: true, force: false });
+            }
+            return `已移动 ${from} → ${to}。`;
+          }
+          case 'delete':
+            return this.recyclePath(this.absolutePath(args.path));
+          case 'uninstall_app':
+            return this.uninstallApplication(args);
+          case 'clean_temp':
+            return this.cleanTempFiles(args.olderThanDays);
+          default:
+            throw new Error(`未知系统操作：${action}`);
+        }
+      },
+    };
+  }
+
   private panelState(): Record<string, unknown> {
     const index = this.ensureIndex();
     return {
@@ -1052,7 +1243,9 @@ export class ConciergeWorld implements World {
   }
 
   private async panelInvoke(panel: string, method: string, args: unknown[]): Promise<unknown> {
-    if (panel !== PANEL_ID && panel !== COMPANION_PANEL_ID) throw new Error(`未知面板：${panel}`);
+    if (panel !== PANEL_ID && panel !== COMPANION_PANEL_ID && panel !== SYSTEM_PANEL_ID) {
+      throw new Error(`未知面板：${panel}`);
+    }
     const arg = recordOf(args[0]);
     switch (method) {
       case 'load':
@@ -1165,6 +1358,7 @@ export class ConciergeWorld implements World {
             typeof arg.companionScreen === 'boolean' ? arg.companionScreen : undefined,
           companionMedia: typeof arg.companionMedia === 'boolean' ? arg.companionMedia : undefined,
           companionFiles: typeof arg.companionFiles === 'boolean' ? arg.companionFiles : undefined,
+          systemAdmin: typeof arg.systemAdmin === 'boolean' ? arg.systemAdmin : undefined,
           companionControl:
             typeof arg.companionControl === 'boolean' ? arg.companionControl : undefined,
         });

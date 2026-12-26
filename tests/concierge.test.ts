@@ -50,12 +50,13 @@ describe('Concierge World', () => {
       'concierge_look',
       'concierge_files',
       'concierge_control',
+      'concierge_system',
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'companion']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'companion', 'system']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -180,6 +181,7 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_look');
     expect(prompt?.content).toContain('concierge_files');
     expect(prompt?.content).toContain('concierge_control');
+    expect(prompt?.content).toContain('concierge_system');
   });
 
   it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
@@ -473,6 +475,35 @@ describe('Concierge World', () => {
       call,
     )) as { text: string };
     expect(looked.text).toContain('hello companion');
+  });
+
+  it('系统级工具默认关闭，开启后可写、追加、复制、移动和删除文件', async () => {
+    const world = makeWorld();
+    const folder = join(scratchDir, 'system-ops');
+    mkdirSync(folder, { recursive: true });
+    const target = join(folder, 'note.txt');
+    await expect(
+      tool(world, 'concierge_system').handler({ action: 'write', path: target, content: 'x' }, call),
+    ).rejects.toThrow(/开关还没打开/);
+    await invoke(world, 'saveSettings', { systemAdmin: true });
+    const wrote = await tool(world, 'concierge_system').handler(
+      { action: 'write', path: target, content: 'hello' },
+      call,
+    );
+    expect(wrote).toContain('已写入');
+    expect(readFileSync(target, 'utf8')).toBe('hello');
+    await tool(world, 'concierge_system').handler({ action: 'append', path: target, content: ' world' }, call);
+    expect(readFileSync(target, 'utf8')).toBe('hello world');
+    const copied = join(folder, 'copy.txt');
+    await tool(world, 'concierge_system').handler({ action: 'copy', path: target, to: copied }, call);
+    expect(readFileSync(copied, 'utf8')).toBe('hello world');
+    const moved = join(folder, 'nested', 'moved.txt');
+    await tool(world, 'concierge_system').handler({ action: 'move', path: copied, to: moved }, call);
+    expect(readFileSync(moved, 'utf8')).toBe('hello world');
+    expect(() => readFileSync(copied, 'utf8')).toThrow();
+    const deleted = await tool(world, 'concierge_system').handler({ action: 'delete', path: moved }, call);
+    expect(deleted).toContain('回收站');
+    expect(() => readFileSync(moved, 'utf8')).toThrow();
   });
 
   it('面板推送：连接先收到当前状态，工具/面板/自动记忆写入后即时收到新状态，断开后不再推', async () => {
