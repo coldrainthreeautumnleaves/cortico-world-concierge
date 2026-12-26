@@ -1197,6 +1197,10 @@ describe('Concierge World', () => {
     expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
     expect(likelyDanmakuLine({ text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 })).toBe(false);
     expect(likelyDanmakuLine({ text: '听抖音', x: 800, y: 400, width: 50, height: 20 })).toBe(false);
+    expect(
+      likelyDanmakuLine({ text: '第 20 集： 深夜“治愈” 是治愈还是致郁 # 音于', x: 100, y: 150, width: 300, height: 25 }),
+    ).toBe(false);
+    expect(likelyDanmakuLine({ text: '戴上耳机一星晚曦一', x: 100, y: 150, width: 120, height: 25 })).toBe(true);
     // 作者水印 @星晚曦：同一帧里带这个名字的标题行也不是弹幕。
     const frameLines = [
       { text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 },

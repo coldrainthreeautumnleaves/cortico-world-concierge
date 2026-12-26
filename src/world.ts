@@ -470,6 +470,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 用户短暂切走（比如切到聊天窗口）时暂停，30 秒内切回不丢已收集的弹幕和基线。 */
   private danmakuPausedAt = 0;
   private readonly danmakuSeen = new Map<string, number>();
+  /** 同一帧里认出的作者水印名；OCR 不一定每帧都读到 @ 行，记住约 3 分钟，含这个名字的水印/标题行都不是弹幕。 */
+  private readonly recentDanmakuAuthors = new Map<string, number>();
   private pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }> = [];
   /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
   private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
@@ -1469,6 +1471,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.danmakuPrimed = false;
     this.danmakuPausedAt = 0;
     this.danmakuSeen.clear();
+    this.recentDanmakuAuthors.clear();
     this.pendingDanmaku = [];
   }
 
@@ -1567,8 +1570,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       for (const [key, at] of this.danmakuSeen) {
         if (now - at > DANMAKU_SEEN_TTL_MS) this.danmakuSeen.delete(key);
       }
+      for (const [name, at] of this.recentDanmakuAuthors) {
+        if (now - at > 180_000) this.recentDanmakuAuthors.delete(name);
+      }
+      for (const name of danmakuAuthorNames(ocr.lines)) this.recentDanmakuAuthors.set(name, now);
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
-      const authorNames = danmakuAuthorNames(ocr.lines);
+      const authorNames = [...this.recentDanmakuAuthors.keys()];
       const candidates = ocr.lines
         .filter(likelyDanmakuLine)
         .filter((line) => !authorNames.some((name) => line.text.includes(name)))

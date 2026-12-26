@@ -48,6 +48,8 @@ export function likelyDanmakuLine(line: OcrLine): boolean {
   if (!/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return false;
   if (DANMAKU_UI_WORDS.test(text)) return false;
   if (AUTHOR_WATERMARK_LINE.test(text)) return false;
+  // 视频标题/简介：「第 20 集：…」或带话题标签的行不是弹幕。
+  if (/^第\s*\d+\s*[集期话]/.test(text) || /[#＃][\u3400-\u9fffA-Za-z]{2,}/.test(text)) return false;
   if (/周前|天前|小时前|分钟前|次播放|人在看|粉丝|关注|点赞|评论|收藏|分享|举报|不感兴趣|倍速|连播|清屏|智能|高清|原画|流畅|超清|标清|弹幕设置|全屏|退出全屏/.test(text)) {
     return false;
   }
