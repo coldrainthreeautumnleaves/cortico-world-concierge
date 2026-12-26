@@ -87,6 +87,7 @@ import {
   type LoopbackHandle,
 } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
+import { webSearch } from './web-search.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -308,6 +309,21 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
       required: ['action', 'path'],
     },
   },
+  {
+    name: 'concierge_web_search',
+    description:
+      '联网搜一下网页（百度搜索结果摘要）。聊到不熟的歌/歌手/影视/游戏/梗/常识，想补一句来龙去脉或核对信息时用它查一下，再用一两句口语自然聊，别把整页念出来；搜不准或没查到就照实说没查到，别编。搜索结果可能不完整，引用前先核对。',
+    tags: ['read'],
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: { type: 'string', description: '要搜的关键词或问题；具体一点，比如「告五人 给你一瓶魔法药水 创作背景」' },
+        limit: { type: 'integer', minimum: 1, maximum: 8, description: '返回几条摘要，默认 5' },
+      },
+      required: ['query'],
+    },
+  },
 ];
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -491,7 +507,40 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.systemTool(),
       this.mediaTool(),
       this.reviewTool(),
+      this.webSearchTool(),
     ];
+  }
+
+  private webSearchTool(): ToolDef {
+    return {
+      ...CONCIERGE_TOOL_DECLS[9],
+      handler: async (args) => {
+        const arg = recordOf(args);
+        const query = typeof arg.query === 'string' ? arg.query.trim() : '';
+        if (!query) throw new Error('要搜什么？给我关键词或一句话。');
+        const limit =
+          typeof arg.limit === 'number' && Number.isFinite(arg.limit)
+            ? Math.max(1, Math.min(8, Math.round(arg.limit)))
+            : 5;
+        let results: Awaited<ReturnType<typeof webSearch>> = [];
+        try {
+          results = await webSearch(query, limit);
+        } catch {
+          results = [];
+        }
+        if (results.length === 0) {
+          return `没有搜到「${query}」的相关结果。可以换个关键词再搜，或者直接说你知道的/不知道的；别编。`;
+        }
+        const lines = [`网页搜索「${query}」：`];
+        results.forEach((item, index) => {
+          lines.push(`${index + 1}. ${item.title}`);
+          if (item.snippet) lines.push(`   ${item.snippet}`);
+          if (item.url) lines.push(`   ${item.url}`);
+        });
+        lines.push('', '这是搜索摘要，可能不完整或有错；引用前先核对。回答时像聊天一样说重点，别把整页念出来。');
+        return lines.join('\n');
+      },
+    };
   }
 
   webUi(language?: Language): WorldWebUiDecl {
@@ -1382,11 +1431,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       const prompt = videoLike
         ? screenshotTaken
-          ? '已附当前屏幕截图。别思考、别分析：在同一条回复里先用 pet_say 说一两句（像坐旁边一起看的朋友一样，看画面、字幕、弹幕自然接话，好看就夸、不对味就吐槽，也可以科普、开玩笑或聊剧情；别编造截图里没有的），紧接着调用 end_turn 收尾。开头用贴合语气的【happy】/【surprised】等表情，不要写【thinking】或分析过程。'
-          : '没附上可用截图，别假装看见；别思考、别分析：在同一条回复里先用 pet_say 说一两句（轻轻问一句在看什么或聊视频本身），再紧接 end_turn 收尾。开头别用【thinking】。'
+          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像跟熟人一起边刷边聊：只说自己的第一反应、感觉、联想或一个小吐槽（十几到几十个字），偶尔带一个你真的注意到的小细节就好。别当直播解说：不要描述画面、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普、每次都以问句结尾；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
+          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。'
         : recognizedSong
-          ? '别思考、别分析：在同一条回复里先用 pet_say 说一两句（这是从电脑正在播放的声音里识曲听到的歌，媒体会话标题可能不是歌名；像有情绪的朋友一样聊聊这首歌/歌手/歌词，可以夸、吐槽、科普或问用户是不是在听这首），再紧接 end_turn 收尾。开头用【happy】等自然表情，不要写【thinking】或分析过程。'
-          : '别思考、别分析：在同一条回复里先用 pet_say 说一两句（像有情绪的朋友一样，听到这句歌词自然接话——好听就夸、不对味就吐槽，也可以接歌词、讲点歌曲/歌手科普或开玩笑），再紧接 end_turn 收尾。开头用【happy】等自然表情，不要写【thinking】或分析过程。';
+          ? '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
+          : '可以想一下，需要就查一查；同一条回复里先 pet_say 随口接一两句、再 end_turn 收尾：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽，想接就接半句歌词；别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
@@ -1503,8 +1552,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const lines = [
         `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
         screenshotTaken
-          ? '已附当前屏幕截图。别思考、别分析：在同一条回复里先用 pet_say 说一两句（像坐在旁边一起玩的朋友一样，看画面自然接话——操作帅就夸、失误就笑或吐槽、难关给简短提醒/支招，也可以聊剧情、科普游戏知识或开玩笑；别编造截图里没有的），紧接着调用 end_turn 收尾。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】或分析过程。'
-          : '没附上可用截图，别假装看见；别思考、别分析：在同一条回复里先用 pet_say 说一两句（问一句玩到哪了或聊游戏本身），再紧接 end_turn 收尾。开头别用【thinking】。',
+          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
+          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。',
         '不要提这条提醒，也不要说“检测到你在玩游戏”。',
       ];
       if (this.isConversationBusy()) return;
@@ -1695,7 +1744,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              '电脑正在播放的声音自动转的文字（可能有错）。别思考、别分析：在同一条回复里先用 pet_say 说一两句（像有情绪的朋友一样自然接话、聊感受或接梗；没听清或只是杂音就别硬回），再紧接 end_turn 收尾。开头别用【thinking】或分析过程，不要提这条提醒，也不要说“检测到声音”。',
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口接一两句、再 end_turn 收尾：像在旁边听着的熟人，有话就接个梗、说自己的感受或联想；没听清/只是杂音/无关就别硬回（只调用 end_turn）。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },

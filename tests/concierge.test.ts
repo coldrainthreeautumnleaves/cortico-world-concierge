@@ -15,6 +15,7 @@ import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono } from '../src/audio.ts';
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
+import { parseBaiduResults } from '../src/web-search.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -60,6 +61,7 @@ describe('Concierge World', () => {
       'concierge_system',
       'concierge_media',
       'concierge_review',
+      'concierge_web_search',
     ]);
     expect(world.envPromptVars()).toEqual({});
     const ui = world.webUi('zh');
@@ -795,6 +797,21 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive()).toBe(true);
     internals.lastCompanionAt = Date.now() - 20_500;
     expect(internals.companionCooldownActive()).toBe(false);
+  });
+
+  it('联网搜索：从百度结果页解析标题、摘要和链接', () => {
+    const html = [
+      '<h3 class="t"><a href="http://www.baidu.com/link?url=abc">给你一瓶<em>魔法药水</em> - 百度百科</a></h3>',
+      '<div><p class="_paragraph_x sc-paragraph">《给你一瓶魔法药水》是告五人演唱的歌曲&amp;由潘云安作词。</p></div>',
+      '<h3 class="t"><a href="https://example.com/b">第二条结果</a></h3>',
+      '<div><p class="content-right_x">第二段摘要内容足够长。</p></div>',
+    ].join('');
+    const results = parseBaiduResults(html, 5);
+    expect(results).toHaveLength(2);
+    expect(results[0]?.title).toBe('给你一瓶魔法药水 - 百度百科');
+    expect(results[0]?.url).toContain('baidu.com/link');
+    expect(results[0]?.snippet).toContain('告五人演唱的歌曲&由潘云安作词');
+    expect(results[1]?.snippet).toBe('第二段摘要内容足够长。');
   });
 
   it('陪听陪看：视频事件会附带当前屏幕截图，不再只靠媒体标题', async () => {
