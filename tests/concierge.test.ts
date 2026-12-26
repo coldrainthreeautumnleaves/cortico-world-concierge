@@ -232,9 +232,13 @@ describe('Concierge World', () => {
     await expect(invoke(world, 'importData', { payload: { hello: 'world' } })).rejects.toThrow();
   });
 
-  it('自动回忆：每轮结束按最后一句用户消息预取相关记忆，piggyback 搭下一批', async () => {
+  it('自动回忆：新消息投递时用这一句检索资料，并带上全部记忆，抢占补进当前轮', async () => {
     const world = makeWorld();
     await tool(world, 'concierge_remember').handler({ text: '我喜欢美式咖啡，不加糖。' }, call);
+    await tool(world, 'concierge_add_knowledge').handler(
+      { title: '咖啡笔记', content: '手冲咖啡建议水温在九十度左右。' },
+      call,
+    );
     const host = new FakeHost();
     (host.store as unknown as { range: () => unknown[] }).range = () => [{
       cursor: 5,
@@ -242,17 +246,18 @@ describe('Concierge World', () => {
       type: 'desktop-pet.message',
       source: 'desktop-pet',
       origin: 'internal',
-      text: '用户：今天想喝美式咖啡',
-      meta: { text: '今天想喝美式咖啡', via: 'chat' },
+      text: '用户：今天想喝咖啡',
+      meta: { text: '今天想喝咖啡', via: 'chat' },
     }];
     await world.start(host);
-    world.onTurnEnded();
+    world.onRunPhase({ state: 'delivering', running: [], enteredAt: new Date().toISOString() });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const recall = host.events.find((event) => event.type === 'concierge.recall');
     expect(recall).toBeTruthy();
     expect(recall?.text).toContain('美式咖啡');
+    expect(recall?.text).toContain('手冲咖啡');
     const idx = host.events.indexOf(recall!);
-    expect(host.pushOpts[idx]?.trigger).toBe('piggyback');
+    expect(host.pushOpts[idx]?.trigger).toBe('preempt');
   });
 
   it('自动记忆：开启后把「记住…」整句自动存成记忆，默认关', async () => {

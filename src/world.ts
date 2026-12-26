@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { Language } from 'cortico/core/language.ts';
 import type {
   BlobInput,
+  RunPhase,
   ToolDef,
   ToolOutcome,
   World,
@@ -270,6 +271,8 @@ export class ConciergeWorld implements World {
   private autoIndexError = '';
   private autoIndexTask: Promise<void> | null = null;
   private autoIndexQueued = false;
+  private recallTask: Promise<void> | null = null;
+  private recallQueued = false;
   /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
   private readonly desktop = new DesktopController();
   private lastScreen: ScreenFrame | null = null;
@@ -379,14 +382,41 @@ export class ConciergeWorld implements World {
     this.desktop.close();
   }
 
-  /** 一轮结束：预取与最后一句用户消息相关的记忆/资料（搭下一批投递），并按设置自动记下明确要求记住的话。 */
+  /** 一轮结束：按设置自动记下明确要求记住的话。 */
   onTurnEnded(): void {
-    if (this.settings.autoRecall) {
-      void this.autoRecall().catch(() => {});
-    }
     if (this.settings.autoMemory) {
       void this.autoRemember().catch(() => {});
     }
+  }
+
+  /**
+   * 新一批用户消息开始投递时，用这一句立刻查记忆/资料并抢占式补进当前这一轮。
+   * 不能等这一轮结束再查：那时带上的会是上一句的内容，救不了眼前的问题。
+   */
+  onRunPhase(phase: RunPhase): void {
+    if (phase.state === 'delivering' && phase.round === undefined) this.scheduleTurnRecall();
+  }
+
+  private scheduleTurnRecall(): void {
+    if (!this.settings.autoRecall) return;
+    if (this.recallTask) {
+      this.recallQueued = true;
+      return;
+    }
+    const task = Promise.resolve().then(async () => {
+      try {
+        do {
+          this.recallQueued = false;
+          await this.autoRecall();
+        } while (this.recallQueued);
+      } catch {
+        // Recall is best-effort and must never break the conversation turn.
+      } finally {
+        if (this.recallTask === task) this.recallTask = null;
+        if (this.recallQueued) this.scheduleTurnRecall();
+      }
+    });
+    this.recallTask = task;
   }
 
   private invalidateIndex(): void {
@@ -664,15 +694,39 @@ export class ConciergeWorld implements World {
     this.lastRecallCursor = message.cursor;
     const query = message.text.slice(0, 300).trim();
     if (query.length < 2) return;
-    const index = this.ensureIndex();
-    const hits = searchIndex(index, this.store.listMemories(), this.store.listDocs(), query, AUTO_RECALL_LIMIT);
-    if (hits.memories.length === 0 && hits.docs.length === 0) return;
+    const hits = await this
+      .hybridSearch(query, AUTO_RECALL_LIMIT)
+      .catch(() => ({ memories: [], docs: [] }));
+    const allMemories = this.store
+      .listMemories()
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const shownMemories: Array<{ id: string; text: string }> = [];
+    let budget = 0;
+    for (const memory of allMemories) {
+      if (shownMemories.length >= 40 || budget >= 5000) break;
+      const text = clip(memory.text.replace(/\s+/g, ' '), 240);
+      shownMemories.push({ id: memory.id, text });
+      budget += text.length;
+    }
+    const docs = hits.docs.slice(0, AUTO_RECALL_LIMIT);
+    if (shownMemories.length === 0 && docs.length === 0) return;
 
     const lines = [
-      '【自动回忆 · 仅供参考】上一条消息可能和这些记忆/资料有关。和当前话题相关就自然用上；无关就忽略，别当清单念。',
+      '【自动回忆 · 仅供参考】下面是根据用户刚才这条消息自动带上的记忆和资料。和当前话题相关就自然用上；无关就忽略，别当清单念。',
     ];
-    for (const hit of hits.memories) lines.push(`- 记忆：${clip(hit.memory.text, 180)}`);
-    for (const hit of hits.docs) lines.push(`- 资料《${hit.doc.title}》：${clip(hit.snippet, 200)}`);
+    if (shownMemories.length > 0) {
+      lines.push('记忆：');
+      for (const memory of shownMemories) lines.push(`- ${memory.text}`);
+      const hiddenCount = allMemories.length - shownMemories.length;
+      if (hiddenCount > 0) lines.push(`- 还有 ${hiddenCount} 条记忆没展开；需要时用 concierge_search 查。`);
+    }
+    if (docs.length > 0) {
+      lines.push('可能相关的资料：');
+      for (const hit of docs) {
+        lines.push(`- 《${hit.doc.title}》：${clip(hit.snippet.replace(/\s+/g, ' '), 220)}`);
+      }
+    }
     await host.pushEvent(
       {
         type: 'concierge.recall',
@@ -683,11 +737,11 @@ export class ConciergeWorld implements World {
         text: lines.join('\n'),
         meta: {
           query: query.slice(0, 120),
-          memoryIds: hits.memories.map((hit) => hit.memory.id),
-          docIds: hits.docs.map((hit) => hit.doc.id),
+          memoryIds: shownMemories.map((memory) => memory.id),
+          docIds: docs.map((hit) => hit.doc.id),
         },
       },
-      { trigger: 'piggyback' },
+      { trigger: 'preempt' },
     );
   }
 
