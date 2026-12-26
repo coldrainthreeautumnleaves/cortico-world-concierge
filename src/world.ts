@@ -1433,11 +1433,22 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const timer = setTimeout(() => {
       this.danmakuTimer = null;
       void this.pollDanmakuWatcher().finally(() => {
-        if (this.host) this.scheduleDanmakuWatcher();
+        if (this.host) this.scheduleDanmakuWatcher(this.danmakuNextDelayMs());
       });
     }, Math.max(1_000, delayMs));
     timer.unref?.();
     this.danmakuTimer = timer;
+  }
+
+  /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和 20 秒冷却相位锁死。 */
+  private danmakuNextDelayMs(): number {
+    if (this.pendingDanmaku.length > 0) {
+      if (this.isConversationBusy()) return 2_000;
+      if (this.companionPreparing) return 1_500;
+      const remaining = COMPANION_COOLDOWN_MS - (Date.now() - this.lastCompanionAt);
+      if (remaining > 0) return Math.max(1_000, remaining + 250);
+    }
+    return DANMAKU_POLL_INTERVAL_MS;
   }
 
   private resetDanmakuWatcherState(): void {
