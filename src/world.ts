@@ -460,6 +460,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private pendingMediaSwitch = false;
   /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
   private mediaSessionPlaying = false;
+  /** 非直播媒体的进度是否真的在走；抖音推荐流常常一直停在 0:00，标题也固定不变。 */
+  private lastObservedMediaPosition = 0;
+  private lastObservedMediaPositionAt = 0;
+  private mediaSessionStale = false;
   private lastRecognizeKey = '';
   private lastRecognizeAt = 0;
   private lastRecognizedSong: RecognizedSong | null = null;
@@ -1409,6 +1413,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion) return;
       if (!now || !now.title) {
         this.mediaSessionPlaying = false;
+        this.lastObservedMediaPositionAt = 0;
+        this.mediaSessionStale = false;
         this.pendingMediaSwitch = false;
         this.lastMediaKey = '';
         this.lastMediaWasVideo = false;
@@ -1420,6 +1426,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       if (now.status !== 'Playing') {
         this.mediaSessionPlaying = false;
+        this.lastObservedMediaPositionAt = 0;
+        this.mediaSessionStale = false;
         if (now.status === 'Stopped' || now.status === 'Closed') {
           this.lastMediaKey = '';
           this.pendingMediaSwitch = false;
@@ -1429,6 +1437,21 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       this.mediaSessionPlaying = true;
       const roughKind = this.nowPlayingKind(now);
+      if (roughKind === 'live' || now.durationSeconds <= 0) {
+        this.lastObservedMediaPositionAt = 0;
+        this.lastObservedMediaPosition = now.positionSeconds;
+        this.mediaSessionStale = false;
+      } else {
+        if (
+          this.lastObservedMediaPositionAt === 0 ||
+          Math.abs(now.positionSeconds - this.lastObservedMediaPosition) > 0.05
+        ) {
+          this.lastObservedMediaPositionAt = Date.now();
+        }
+        this.lastObservedMediaPosition = now.positionSeconds;
+        // 8 秒内进度完全不动而会话仍报 Playing、声音也还在响：抖音等 App 的会话信息已经卡住。
+        this.mediaSessionStale = Date.now() - this.lastObservedMediaPositionAt > 8_000;
+      }
       const previousPosition = this.lastMediaPosition;
       const previousDuration = this.lastMediaDuration;
       const previousStatus = this.lastMediaStatus;
@@ -1445,6 +1468,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (mediaSwitched) this.pendingMediaSwitch = true;
       const contentSwitched = mediaSwitched || this.pendingMediaSwitch;
       const isNew = key !== this.lastMediaKey || contentSwitched;
+      if (key !== this.lastMediaKey || mediaSwitched) {
+        this.lastObservedMediaPositionAt = Date.now();
+        this.mediaSessionStale = false;
+      }
       if (mediaSwitched) {
         // Same generic title (e.g. a Douyin feed video) but a new clip/song started within it:
         // treat it as new media and don't reuse the previous recognition result.
@@ -1554,25 +1581,32 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         }
       }
       const liveVideoPrompt =
-        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像跟熟人一起看直播：聊此刻真正注意到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是直播（实时进行中，不是录播视频）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看直播：聊此刻真正注意到的一点、你的感受或小吐槽（十几到几十个字）就够；别猜接下来剧情、别当录播解说、别说换下一集/快进，不要复述弹幕字幕、不要报在线人数或进度、不总结；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const recordedVideoPrompt =
-        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像跟熟人一起看视频：说自己的感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
+        '已附当前屏幕截图。这是视频（录播或短视频，不是直播）。开口前先看清楚画面、认真想一下（需要就查一查），再把结论随口说出来；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像跟熟人一起看视频：说自己的感受、联想或一个小吐槽（十几到几十个字），偶尔带一个真注意到的小细节；别当解说、不要复述弹幕/字幕、不要报进度或总结，也别每次都科普或发问；截图里没有的别编，别把它说成直播。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。';
       const liveOrVideo = mediaKind === 'live' ? '直播（实时进行中，不是录播视频）' : '视频（录播或短视频，不是直播）';
+      const mediaStaleLine =
+        this.mediaSessionStale && videoLike
+          ? screenshotTaken
+            ? '系统媒体会话的标题/进度停住没更新，可能已经换了内容；这是刚拍的当前屏幕截图，请以截图里真正的画面和当前听到的内容为准，别按旧标题或刚才聊的话题接。'
+            : '系统媒体会话的标题/进度停住没更新，可能已经换了内容；请以当前听到的内容为准，别按旧标题或刚才聊的话题接。'
+          : '';
       const prompt = videoLike
         ? screenshotTaken
           ? mediaKind === 'live'
             ? liveVideoPrompt
             : recordedVideoPrompt
-          : `没附上可用截图，别假装看见；可以想一下，需要就查一查；这是${liveOrVideo}；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。`
+          : `没附上可用截图，别假装看见；可以想一下，需要就查一查；这是${liveOrVideo}；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。不要写【thinking】。`
         : recognizedSong
           ? mediaKind === 'live'
-            ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
-            : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一条回复里先 pet_say 随口聊一两句、再 end_turn 收尾：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
-          : '可以想一下，需要就查一查；同一条回复里先 pet_say 随口接一两句、再 end_turn 收尾：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽，想接就接半句歌词；别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
+            ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
+            : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽，想接就接半句歌词；别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
+          : '可以想一下，需要就查一查；同一次输出里把 pet_say（随口接一两句）和 end_turn 两个工具调用一起给出，别分两轮：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽，想接就接半句歌词；别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
       const lines = [
         '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
+        mediaStaleLine,
         recognizedSong
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
@@ -1709,8 +1743,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const lines = [
         `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
         screenshotTaken
-          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一条回复里先 pet_say 随口说一两句、再 end_turn 收尾。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
-          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一条回复里先 pet_say 随口问/聊一两句、再 end_turn 收尾。不要写【thinking】。',
+          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
+          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。不要写【thinking】。',
         '不要提这条提醒，也不要说“检测到你在玩游戏”。',
       ];
       if (this.isConversationBusy()) return;
@@ -1940,7 +1974,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
               ...this.heardMediaContextLines(),
-              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。这是此刻环境里的声音，不一定接着刚才那首歌/那个视频：如果内容和上文接不上，就当作换了新内容直接回应这句，别硬说成还是刚才的，也别把两边的歌词/画面混在一起。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。这是此刻环境里的声音，不一定接着刚才那首歌/那个视频：如果内容和上文接不上，就当作换了新内容直接回应这句，别硬说成还是刚才的，也别把两边的歌词/画面混在一起。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },
@@ -1965,7 +1999,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 给听声事件补上当前/刚切换的媒体信息，避免抖音等不报标题时 Coo 还按旧内容接话。 */
   private heardMediaContextLines(): string[] {
     const lines: string[] = [];
-    if (this.recentMediaTitle && Date.now() - this.recentMediaAt < 10 * 60_000) {
+    if (this.mediaSessionStale) {
+      lines.push(
+        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前很可能已经换了视频/音乐；不要把下面听到的接到之前聊的歌曲、视频或人物上，只按这一条听到的回应。',
+      );
+      if (this.recentMediaTitle) {
+        lines.push(`旧的媒体记录（可能已经不对应当前内容）：${this.recentMediaTitle}`);
+      }
+    } else if (this.recentMediaTitle && Date.now() - this.recentMediaAt < 10 * 60_000) {
       const kind =
         this.recentMediaKind === 'live'
           ? '直播'

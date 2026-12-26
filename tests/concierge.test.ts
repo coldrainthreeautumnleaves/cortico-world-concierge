@@ -1058,6 +1058,7 @@ describe('Concierge World', () => {
       previousMediaTitle: string;
       mediaSwitchedAt: number;
       mediaSessionPlaying: boolean;
+      mediaSessionStale: boolean;
       heardMediaContextLines: () => string[];
     };
     internals.recentMediaTitle = '抖音-记录美好生活';
@@ -1073,6 +1074,14 @@ describe('Concierge World', () => {
     expect(text).toContain('刚刚换过内容');
     expect(text).toContain('半生雪 — 七叔（叶泽浩）');
     expect(text).toContain('不要当成上一首/上一个视频');
+
+    // Douyin feed session freezes its title/timeline while the user keeps swiping videos:
+    // do not present the old title as the current media.
+    internals.mediaSessionStale = true;
+    const stale = internals.heardMediaContextLines().join('\n');
+    expect(stale).toContain('系统媒体会话信息已经停住没更新');
+    expect(stale).toContain('旧的媒体记录（可能已经不对应当前内容）');
+    expect(stale).toContain('只按这一条听到的回应');
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
