@@ -1,18 +1,39 @@
-/** 气泡朗读：优先用 Edge 神经语音，失败时回退 Windows 本机中文语音。 */
-import { execFile, spawn } from 'node:child_process';
+/** 气泡朗读：优先用 Edge 神经语音（流式、可被新气泡打断），失败时快速回退 Windows 本机中文语音。 */
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
-const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 const TTS_SCRIPT = fileURLToPath(new URL('./tts.ps1', import.meta.url));
 export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural';
+
+type SpeechOutcome = 'ok' | 'failed' | 'cancelled';
+
+/** 每次新朗读或打断都会递增；旧的朗读用旧 token 判断自己是否已经过期。 */
+let speechToken = 0;
+/** 当前正在播放/连接的朗读的取消函数。 */
+let activeCancel: (() => void) | null = null;
+
+/** 立刻停止当前朗读（播放器和 Edge 连接都停），用于新气泡一到就先念新的。 */
+export function interruptSpeech(): void {
+  speechToken += 1;
+  const cancel = activeCancel;
+  activeCancel = null;
+  try {
+    cancel?.();
+  } catch {
+    // Already stopped.
+  }
+}
+
+function registerCancel(cancel: () => void): () => void {
+  activeCancel = cancel;
+  return () => {
+    if (activeCancel === cancel) activeCancel = null;
+  };
+}
 
 function clampVolume(volume: number): number {
   const value = Number.isFinite(volume) ? Math.round(volume) : 100;
@@ -34,7 +55,6 @@ function sapiRate(speed: number): number {
 }
 
 interface EdgeTtsLike {
-  ttsPromise?: (text: string, file: string) => Promise<void>;
   streamAudio?: (text: string) => AsyncGenerator<Buffer | unknown>;
 }
 
@@ -62,109 +82,162 @@ export function cleanSpeechText(raw: string): string {
     .trim();
 }
 
-async function speakWithEdge(text: string, voice: string, volume: number, speed: number): Promise<boolean> {
+async function speakWithEdge(
+  text: string,
+  voice: string,
+  volume: number,
+  speed: number,
+  token: number,
+): Promise<SpeechOutcome> {
   const { EdgeTTS } = require('node-edge-tts') as { EdgeTTS: new (opts: Record<string, unknown>) => EdgeTtsLike };
   const options = {
     voice,
     lang: 'zh-CN',
     outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-    timeout: 20_000,
+    // Edge 偶尔连接超时/429：6 秒还没开始出声就重试，别让用户等满 20 秒。
+    timeout: 6_000,
     rate: edgeRate(speed),
   };
-  // 1) Stream chunks straight into ffplay: first words start in ~0.6–1s instead of waiting for the whole mp3.
-  try {
-    const tts = new EdgeTTS(options);
-    if (typeof tts.streamAudio === 'function') {
-      const ffplay = spawn(
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (token !== speechToken) return 'cancelled';
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+    if (token !== speechToken) return 'cancelled';
+    let ffplay: ReturnType<typeof spawn> | null = null;
+    let iterator: AsyncGenerator<Buffer | unknown> | null = null;
+    let unregister: (() => void) | null = null;
+    let cancelled = false;
+    try {
+      const tts = new EdgeTTS(options);
+      if (typeof tts.streamAudio !== 'function') return 'failed';
+      iterator = tts.streamAudio(text);
+      ffplay = spawn(
         resolveFfplay(),
         ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(clampVolume(volume)), '-f', 'mp3', '-i', 'pipe:0'],
         { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
       );
-      ffplay.stdin?.on('error', () => {});
+      const stdin = ffplay.stdin;
+      if (!stdin) {
+        ffplay.kill();
+        return 'failed';
+      }
+      stdin.on('error', () => {});
       const closed = new Promise<number | null>((resolve) => {
-        ffplay.once('close', (code) => resolve(code));
-        ffplay.once('error', () => resolve(-1));
+        ffplay!.once('close', (code) => resolve(code));
+        ffplay!.once('error', () => resolve(-1));
       });
-      let gotAudio = false;
-      try {
-        for await (const chunk of tts.streamAudio(text)) {
-          if (!Buffer.isBuffer(chunk)) continue;
-          gotAudio = true;
-          if (!ffplay.stdin.write(chunk)) await once(ffplay.stdin, 'drain');
-        }
+      const cancel = () => {
+        cancelled = true;
         try {
-          ffplay.stdin.end();
-        } catch {
-          // Already closed.
-        }
-        const code = await closed;
-        if (gotAudio && code === 0) return true;
-      } catch {
-        try {
-          ffplay.kill();
+          ffplay?.kill();
         } catch {
           // Already gone.
         }
-        await closed.catch(() => null);
+        try {
+          void iterator?.return(undefined).catch(() => {});
+        } catch {
+          // Already closed.
+        }
+      };
+      unregister = registerCancel(cancel);
+      let gotAudio = false;
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        if (cancelled || token !== speechToken) {
+          cancel();
+          break;
+        }
+        if (!Buffer.isBuffer(next.value)) continue;
+        gotAudio = true;
+        if (!stdin.write(next.value)) {
+          try {
+            await once(stdin, 'drain');
+          } catch {
+            cancel();
+            break;
+          }
+        }
       }
-    }
-  } catch {
-    // Fall through to the buffered path below.
-  }
-  // 2) Buffered fallback: synthesize the whole mp3, then play it.
-  const dir = await mkdtemp(join(tmpdir(), 'concierge-tts-'));
-  const file = join(dir, 'voice.mp3');
-  try {
-    let ok = false;
-    for (let attempt = 0; attempt < 2 && !ok; attempt += 1) {
       try {
-        const tts = new EdgeTTS(options);
-        if (typeof tts.ttsPromise !== 'function') return false;
-        await tts.ttsPromise(text, file);
-        const info = await stat(file).catch(() => null);
-        ok = Boolean(info && info.size > 100);
+        stdin.end();
       } catch {
-        ok = false;
+        // Already closed.
       }
-      if (!ok && attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700));
+      const code = await closed;
+      if (cancelled || token !== speechToken) return 'cancelled';
+      if (gotAudio && code === 0) return 'ok';
+    } catch {
+      if (cancelled || token !== speechToken) return 'cancelled';
+      try {
+        ffplay?.kill();
+      } catch {
+        // Already gone.
+      }
+    } finally {
+      unregister?.();
     }
-    if (!ok) return false;
-    await execFileAsync(
-      resolveFfplay(),
-      ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(clampVolume(volume)), '-i', file],
-      { timeout: 120_000, windowsHide: true, maxBuffer: 256 * 1024 },
-    );
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+  return token !== speechToken ? 'cancelled' : 'failed';
 }
 
-async function speakWithSapi(text: string, volume: number, speed: number): Promise<boolean> {
-  if (process.platform !== 'win32') return false;
+async function speakWithSapi(text: string, volume: number, speed: number, token: number): Promise<SpeechOutcome> {
+  if (process.platform !== 'win32') return 'failed';
   const base64 = Buffer.from(text, 'utf8').toString('base64');
-  try {
-    await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        TTS_SCRIPT,
-        base64,
-        String(clampVolume(volume)),
-        String(sapiRate(speed)),
-      ],
-      { timeout: 120_000, windowsHide: true, maxBuffer: 256 * 1024, encoding: 'utf8' },
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return await new Promise<SpeechOutcome>((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          TTS_SCRIPT,
+          base64,
+          String(clampVolume(volume)),
+          String(sapiRate(speed)),
+        ],
+        { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] },
+      );
+    } catch {
+      resolve('failed');
+      return;
+    }
+    let settled = false;
+    let cancelled = false;
+    let unregister: (() => void) | null = null;
+    const finish = (outcome: SpeechOutcome) => {
+      if (settled) return;
+      settled = true;
+      unregister?.();
+      resolve(outcome);
+    };
+    unregister = registerCancel(() => {
+      cancelled = true;
+      try {
+        child.kill();
+      } catch {
+        // Already gone.
+      }
+      finish('cancelled');
+    });
+    child.once('error', () => finish('failed'));
+    child.once('close', (code) => {
+      if (cancelled || token !== speechToken) finish('cancelled');
+      else finish(code === 0 ? 'ok' : 'failed');
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // Already gone.
+      }
+      finish('failed');
+    }, 120_000);
+    timer.unref?.();
+  });
 }
 
 export async function speakText(
@@ -176,8 +249,13 @@ export async function speakText(
   if (process.platform !== 'win32') return false;
   const text = cleanSpeechText(raw);
   if (!text) return false;
+  // 新气泡一开口就打断上一段朗读，让耳朵听到的永远是当前气泡。
+  interruptSpeech();
+  const token = speechToken;
   if (voiceName && voiceName !== 'local') {
-    if (await speakWithEdge(text, voiceName, volume, speed)) return true;
+    const outcome = await speakWithEdge(text, voiceName, volume, speed, token);
+    if (outcome === 'cancelled' || token !== speechToken) return false;
+    if (outcome === 'ok') return true;
   }
-  return speakWithSapi(text, volume, speed);
+  return (await speakWithSapi(text, volume, speed, token)) === 'ok';
 }

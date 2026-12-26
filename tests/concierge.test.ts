@@ -884,6 +884,55 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('媒体切换：同一标题的短视频换了（进度回跳）也算新内容，立即触发；同一段不会重复触发', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    let current = {
+      title: '抖音-记录美好生活',
+      artist: '',
+      album: '',
+      status: 'Playing',
+      positionSeconds: 9,
+      durationSeconds: 15,
+      appId: 'electron.app.douyin',
+    };
+    const internals = world as unknown as {
+      readCurrentMediaForCompanion: () => Promise<typeof current>;
+      captureScreenFrame: () => Promise<unknown>;
+      recognizeSongFromAudio: () => Promise<null>;
+      pollMediaCompanion: () => Promise<void>;
+      lastCompanionAt: number;
+    };
+    internals.readCurrentMediaForCompanion = async () => current;
+    internals.captureScreenFrame = async () => ({
+      bytes: Buffer.from('fake-jpeg'),
+      width: 960,
+      height: 540,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      originX: 0,
+      originY: 0,
+    });
+    internals.recognizeSongFromAudio = async () => null;
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true });
+    await internals.pollMediaCompanion();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(1);
+
+    // Same title/artist/album/app, but the clip restarted (progress jumped back): new content.
+    internals.lastCompanionAt = 0;
+    current = { ...current, positionSeconds: 0.3 };
+    await internals.pollMediaCompanion();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(2);
+
+    // Playing along the same clip: no extra trigger.
+    current = { ...current, positionSeconds: 1.1 };
+    await internals.pollMediaCompanion();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(2);
+    await world.stop();
+  });
+
   it('气泡朗读：清理舞台说明，并由「朗读」开关控制', async () => {
     expect(cleanSpeechText('【微笑】你好呀！<look>今天也要开心。')).toBe('你好呀！ 今天也要开心。');
     const world = makeWorld();

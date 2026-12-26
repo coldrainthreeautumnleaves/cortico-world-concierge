@@ -75,7 +75,7 @@ import {
   type DanmakuResult,
   type VideoInfo,
 } from './video.ts';
-import { cleanSpeechText, speakText } from './tts.ts';
+import { cleanSpeechText, interruptSpeech, speakText } from './tts.ts';
 import { reviewDocument, reviewMedia } from './review.ts';
 import { isGameForeground, readForegroundState, type ForegroundState } from './game.ts';
 import {
@@ -443,6 +443,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
+  private lastMediaPosition = 0;
+  private lastMediaDuration = 0;
+  private lastMediaStatus = '';
   private lastRecognizeKey = '';
   private lastRecognizeAt = 0;
   private lastRecognizedSong: RecognizedSong | null = null;
@@ -462,6 +465,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 朗读队列：按气泡出现顺序念，最多排 4 条；积压超过 4 条才丢掉最旧的待播条目，正常气泡不再被覆盖。 */
   private voicePending: Array<{ text: string; voiceName: string; volume: number; speed: number }> = [];
   private voiceRunning: Promise<void> | null = null;
+  private voiceStartedAt = 0;
   /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
   private lastCompanionAt = 0;
   /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
@@ -1391,11 +1395,39 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastMediaKey = '';
         this.lastMediaWasVideo = false;
         this.lastMediaCommentAt = 0;
+        this.lastMediaPosition = 0;
+        this.lastMediaDuration = 0;
+        this.lastMediaStatus = '';
         return;
       }
-      if (now.status !== 'Playing') return;
-      const key = `${now.title}\u0000${now.artist}\u0000${now.album}`;
-      const isNew = key !== this.lastMediaKey;
+      if (now.status !== 'Playing') {
+        if (now.status === 'Stopped' || now.status === 'Closed') this.lastMediaKey = '';
+        this.lastMediaStatus = now.status;
+        return;
+      }
+      const roughKind = this.nowPlayingKind(now);
+      const previousPosition = this.lastMediaPosition;
+      const previousDuration = this.lastMediaDuration;
+      const previousStatus = this.lastMediaStatus;
+      const durationChanged =
+        roughKind !== 'live' && previousDuration > 0 && Math.abs(now.durationSeconds - previousDuration) > 2;
+      const positionReset =
+        roughKind !== 'live' && previousPosition > 0 && now.positionSeconds + 3 < previousPosition;
+      const playbackRestarted = previousStatus !== '' && previousStatus !== 'Playing';
+      const mediaSwitched = durationChanged || positionReset || playbackRestarted;
+      this.lastMediaPosition = now.positionSeconds;
+      this.lastMediaDuration = now.durationSeconds;
+      this.lastMediaStatus = now.status;
+      const key = `${now.title}\u0000${now.artist}\u0000${now.album}\u0000${now.appId}`;
+      const isNew = key !== this.lastMediaKey || mediaSwitched;
+      if (mediaSwitched) {
+        // Same generic title (e.g. a Douyin feed video) but a new clip/song started within it:
+        // treat it as new media and don't reuse the previous recognition result.
+        this.lastRecognizeKey = '';
+        this.lastRecognizedSong = null;
+        this.lastRecognizeAt = 0;
+        this.lastMediaKey = '';
+      }
       // 音乐/视频都持续陪：同一首/同一个视频每约 30 秒才会再说一句，避免又密又吵。
       const repeatDue = !isNew && Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
       if (!isNew && !repeatDue) return;
@@ -1675,7 +1707,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   ): Promise<void> {
     this.voicePending.push({ text, voiceName, volume, speed });
     while (this.voicePending.length > 4) this.voicePending.shift();
-    if (!this.voiceRunning) this.voiceRunning = this.drainVoiceQueue();
+    if (this.voiceRunning) {
+      // A newer bubble preempts an ongoing line (but not one that literally just started, so
+      // multiple bubbles emitted back-to-back still get their first moments heard).
+      if (Date.now() - this.voiceStartedAt > 1_200) interruptSpeech();
+    } else {
+      this.voiceRunning = this.drainVoiceQueue();
+    }
     return this.voiceRunning;
   }
 
@@ -1685,12 +1723,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       while (this.voicePending.length > 0) {
         const item = this.voicePending.shift()!;
         this.voiceSpeaking = true;
+        this.voiceStartedAt = Date.now();
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
         this.audioBytes = 0;
         try {
           const ok = await speakText(item.text, item.voiceName, item.volume, item.speed);
-          if (!ok) {
+          if (!ok && this.voicePending.length === 0) {
             try {
               this.host?.log?.warn?.('concierge 朗读失败', { voice: item.voiceName });
             } catch {
@@ -1701,7 +1740,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // Speech failures must never break the conversation.
         } finally {
           if (this.settings.audioListening) {
-            await new Promise((resolve) => setTimeout(resolve, 700));
+            await new Promise((resolve) => setTimeout(resolve, 250));
           }
           this.voiceSpeaking = false;
         }
