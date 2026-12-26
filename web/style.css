@@ -1203,6 +1203,49 @@
   overflow-wrap: anywhere;
 }
 
+.concierge-panel .concierge-switch-card {
+  height: auto;
+  max-height: none;
+  min-height: 0;
+}
+
+.concierge-panel .concierge-switch-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.concierge-panel .concierge-switch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 72%, transparent);
+}
+
+.concierge-panel .concierge-switch-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.concierge-panel .concierge-switch-row:last-child {
+  padding-bottom: 2px;
+}
+
+.concierge-panel .concierge-switch-row .concierge-check {
+  align-self: flex-start;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink, #1b1a1e);
+}
+
+.concierge-panel .concierge-switch-desc {
+  margin: 0;
+  padding-left: 31px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-soft, #5c5c60);
+}
+
 @media (max-width: 1080px) {
   .concierge-panel .concierge-companion-grid {
     grid-template-columns: minmax(0, 1fr);

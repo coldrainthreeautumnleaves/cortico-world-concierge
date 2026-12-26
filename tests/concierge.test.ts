@@ -423,6 +423,9 @@ describe('Concierge World', () => {
       close: () => {},
     };
     (world as unknown as { desktop: unknown }).desktop = fakeDesktop;
+    await invoke(world, 'saveSettings', { companionScreen: false });
+    await expect(tool(world, 'concierge_look').handler({ target: 'screen' }, call)).rejects.toThrow(/开关还没打开/);
+    await invoke(world, 'saveSettings', { companionScreen: true });
     const look = (await tool(world, 'concierge_look').handler({ target: 'screen' }, call)) as {
       text: string;
       blobs?: Array<{ mime: string }>;
@@ -432,7 +435,7 @@ describe('Concierge World', () => {
 
     await expect(
       tool(world, 'concierge_control').handler({ action: 'click', x: 800, y: 500 }, call),
-    ).rejects.toThrow(/允许 Coo 操控电脑/);
+    ).rejects.toThrow(/开关还没打开/);
     await invoke(world, 'saveSettings', { companionControl: true });
     const clicked = await tool(world, 'concierge_control').handler({ action: 'click', x: 800, y: 500 }, call);
     expect(clicked).toContain('左键单击');
@@ -455,6 +458,11 @@ describe('Concierge World', () => {
       call,
     )) as string;
     expect(text).toContain('hello companion');
+    await invoke(world, 'saveSettings', { companionFiles: false });
+    await expect(
+      tool(world, 'concierge_files').handler({ action: 'list', path: folder }, call),
+    ).rejects.toThrow(/开关还没打开/);
+    await invoke(world, 'saveSettings', { companionFiles: true });
     const imageRead = (await tool(world, 'concierge_files').handler(
       { action: 'read', path: join(folder, 'pic.png') },
       call,

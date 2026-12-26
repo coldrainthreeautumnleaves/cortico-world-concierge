@@ -85,6 +85,10 @@ export interface ConciergeSettings {
   embeddingEnabled: boolean;
   embeddingUrl: string;
   embeddingModel: string;
+  /** 陪看能力开关：看屏幕 / 看图片视频 / 查本地文件 / 操控鼠标键盘。 */
+  companionScreen: boolean;
+  companionMedia: boolean;
+  companionFiles: boolean;
   /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
   companionControl: boolean;
 }
@@ -95,6 +99,9 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   embeddingEnabled: false,
   embeddingUrl: '',
   embeddingModel: '',
+  companionScreen: true,
+  companionMedia: true,
+  companionFiles: true,
   companionControl: false,
 };
 
@@ -221,6 +228,9 @@ export class ConciergeStore {
         embeddingEnabled: parsed.embeddingEnabled === true,
         embeddingUrl: typeof parsed.embeddingUrl === 'string' ? parsed.embeddingUrl.trim() : '',
         embeddingModel: typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
+        companionScreen: parsed.companionScreen !== false,
+        companionMedia: parsed.companionMedia !== false,
+        companionFiles: parsed.companionFiles !== false,
         companionControl: parsed.companionControl === true,
       };
     } catch (error) {
@@ -239,6 +249,9 @@ export class ConciergeStore {
       ...(typeof patch.embeddingEnabled === 'boolean' ? { embeddingEnabled: patch.embeddingEnabled } : {}),
       ...(typeof patch.embeddingUrl === 'string' ? { embeddingUrl: patch.embeddingUrl.trim() } : {}),
       ...(typeof patch.embeddingModel === 'string' ? { embeddingModel: patch.embeddingModel.trim() } : {}),
+      ...(typeof patch.companionScreen === 'boolean' ? { companionScreen: patch.companionScreen } : {}),
+      ...(typeof patch.companionMedia === 'boolean' ? { companionMedia: patch.companionMedia } : {}),
+      ...(typeof patch.companionFiles === 'boolean' ? { companionFiles: patch.companionFiles } : {}),
       ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
     };
     writeJson(this.settingsFile, next);

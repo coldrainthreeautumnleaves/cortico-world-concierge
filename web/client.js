@@ -93,21 +93,17 @@ const ZH = {
   editorEyebrow: '知识库资料',
   editorTitlePlaceholder: '给这份资料起个标题',
   companionTitle: '陪看',
-  companionSub: '让 Coo 看见你的屏幕、文件和视频，一起看、一起聊。',
-  companionControlLabel: '允许 Coo 操控电脑',
-  companionControlHint: '打开后 Coo 可以移动、点击鼠标和输入文字；关闭时只能看，不能动。',
-  companionScreenTitle: '屏幕',
-  companionScreenDesc: '实时看当前屏幕，Coo 也能通过自己的工具看。',
-  companionStartWatch: '开始看屏',
-  companionStopWatch: '暂停看屏',
-  companionScreenHint: '点「开始看屏」加载当前画面',
-  companionScreenError: '屏幕画面加载失败：',
-  companionFileTitle: '本地文件',
-  companionFileDesc: '选一张图片或一个本地视频在这里看。',
-  companionChooseFile: '选择图片 / 视频',
-  companionFileHint: '图片或视频只在这台电脑上打开，不会上传。',
-  companionFileUnsupported: '目前只能预览图片或视频文件。',
-  companionToolsTitle: 'Coo 能用的能力',
+  companionSub: '打开要用的开关，然后在会话里让 Coo 看屏幕、看图片视频、找文件或操控电脑。',
+  companionSwitchesTitle: '开关',
+  companionSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力。',
+  companionScreenLabel: '看屏幕',
+  companionScreenDesc: 'Coo 可以看当前屏幕的画面。',
+  companionMediaLabel: '看图片和视频',
+  companionMediaDesc: 'Coo 可以看本地图片、本地视频某一秒的画面。',
+  companionFilesLabel: '查看本地文件',
+  companionFilesDesc: 'Coo 可以列目录、读文本文件。',
+  companionControlLabel: '操控鼠标键盘',
+  companionControlDesc: 'Coo 可以移动、点击、拖拽鼠标，滚动，打字，按快捷键。',
 };
 
 const EN = {
@@ -200,21 +196,17 @@ const EN = {
   editorEyebrow: 'Knowledge document',
   editorTitlePlaceholder: 'Give this document a title',
   companionTitle: 'Together',
-  companionSub: 'Let Coo see your screen, files and videos — watch and chat together.',
-  companionControlLabel: 'Allow Coo to control the computer',
-  companionControlHint: 'When on, Coo can move and click the mouse and type. When off, it can look but not act.',
-  companionScreenTitle: 'Screen',
-  companionScreenDesc: 'Live view of the current screen; Coo can also look through its own tool.',
-  companionStartWatch: 'Start watching',
-  companionStopWatch: 'Pause watching',
-  companionScreenHint: 'Click “Start watching” to load the screen',
-  companionScreenError: 'Could not load the screen: ',
-  companionFileTitle: 'Local files',
-  companionFileDesc: 'Pick an image or a local video to view here.',
-  companionChooseFile: 'Choose image / video',
-  companionFileHint: 'Images and videos open on this computer only and are not uploaded.',
-  companionFileUnsupported: 'Only image and video files can be previewed here.',
-  companionToolsTitle: 'Tools Coo can use',
+  companionSub: 'Turn on what Coo may use, then ask it in the conversation to watch the screen, view images and videos, browse files, or control the computer.',
+  companionSwitchesTitle: 'Switches',
+  companionSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation.',
+  companionScreenLabel: 'See the screen',
+  companionScreenDesc: 'Coo can look at the current screen.',
+  companionMediaLabel: 'View images and videos',
+  companionMediaDesc: 'Coo can view local images and a frame from a local video.',
+  companionFilesLabel: 'Browse local files',
+  companionFilesDesc: 'Coo can list folders and read text files.',
+  companionControlLabel: 'Control mouse and keyboard',
+  companionControlDesc: 'Coo can move, click and drag the mouse, scroll, type and press shortcuts.',
 };
 
 const ICONS = {
@@ -1090,13 +1082,7 @@ function mountCompanion(ctx) {
   const { ui, root } = ctx;
   root.classList.add('concierge-panel');
 
-  let state = { settings: { companionControl: false } };
-  let watching = false;
-  let screenBusy = false;
-  let screenTimer = null;
-  let screenUrl = '';
-  let fileUrl = '';
-
+  let state = { settings: {} };
   const shell = node('div', 'concierge-shell concierge-companion');
 
   const hero = node('header', 'concierge-hero');
@@ -1112,76 +1098,40 @@ function mountCompanion(ctx) {
   );
   brand.append(mark, brandText);
   heroTop.append(brand);
-
-  const controlBox = ui.checkbox(S.companionControlLabel, {
-    checked: false,
-    onChange: (checked) => void saveControl(checked),
-  });
-  controlBox.el.classList.add('concierge-check');
-  const watchButton = ui.button(S.companionStartWatch, {
-    size: 'sm',
-    variant: 'primary',
-    onClick: () => toggleWatching(),
-  });
-  const toolsLeft = node('div', 'concierge-tools-group');
-  toolsLeft.append(controlBox.el, watchButton);
-  const toolsBar = node('div', 'concierge-tools');
-  toolsBar.append(toolsLeft);
-  hero.append(heroTop, toolsBar);
+  hero.append(heroTop);
 
   const status = ui.msgline('');
-  const grid = node('div', 'concierge-grid concierge-companion-grid');
-
-  const screenCard = node('section', 'concierge-card concierge-watch-screen');
-  const screenHead = node('div', 'concierge-card-head');
-  const screenBadge = node('div', 'concierge-card-icon concierge-tone-doc');
-  screenBadge.append(makeIcon('screen'));
-  const screenHeading = node('div', 'concierge-card-heading');
-  screenHeading.append(
-    node('h3', 'concierge-card-title', S.companionScreenTitle),
-    node('p', 'concierge-card-desc', S.companionScreenDesc),
+  const card = node('section', 'concierge-card concierge-switch-card');
+  const head = node('div', 'concierge-card-head');
+  const badge = node('div', 'concierge-card-icon concierge-tone-memory');
+  badge.append(makeIcon('spark'));
+  const heading = node('div', 'concierge-card-heading');
+  heading.append(
+    node('h3', 'concierge-card-title', S.companionSwitchesTitle),
+    node('p', 'concierge-card-desc', S.companionSwitchesDesc),
   );
-  screenHead.append(screenBadge, screenHeading);
-  const screenFrame = node('div', 'concierge-screen-frame');
-  const screenImg = node('img', 'concierge-screen-img');
-  screenImg.alt = S.companionScreenTitle;
-  screenImg.hidden = true;
-  const screenPlaceholder = node('div', 'concierge-screen-placeholder', S.companionScreenHint);
-  screenFrame.append(screenImg, screenPlaceholder);
-  screenCard.append(screenHead, screenFrame, node('p', 'concierge-companion-hint', S.companionControlHint));
-
-  const fileCard = node('section', 'concierge-card concierge-watch-file');
-  const fileHead = node('div', 'concierge-card-head');
-  const fileBadge = node('div', 'concierge-card-icon concierge-tone-memory');
-  fileBadge.append(makeIcon('folder'));
-  const fileHeading = node('div', 'concierge-card-heading');
-  fileHeading.append(
-    node('h3', 'concierge-card-title', S.companionFileTitle),
-    node('p', 'concierge-card-desc', S.companionFileDesc),
-  );
-  fileHead.append(fileBadge, fileHeading);
-  const fileActions = node('div', 'concierge-card-actions');
-  const chooseButton = ui.button(S.companionChooseFile, {
-    size: 'sm',
-    onClick: () => void chooseLocalFile(),
-  });
-  chooseButton.classList.add('concierge-ghost');
-  fileActions.append(chooseButton);
-  const fileStage = node('div', 'concierge-file-stage');
-  const fileImg = node('img', 'concierge-file-img');
-  fileImg.alt = S.companionFileTitle;
-  fileImg.hidden = true;
-  const video = node('video', 'concierge-file-video');
-  video.controls = true;
-  video.preload = 'metadata';
-  video.hidden = true;
-  const filePlaceholder = node('div', 'concierge-file-placeholder', S.companionFileHint);
-  fileStage.append(fileImg, video, filePlaceholder);
-  const fileName = node('div', 'concierge-file-name', '');
-  fileCard.append(fileHead, fileActions, fileStage, fileName);
-
-  grid.append(screenCard, fileCard);
-  shell.append(hero, status, grid);
+  head.append(badge, heading);
+  const list = node('div', 'concierge-switch-list');
+  const rows = [
+    { key: 'companionScreen', label: S.companionScreenLabel, desc: S.companionScreenDesc },
+    { key: 'companionMedia', label: S.companionMediaLabel, desc: S.companionMediaDesc },
+    { key: 'companionFiles', label: S.companionFilesLabel, desc: S.companionFilesDesc },
+    { key: 'companionControl', label: S.companionControlLabel, desc: S.companionControlDesc },
+  ];
+  const boxes = {};
+  for (const row of rows) {
+    const wrap = node('div', 'concierge-switch-row');
+    const box = ui.checkbox(row.label, {
+      checked: false,
+      onChange: (checked) => void saveSwitch(row.key, checked),
+    });
+    box.el.classList.add('concierge-check');
+    boxes[row.key] = box;
+    wrap.append(box.el, node('p', 'concierge-switch-desc', row.desc));
+    list.append(wrap);
+  }
+  card.append(head, list);
+  shell.append(hero, status, card);
   root.append(shell);
 
   function setStatus(text, bad) {
@@ -1189,107 +1139,17 @@ function mountCompanion(ctx) {
     status.classList.toggle('bad', Boolean(bad));
   }
 
-  function stopTimer() {
-    if (screenTimer) {
-      screenTimer.dispose();
-      screenTimer = null;
-    }
+  function renderSettings() {
+    for (const row of rows) boxes[row.key].setChecked(Boolean(state.settings?.[row.key]));
   }
 
-  async function refreshScreen() {
-    if (!watching || screenBusy) return;
-    screenBusy = true;
+  async function saveSwitch(key, checked) {
     try {
-      const blob = await ctx.invokeBinary('screenFrame');
-      if (!watching) return;
-      const url = URL.createObjectURL(blob);
-      if (screenUrl) URL.revokeObjectURL(screenUrl);
-      screenUrl = url;
-      screenImg.src = url;
-      screenImg.hidden = false;
-      screenPlaceholder.hidden = true;
-    } catch (error) {
-      setStatus(S.companionScreenError + errorText(error), true);
-      setWatching(false);
-    } finally {
-      screenBusy = false;
-    }
-  }
-
-  function setWatching(next) {
-    watching = next;
-    watchButton.textContent = watching ? S.companionStopWatch : S.companionStartWatch;
-    if (watching) {
-      setStatus('');
-      void refreshScreen();
-      if (!screenTimer) screenTimer = ctx.interval(() => void refreshScreen(), 1200);
-    } else {
-      stopTimer();
-    }
-  }
-
-  function toggleWatching() {
-    setWatching(!watching);
-  }
-
-  async function saveControl(checked) {
-    try {
-      state = await ctx.invoke('saveSettings', [{ companionControl: checked }]);
-      controlBox.setChecked(Boolean(state.settings?.companionControl));
+      state = await ctx.invoke('saveSettings', [{ [key]: checked }]);
+      renderSettings();
       setStatus('');
     } catch (error) {
-      controlBox.setChecked(!checked);
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-
-  function clearFilePreview() {
-    if (fileUrl) {
-      URL.revokeObjectURL(fileUrl);
-      fileUrl = '';
-    }
-    fileImg.hidden = true;
-    fileImg.removeAttribute('src');
-    video.pause();
-    video.hidden = true;
-    video.removeAttribute('src');
-    video.load();
-    fileName.textContent = '';
-    filePlaceholder.hidden = false;
-  }
-
-  async function chooseLocalFile() {
-    let path;
-    try {
-      path = await ctx.pickPath({ kind: 'file', title: S.companionChooseFile });
-    } catch (error) {
-      setStatus(S.opError + errorText(error), true);
-      return;
-    }
-    if (!path) return;
-    try {
-      const blob = await ctx.invokeBinary('companionFile', [{ path }]);
-      const mime = blob.type || '';
-      if (!mime.startsWith('image/') && !mime.startsWith('video/')) {
-        setStatus(S.companionFileUnsupported, true);
-        return;
-      }
-      clearFilePreview();
-      const url = URL.createObjectURL(blob);
-      fileUrl = url;
-      if (mime.startsWith('image/')) {
-        fileImg.src = url;
-        fileImg.hidden = false;
-        filePlaceholder.hidden = true;
-      } else {
-        video.src = url;
-        video.hidden = false;
-        filePlaceholder.hidden = true;
-        video.load();
-      }
-      fileName.textContent = path.split(/[\\/]/).pop() || path;
-      setStatus('');
-    } catch (error) {
+      renderSettings();
       setStatus(S.opError + errorText(error), true);
     }
   }
@@ -1297,21 +1157,11 @@ function mountCompanion(ctx) {
   async function load() {
     try {
       state = await ctx.invoke('load');
-      controlBox.setChecked(Boolean(state.settings?.companionControl));
+      renderSettings();
     } catch (error) {
       setStatus(S.loadError + errorText(error), true);
     }
   }
-
-  ctx.signal.addEventListener(
-    'abort',
-    () => {
-      stopTimer();
-      if (screenUrl) URL.revokeObjectURL(screenUrl);
-      if (fileUrl) URL.revokeObjectURL(fileUrl);
-    },
-    { once: true },
-  );
 
   void load();
 }

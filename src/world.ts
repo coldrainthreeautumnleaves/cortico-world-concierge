@@ -1,7 +1,7 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
@@ -192,19 +192,6 @@ function textDigest(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-function fileMime(path: string): string {
-  const ext = extname(path).toLowerCase();
-  return IMAGE_MIME[ext] ?? VIDEO_MIME[ext] ?? AUDIO_MIME[ext] ?? 'application/octet-stream';
-}
-
-function isImagePath(path: string): boolean {
-  return Boolean(IMAGE_MIME[extname(path).toLowerCase()]);
-}
-
-function isVideoPath(path: string): boolean {
-  return Boolean(VIDEO_MIME[extname(path).toLowerCase()]);
-}
-
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -294,8 +281,8 @@ export class ConciergeWorld implements World {
           id: COMPANION_PANEL_ID,
           title: zh ? '陪看' : 'Together',
           description: zh
-            ? '看屏幕、看文件、看视频，和 Coo 一起看、一起聊、也能让它动手操作。'
-            : 'Watch the screen, local files and videos with Coo — and let it operate the computer when allowed.',
+            ? '打开或关闭陪看能力的开关；在会话里让 Coo 使用它们。'
+            : 'Switches for companion abilities; ask Coo to use them in the conversation.',
         },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
@@ -744,6 +731,7 @@ export class ConciergeWorld implements World {
         if (args.target === 'file') {
           return this.lookAtFile(String(args.path ?? ''), Number(args.at ?? 0));
         }
+        this.requireCompanion('screen');
         const frame = await this.captureScreenFrame();
         return this.imageOutcome(
           `当前屏幕截图：${frame.width}×${frame.height}（原屏幕 ${frame.screenWidth}×${frame.screenHeight}）。concierge_control 的 x/y 使用这张截图的像素坐标。`,
@@ -760,6 +748,7 @@ export class ConciergeWorld implements World {
     return {
       ...CONCIERGE_TOOL_DECLS[4],
       handler: async (args) => {
+        this.requireCompanion('files');
         const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
         if (args.action === 'read') {
           return this.readLocalText(rawPath, this.clampInt(args.maxChars, 100, 30000, 12000));
@@ -773,9 +762,7 @@ export class ConciergeWorld implements World {
     return {
       ...CONCIERGE_TOOL_DECLS[5],
       handler: async (args) => {
-        if (!this.settings.companionControl) {
-          throw new Error('操控电脑还没开启。请让用户在「陪看」标签打开「允许 Coo 操控电脑」后再试。');
-        }
+        this.requireCompanion('control');
         const action = String(args.action ?? '');
         const needsPoint = ['move', 'click', 'double_click', 'right_click', 'drag', 'scroll'].includes(action);
         const hasPoint = args.x !== undefined && args.y !== undefined;
@@ -830,6 +817,27 @@ export class ConciergeWorld implements World {
     return Math.max(min, Math.min(max, Math.trunc(number)));
   }
 
+  private requireCompanion(kind: 'screen' | 'media' | 'files' | 'control'): void {
+    const enabled =
+      kind === 'screen'
+        ? this.settings.companionScreen
+        : kind === 'media'
+          ? this.settings.companionMedia
+          : kind === 'files'
+            ? this.settings.companionFiles
+            : this.settings.companionControl;
+    if (enabled) return;
+    const label =
+      kind === 'screen'
+        ? '看屏幕'
+        : kind === 'media'
+          ? '看图片和视频'
+          : kind === 'files'
+            ? '查看本地文件'
+            : '操控鼠标键盘';
+    throw new Error(`「陪看」里的「${label}」开关还没打开。请让用户在「陪看」标签打开这个开关后再试。`);
+  }
+
   private async captureScreenFrame(): Promise<ScreenFrame> {
     const frame = await this.desktop.captureScreen(1600);
     this.lastScreen = frame;
@@ -856,6 +864,7 @@ export class ConciergeWorld implements World {
     const info = await stat(target);
     if (!info.isFile()) throw new Error(`不是文件：${target}`);
     const ext = extname(target).toLowerCase();
+    this.requireCompanion(IMAGE_MIME[ext] || VIDEO_MIME[ext] ? 'media' : 'files');
     const imageMime = IMAGE_MIME[ext];
     if (imageMime) {
       if (info.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，无法直接看。');
@@ -965,29 +974,6 @@ export class ConciergeWorld implements World {
     const clipped =
       decoded.length > maxChars ? `${decoded.slice(0, maxChars)}\n…（已截断，原文 ${decoded.length} 字符）` : decoded;
     return `文件：${target}（${formatFileSize(info.size)}）\n\n${clipped}`;
-  }
-
-  private async companionFileResult(rawPath: string): Promise<unknown> {
-    if (!rawPath) throw new Error('path 不能为空。');
-    const target = resolve(rawPath);
-    const info = await stat(target);
-    if (!info.isFile()) throw new Error(`不是文件：${target}`);
-    if (info.size > 800 * 1024 * 1024) throw new Error('文件超过 800 MB，陪看暂不直接读。');
-    const hash = createHash('sha256');
-    await new Promise<void>((resolvePromise, rejectPromise) => {
-      const stream = createReadStream(target);
-      stream.on('data', (chunk) => hash.update(chunk));
-      stream.on('end', () => resolvePromise());
-      stream.on('error', rejectPromise);
-    });
-    return {
-      $file: {
-        mime: fileMime(target),
-        path: target,
-        bytes: info.size,
-        sha256: hash.digest('hex'),
-      },
-    };
   }
 
   private panelState(): Record<string, unknown> {
@@ -1175,6 +1161,10 @@ export class ConciergeWorld implements World {
           embeddingEnabled,
           embeddingUrl,
           embeddingModel,
+          companionScreen:
+            typeof arg.companionScreen === 'boolean' ? arg.companionScreen : undefined,
+          companionMedia: typeof arg.companionMedia === 'boolean' ? arg.companionMedia : undefined,
+          companionFiles: typeof arg.companionFiles === 'boolean' ? arg.companionFiles : undefined,
           companionControl:
             typeof arg.companionControl === 'boolean' ? arg.companionControl : undefined,
         });
@@ -1206,12 +1196,6 @@ export class ConciergeWorld implements World {
         const [vector] = await embedTexts({ url, model, key }, ['concierge embedding probe']);
         return { ok: true, dim: vector?.length ?? 0 };
       }
-      case 'screenFrame': {
-        const frame = await this.captureScreenFrame();
-        return { $binary: { mime: 'image/jpeg', base64: frame.bytes.toString('base64') } };
-      }
-      case 'companionFile':
-        return this.companionFileResult(String(arg.path ?? ''));
       default:
         throw new Error(`未知操作：${method}`);
     }
