@@ -1350,6 +1350,9 @@ describe('Concierge World', () => {
     expect(confirmed.fresh[0]?.sender).toBe('仲夏');
     expect(confirmed.fresh[0]?.text).toBe('去不去会员服?');
     expect(tracker.ingest(withNew, 5_000).fresh).toEqual([]);
+    // 昵称前缀 OCR 抖动（0 、仲夏 → 0j0 仲夏）也不应把同一句正文再投一次。
+    const noisySender = [...base, { ...withNew[2]!, text: '0j0 仲夏：去不去会员服？' }];
+    expect(tracker.ingest(noisySender, 5_500).fresh).toEqual([]);
     // 轻微 OCR 抖动（标点/单字）不应被当成一条新评论。
     expect(tracker.ingest([...base, { ...withNew[2]!, text: '仲夏：去不去会员服?' }], 6_000).fresh).toEqual([]);
   });

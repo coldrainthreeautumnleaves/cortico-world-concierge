@@ -164,8 +164,9 @@ export function parseLiveComments(lines: LiveOcrLine[]): LiveComment[] {
   return rows;
 }
 
-const dedupeKey = (row: { raw: string }): string =>
-  normalizeLiveText(row.raw)
+/** 用评论正文做去重键：OCR 给昵称加的噪声前缀（如 `0j0`、`0 ,`）每次都可能不同，不能影响判重。 */
+const dedupeKey = (row: { text?: string; raw: string }): string =>
+  normalizeLiveText(row.text ?? row.raw)
     .toLowerCase()
     .replace(/[\s，。！？,.!?：:]/g, '');
 
