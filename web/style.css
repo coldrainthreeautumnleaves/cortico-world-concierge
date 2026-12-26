@@ -412,6 +412,29 @@
   color: var(--ink, #1b1a1e);
 }
 
+/* Long memories keep a fixed five-line window and scroll vertically inside it. */
+.concierge-panel .concierge-memory-item .concierge-text {
+  max-height: 8.25em;
+  overflow-y: auto;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-dim, #8b8b8f) 55%, transparent) transparent;
+}
+
+.concierge-panel .concierge-memory-item .concierge-text::-webkit-scrollbar {
+  width: 6px;
+}
+
+.concierge-panel .concierge-memory-item .concierge-text::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-dim, #8b8b8f) 45%, transparent);
+}
+
+.concierge-panel .concierge-memory-item .concierge-text::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 .concierge-panel .concierge-memory-edit.field {
   width: 100%;
   box-sizing: border-box;

@@ -427,7 +427,9 @@ function mountNotebook(ctx) {
         memoryList.append(emptyState(S.noHitMemory, S.noHitMemoryHint, 'search'));
       } else {
         for (const hit of searchResult.memories) {
-          memoryList.append(node('div', 'concierge-item concierge-memory-item is-search-hit', hit.text));
+          const hitRow = node('div', 'concierge-item concierge-memory-item is-search-hit');
+          hitRow.append(node('div', 'concierge-text', hit.text));
+          memoryList.append(hitRow);
         }
       }
     } else if (state.memories.length === 0) {
