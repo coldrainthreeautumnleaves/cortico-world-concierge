@@ -1439,6 +1439,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
       if (this.companionTurnGamePreferred()) return;
+      // 视频/直播以听声音为主：同一段内容的自动截图最多约 2 分钟看一次。先做这一步，
+      // 免得每次 30 秒重试都占住陪聊机会、跑识曲/歌词，却没到截图时间而直接把事件丢掉。
+      const looksLikeSongEarly = this.nowPlayingLooksLikeSong(now);
+      const hasFreshRecognition =
+        this.lastRecognizeKey === key &&
+        this.lastRecognizedSong !== null &&
+        Date.now() - this.lastRecognizeAt < 180_000;
+      if (!looksLikeSongEarly && !hasFreshRecognition) {
+        const screenshotDue =
+          isNew || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
+        if (!screenshotDue) return;
+      }
       this.companionPreparing = true;
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
@@ -1864,9 +1876,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.companionPreparing = true;
     this.audioTask = (async () => {
       try {
-        const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
-        if (transcript.length < 2) return;
-        if (this.recentAudioTexts.includes(transcript)) return;
+      const transcript = (await transcribeWav(wav, config)).replace(/\s+/g, ' ').trim();
+      if (transcript.length < 2) return;
+      // 只有音乐符号/标点、或一个没头没尾的英文语气词（如「🎼.」「🎼Yes.」）不值得触发一轮陪聊：
+      // 既会让 Coo 每次只能沉默，也会白白消耗 20 秒冷却。
+      const spoken = transcript.replace(/[\p{Extended_Pictographic}\s.,，。!?！？、~～…'"“”‘’()（）:：;；-]/gu, '');
+      if (spoken.length < 2) return;
+      if (!/[\u4e00-\u9fff]/.test(spoken) && /^(yes|yeah|no|oh|ah|uh|ok|okay|hmm|hey|wow|ha|haha)$/i.test(spoken)) return;
+      if (this.recentAudioTexts.includes(transcript)) return;
         if (this.isConversationBusy()) return;
         this.recentAudioTexts.push(transcript);
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
@@ -1882,7 +1899,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再决定接不接；同一条回复里先 pet_say 说一两句、再 end_turn 收尾：像在旁边听着的熟人，有话就接个梗、说自己的感受或联想；没听清/只是杂音/无关就别硬回（只调用 end_turn）。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
+              '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂、想一下这句话的意思和情绪（需要就查一查），再自然接一句；同一条回复里先 pet_say 说一两句、再 end_turn 收尾。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、猜半句、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默。只有完全是噪音/静音时才只调用 end_turn。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200) },
           },

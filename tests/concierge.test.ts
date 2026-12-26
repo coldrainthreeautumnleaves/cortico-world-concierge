@@ -922,6 +922,8 @@ describe('Concierge World', () => {
       recognizeSongFromAudio: () => Promise<null>;
       pollMediaCompanion: () => Promise<void>;
       lastCompanionAt: number;
+      lastMediaScreenshotAt: number;
+      lastMediaCommentAt: number;
     };
     internals.readCurrentMediaForCompanion = async () => current;
     internals.captureScreenFrame = async () => ({
@@ -949,6 +951,22 @@ describe('Concierge World', () => {
     current = { ...current, positionSeconds: 1.1 };
     await internals.pollMediaCompanion();
     expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(2);
+
+    // Same video 30 s later but the 2-minute screenshot throttle has not elapsed: do NOT claim
+    // a turn, and do NOT reset lastMediaCommentAt (otherwise the screenshot due time keeps slipping).
+    internals.lastCompanionAt = 0;
+    internals.lastMediaCommentAt = Date.now() - 31_000;
+    internals.lastMediaScreenshotAt = Date.now();
+    const commentAtBefore = internals.lastMediaCommentAt;
+    current = { ...current, positionSeconds: 10 };
+    await internals.pollMediaCompanion();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(2);
+    expect(internals.lastMediaCommentAt).toBe(commentAtBefore);
+
+    // Once 2 minutes have passed since the last screenshot, the same video gets a new screenshot event.
+    internals.lastMediaScreenshotAt = Date.now() - 121_000;
+    await internals.pollMediaCompanion();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(3);
     await world.stop();
   });
 
@@ -1031,6 +1049,8 @@ describe('Concierge World', () => {
     expect(isGameForeground({ ...base, process: 'eldenring', fullscreen: true })).toBe(true);
     expect(isGameForeground({ ...base, process: 'chrome', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'explorer', state: 3 })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'douyin', fullscreen: true })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'electron.app.douyin', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, active: false })).toBe(false);
   });
 

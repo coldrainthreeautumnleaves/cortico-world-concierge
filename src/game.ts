@@ -31,6 +31,8 @@ const NOT_GAMES = new Set([
   'opera',
   'brave',
   'muyu',
+  'douyin',
+  'electron.app.douyin',
   'vlc',
   'mpv',
   'wechat',
