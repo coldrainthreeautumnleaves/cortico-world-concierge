@@ -141,13 +141,13 @@ const ZH = {
   mediaTitle: '音视频',
   mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
   mediaSwitchesTitle: '开关',
-  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话，同一媒体播放中约每 30 秒才主动搭一句。所有自动陪聊共用 20 秒冷却，说完一句不会马上又说。',
+  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话，同一媒体播放中约每 30 秒才主动搭一句。陪看/陪听共用 20 秒冷却（打游戏时画面优先、约 8 秒一句；自动弹幕约 10 秒），说完一句不会马上又说。',
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。看视频/直播时**以听系统声音为主**：画面截图只在换新内容时马上看一次，同一段内容约每 2 分钟才再看一次；音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动陪聊（看/听/游戏）共用 20 秒冷却，说完一句不会马上又说；你自己聊天时它会先让路。默认关闭，需要时再开。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。看视频/直播时**以听系统声音为主**：画面截图只在换新内容时马上看一次，同一段内容约每 2 分钟才再看一次；音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。陪看/陪听共用 20 秒冷却，说完一句不会马上又说（打游戏时画面优先、约 8 秒一句；自动弹幕约 10 秒）；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
-  mediaAudioDesc: '真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回；有新弹幕时最快约 10 秒接一次。其他自动搭话和陪看共用 20 秒冷却，不会一直说。默认关；要用时打开。',
+  mediaAudioDesc: '真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回；有新弹幕时最快约 10 秒接一次。其他自动搭话和陪看共用 20 秒冷却（打游戏时画面优先、约 8 秒一句），不会一直说。默认关；要用时打开。',
   asrTitle: '听声转写（语音识别）',
   asrDesc: '付费的 Qwen3-ASR-1.7B 更快、歌词更准；接口地址和模型留空时用默认（https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B），想用免费的或别的模型可直接改。密钥只保存在这台电脑上；留空时沿用「索引设置」里的密钥。',
   asrUrlLabel: '接口地址',
@@ -254,7 +254,7 @@ const ZH = {
   gameSwitchesTitle: '开关',
   gameSwitchesDesc: '关掉后不再自动看游戏画面。',
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时，画面和听声约一半一半：画面约每 8 秒可看一次，同时开着「听声音（系统环回）」时两条会轮流接话；需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
+  gameEnabledDesc: '前台是全屏游戏时画面优先：约每 2 秒检测一次，约每 8 秒就能看画面说一句（新开的游戏会尽快反应）；同时开着「听声音（系统环回）」时听声会让位、退出游戏自动恢复；需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
 };
 
 const EN = {
@@ -395,13 +395,13 @@ const EN = {
   mediaTitle: 'Audio & Video',
   mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
   mediaSwitchesTitle: 'Switches',
-  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes, and only checks in again about every 30 seconds while the same one keeps playing. All ambient companion chat shares a 20-second cooldown.',
+  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes, and only checks in again about every 30 seconds while the same one keeps playing. Watch/listen companion chat shares a 20-second cooldown (gaming takes priority with about 8 seconds per line; live comments about 10 seconds).',
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. Video/live companionship is **sound-first**: a screenshot is taken right away for new content, then at most about every 2 minutes for the same content; music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All ambient companion chat (watch/listen/game) shares a 20-second cooldown so Coo does not talk nonstop; it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. Video/live companionship is **sound-first**: a screenshot is taken right away for new content, then at most about every 2 minutes for the same content; music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. Watch/listen companion chat shares a 20-second cooldown so Coo does not talk nonstop (gaming takes priority, about 8 seconds per line; live comments about 10 seconds); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
-  mediaAudioDesc: 'Actually listen to this computer\'s sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn\'t saved to disk. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. With fresh danmaku it can speak about once every 10 seconds; other ambient chat shares a 20-second cooldown with video companion comments so Coo does not talk nonstop. Off by default.',
+  mediaAudioDesc: 'Actually listen to this computer\'s sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn\'t saved to disk. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. With fresh danmaku it can speak about once every 10 seconds; other ambient chat shares a 20-second cooldown with video companion comments (gaming takes priority, about 8 seconds per line) so Coo does not talk nonstop. Off by default.',
   asrTitle: 'Hearing transcription (speech recognition)',
   asrDesc: 'Paid Qwen3-ASR-1.7B is faster and more accurate on lyrics. Leave endpoint/model blank for the defaults (https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B), or enter your own — e.g. the free FunAudioLLM/SenseVoiceSmall. The key stays on this computer; if blank, the key from Index settings is reused.',
   asrUrlLabel: 'Endpoint',
@@ -508,7 +508,7 @@ const EN = {
   gameSwitchesTitle: 'Switches',
   gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
   gameEnabledLabel: 'Game companion',
-  gameEnabledDesc: 'While a fullscreen game is in front, screen and sound companionship alternate roughly 50/50: a screenshot may be taken about every 8 seconds and, when system-audio hearing is also on, the two take turns reacting. Requires screen viewing in System. Off by default; turn it on when you want it.',
+  gameEnabledDesc: 'While a fullscreen game is in front, screen companionship takes priority: the game is checked about every 2 seconds and a screenshot may be taken about every 8 seconds; when system-audio hearing is also on, hearing steps aside during the game and resumes when you quit. Requires screen viewing in System. Off by default; turn it on when you want it.',
 };
 
 const ICONS = {

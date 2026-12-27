@@ -1464,6 +1464,24 @@ describe('Concierge World', () => {
     expect(defaultLiveCropForWindow('douyin', '抖音')).toEqual({ x: 0.78, y: 0.3, width: 0.17, height: 0.63 });
   });
 
+  it('游戏陪伴优先：游戏进行中听声/直播评论让位（不再看是不是上一条），退出游戏后恢复', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { gameCompanion: boolean };
+      gameActiveSeenAt: number;
+      lastCompanionKind: string;
+      companionTurnGamePreferred: () => boolean;
+    };
+    internals.settings.gameCompanion = true;
+    internals.lastCompanionKind = 'audio';
+    internals.gameActiveSeenAt = Date.now();
+    expect(internals.companionTurnGamePreferred()).toBe(true);
+    internals.lastCompanionKind = 'game';
+    expect(internals.companionTurnGamePreferred()).toBe(true);
+    internals.gameActiveSeenAt = 0;
+    expect(internals.companionTurnGamePreferred()).toBe(false);
+  });
+
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
     const silent = Buffer.alloc(48_000 * 2 * 2);
     expect(pcmEnergy([silent])).toBe(0);

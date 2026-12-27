@@ -142,6 +142,11 @@ const DANMAKU_PUSH_MAX = 6;
 const DANMAKU_FRESH_MS = 8_000;
 /** 有新弹幕时，距上次自动开口至少 10 秒就能说（其他陪聊仍是 20 秒冷却），避免等冷却等到弹幕飘走。 */
 const DANMAKU_MIN_GAP_MS = 10_000;
+/** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
+const DANMAKU_MOTION_STEP = 15;
+const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
+/** 视频飘屏弹幕期间用更短间隔抓屏，才能在两帧内看到弹幕移动。 */
+const DANMAKU_VIDEO_POLL_INTERVAL_MS = 1_200;
 /** 绑定直播窗口读到的评论在互动栏里会停留一会儿：确认后最多等 15 秒就投递，保留“刚出现”的感觉。 */
 const LIVE_WINDOW_PENDING_FRESH_MS = 15_000;
 /** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
@@ -153,8 +158,10 @@ const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 /** 冷却期间保留最近 2 秒作为前导，冷却一结束能接上正在说的句子；中间有 0.5 秒停顿就不带旧声音。 */
 const AUDIO_PREROLL_MS = 2_000;
 const AUDIO_PREROLL_SILENCE_MS = 500;
-const GAME_POLL_INTERVAL_MS = 5_000;
-const GAME_REPEAT_MS = 8_000;
+const GAME_POLL_INTERVAL_MS = 2_000;
+const GAME_REPEAT_MS = 3_000;
+/** 游戏画面优先：游戏进行时听声/直播弹幕让位；游戏自己约 8 秒就能再说一句（其他陪聊仍 20 秒共享冷却）。 */
+const GAME_SPEAK_MIN_GAP_MS = 8_000;
 /** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
 const COMPANION_COOLDOWN_MS = 20_000;
 /** 视频/直播以听声音为主：同一段视频的自动截图最多约 2 分钟看一次（换新视频仍马上看）。 */
@@ -170,6 +177,22 @@ function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP
   const width = Math.max(0.02, Math.min(1 - x, num(raw.width, fallback.width)));
   const height = Math.max(0.02, Math.min(1 - y, num(raw.height, fallback.height)));
   return { x, y, width, height };
+}
+
+/** 两段 OCR 文字的字组相似度（Dice），用于跨帧认出同一行飘屏（OCR 偶尔差一两个字）。 */
+function danmakuTextSimilar(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const grams = (value: string) => {
+    const set = new Set<string>();
+    for (let i = 0; i + 1 < value.length; i += 1) set.add(value.slice(i, i + 2));
+    return set;
+  };
+  const left = grams(a);
+  const right = grams(b);
+  let common = 0;
+  for (const gram of left) if (right.has(gram)) common += 1;
+  return (2 * common) / (left.size + right.size);
 }
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -507,6 +530,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private readonly danmakuSeen = new Map<string, number>();
   /** 同一帧里认出的作者水印名；OCR 不一定每帧都读到 @ 行，记住约 3 分钟，含这个名字的水印/标题行都不是弹幕。 */
   private readonly recentDanmakuAuthors = new Map<string, number>();
+  /** 视频飘屏弹幕的运动判定：上一帧候选文字的位置；不动的是字幕/画面内容，动起来的才算飘屏弹幕。 */
+  private floatingPrev = new Map<string, { x: number; y: number; at: number }>();
+  private floatingSourceKey = '';
+  private danmakuFastPoll = false;
   private pendingDanmaku: Array<{
     text: string;
     zone: string;
@@ -1563,12 +1590,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (remaining > 0) return Math.max(1_000, remaining + 250);
       return 1_500;
     }
-    return DANMAKU_POLL_INTERVAL_MS;
+    return this.danmakuFastPoll ? DANMAKU_VIDEO_POLL_INTERVAL_MS : DANMAKU_POLL_INTERVAL_MS;
   }
 
   private resetDanmakuWatcherState(): void {
     this.danmakuPrimed = false;
     this.danmakuPausedAt = 0;
+    this.danmakuFastPoll = false;
+    this.floatingPrev.clear();
+    this.floatingSourceKey = '';
     this.danmakuSeen.clear();
     this.recentDanmakuAuthors.clear();
     this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source === 'window');
@@ -1637,6 +1667,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async pollDanmakuWatcher(): Promise<void> {
     if (this.danmakuPolling) return;
     if (!this.host) return;
+    this.danmakuFastPoll = false;
     if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) {
       this.resetDanmakuWatcherState();
       return;
@@ -1666,6 +1697,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|哔哩哔哩|直播|视频/i.test(title);
     // 浏览器里的 B站视频页（标题含 哔哩哔哩/bilibili 且没有「直播」）：按视频飘屏弹幕处理，哪怕媒体会话误报 live。
     const isBiliBrowserVideo = isBrowser && /哔哩哔哩|bilibili/i.test(title) && !/直播/.test(title);
+    const browserLive =
+      isBrowser && /直播/.test(title) && /bilibili|哔哩哔哩|抖音|douyin/.test(title);
+    // 视频飘屏模式（B站桌面端主窗口 / B站浏览器视频页 / 抖音录播等）：弹幕必须“动起来”才算，字幕和画面文字不接。
+    const liveMode = !isBiliApp && !isBiliBrowserVideo && (this.recentMediaKind === 'live' || browserLive);
+    const videoMotionMode =
+      isBiliApp ||
+      isBiliBrowserVideo ||
+      (isDouyin && this.recentMediaKind === 'video') ||
+      (browserVideo && !browserLive && this.recentMediaKind !== 'live' && !isDouyin);
     if (!isDouyin && !browserVideo && !isBiliApp) {
       if (this.danmakuPausedAt === 0) this.danmakuPausedAt = Date.now();
       return;
@@ -1701,12 +1741,56 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       for (const name of danmakuAuthorNames(ocr.lines)) this.recentDanmakuAuthors.set(name, now);
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
       const authorNames = [...this.recentDanmakuAuthors.keys()];
-      const candidates = ocr.lines
+      const rawCandidates = ocr.lines
         .filter((line) =>
-          likelyDanmakuLine(line, { live: !isBiliApp && !isBiliBrowserVideo && this.recentMediaKind === 'live' }),
+          likelyDanmakuLine(line, { live: liveMode }),
         )
         .filter((line) => !authorNames.some((name) => line.text.includes(name)))
         .filter((line) => !this.isSelfSpeechFragment(keyOf(line.text)));
+      let candidates = rawCandidates;
+      if (videoMotionMode) {
+        const sourceKey = `${proc}|${title}`;
+        if (this.floatingSourceKey !== sourceKey) {
+          this.floatingSourceKey = sourceKey;
+          this.floatingPrev.clear();
+          this.danmakuSeen.clear();
+          this.danmakuPrimed = false;
+        }
+        this.danmakuFastPoll = true;
+        const previous = this.floatingPrev;
+        const moved: typeof rawCandidates = [];
+        const current = new Map<string, { x: number; y: number; at: number }>();
+        for (const line of rawCandidates) {
+          const key = keyOf(line.text);
+          if (key.length < 2) continue;
+          let best: { x: number; y: number } | null = null;
+          let bestScore = 0;
+          for (const [prevKey, prev] of previous) {
+            if (now - prev.at > DANMAKU_MOTION_PREV_TTL_MS) continue;
+            const score =
+              prevKey === key
+                ? 1
+                : key.length >= 5 && prevKey.length >= 5
+                  ? danmakuTextSimilar(prevKey, key)
+                  : 0;
+            if (score > bestScore) {
+              bestScore = score;
+              best = prev;
+            }
+          }
+          if (best && bestScore >= 0.55) {
+            const dx = Math.abs(line.x - best.x);
+            const dy = Math.abs(line.y - best.y);
+            if (dx >= DANMAKU_MOTION_STEP || dy >= DANMAKU_MOTION_STEP) moved.push(line);
+          }
+          current.set(key, { x: line.x, y: line.y, at: now });
+        }
+        this.floatingPrev = current;
+        candidates = moved;
+      } else {
+        this.floatingPrev.clear();
+        this.floatingSourceKey = '';
+      }
       if (!this.danmakuPrimed) {
         // 第一次扫描只建立当前屏幕的基线，避免把已有的界面字/视频标题当新弹幕。
         for (const line of candidates) this.danmakuSeen.set(keyOf(line.text), now);
@@ -2521,8 +2605,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const repeatDue = !isNew && Date.now() - this.lastGameCommentAt >= GAME_REPEAT_MS;
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
-      if (this.companionCooldownActive()) return;
-      if (this.lastCompanionKind === 'game' && Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS + 2_500) return;
+    if (this.companionPreparing) return;
+    if (Date.now() - this.lastCompanionAt < GAME_SPEAK_MIN_GAP_MS) return;
       this.companionPreparing = true;
       claimed = true;
       let blobs: BlobInput[] | undefined;
@@ -2668,11 +2752,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return this.companionPreparing || Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
   }
 
-  /** 游戏进行中：上一条不是游戏画面的话，让画面陪玩先拿这次机会；听声让它一轮，形成约一半一半的节奏。 */
+  /** 游戏进行中：画面陪玩优先，听声/直播弹幕让位（退出游戏后自动恢复）。 */
   private companionTurnGamePreferred(): boolean {
     return (
       this.settings.gameCompanion &&
-      this.lastCompanionKind !== 'game' &&
       this.gameActiveSeenAt > 0 &&
       Date.now() - this.gameActiveSeenAt < 12_000
     );
