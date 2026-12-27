@@ -151,7 +151,7 @@ const ZH = {
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频不再定时重复冒一句（持续陪听由听声驱动）；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。**一律以听系统声音为主**：屏幕只在你叫它看时才看（对话里让它看屏幕）；自动兜底最多约每 1 分钟看一次屏幕（换新内容也不会马上强制看屏），音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 0 = 不等待、可填 0–600 秒调成安静一点；你自己聊天时它会先让路。默认关闭，需要时再开。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频不再定时重复冒一句（持续陪听由听声驱动）；会自动分辨直播 / 视频 / 音乐并按类型聊（直播不当录播猜剧情，视频不叫成直播）。一律以听系统声音为主：屏幕只在你叫它看时才看（对话里让它看屏幕）；自动兜底最多约每 1 分钟看一次屏幕（换新内容也不会马上强制看屏），音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 0 = 不等待、可填 0–600 秒调成安静一点；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: '真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回。所有自动搭话（听声 / 陪看 / 自动弹幕 / 游戏）默认 0 = 不等待，有新的声音就马上接；可设 0–600 秒的「自动搭话最短间隔」调成安静一点；一律以听声音为主，屏幕只在你叫它看时才看，自动兜底最多约每 1 分钟看一次。默认关；要用时打开。',
   asrTitle: '听声转写（语音识别）',
@@ -265,7 +265,7 @@ const ZH = {
   gameSwitchesTitle: '开关',
   gameSwitchesDesc: '关掉后不再自动看游戏画面。',
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时，游戏陪伴只在兜底时间到（最多约每 1 分钟一次）才看一次屏幕，并照常把游戏标题递来；**以听系统声音为主**（游戏不会让听声让位），自动搭话最短间隔默认 0 = 不等待（可调成 0–600 秒安静一点）；屏幕上没值得说的会保持安静。需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
+  gameEnabledDesc: '前台是全屏游戏时，游戏陪伴只在兜底时间到（最多约每 1 分钟一次）才看一次屏幕，并照常把游戏标题递来；以听系统声音为主（游戏不会让听声让位），自动搭话最短间隔默认 0 = 不等待（可调成 0–600 秒安静一点）；屏幕上没值得说的会保持安静。需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
 };
 
 const EN = {
@@ -416,7 +416,7 @@ const EN = {
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; the same song or video is no longer repeated on a timer (ongoing reactions come from hearing). It labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. **System sound comes first**: Coo only looks at the screen when you ask it to (in the conversation); automatic screen glances are a fallback at most about once per minute (new content does not force an immediate look), and music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All automatic remarks (watch/listen, hearing, auto danmaku, games) share one "Shortest gap between automatic remarks" (0 by default = no wait, editable 0–600 seconds to make Coo calmer); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; the same song or video is no longer repeated on a timer (ongoing reactions come from hearing). It labels the media kind — live stream / recorded video / music — so live streams are never treated like replayable videos. System sound comes first: Coo only looks at the screen when you ask it to (in the conversation); automatic screen glances are a fallback at most about once per minute (new content does not force an immediate look), and music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All automatic remarks (watch/listen, hearing, auto danmaku, games) share one "Shortest gap between automatic remarks" (0 by default = no wait, editable 0–600 seconds to make Coo calmer); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: 'Actually listen to this computer\'s sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn\'t saved to disk. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. All automatic remarks (hearing, watch/listen, auto danmaku, games) share one "Shortest gap between automatic remarks" (0 by default = no wait, editable 0–600 seconds to make Coo calmer). Sound is primary; Coo only looks at the screen when you ask it to, with automatic glances at most about once per minute. Off by default.',
   asrTitle: 'Hearing transcription (speech recognition)',

@@ -2057,3 +2057,163 @@ body:has(.concierge-panel) .pagetab.active {
   padding-left: 10px;
   border-left: 2px solid color-mix(in srgb, var(--concierge-tone, #00a870) 22%, transparent);
 }
+
+/* ───────────────────────── 简约界面：统一覆盖旧装饰 ───────────────────────── */
+.concierge-panel {
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding-bottom: 20px;
+}
+.concierge-panel .concierge-shell {
+  gap: 14px;
+}
+
+/* 页头：去掉渐变、装饰圆环和大图标，只留标题和说明 */
+.concierge-panel .concierge-hero {
+  padding: 18px 20px;
+  border: 1px solid var(--line, #e5e5e5);
+  border-radius: 16px;
+  background: var(--sheet, #fbfbfb);
+  box-shadow: none;
+  animation: none;
+}
+.concierge-panel .concierge-hero::after {
+  display: none;
+}
+.concierge-panel .concierge-mark,
+.concierge-panel .concierge-eyebrow {
+  display: none;
+}
+.concierge-panel .concierge-heading {
+  margin: 0 0 3px;
+  font-size: 21px;
+  letter-spacing: 0;
+}
+.concierge-panel .concierge-sub {
+  max-width: none;
+  font-size: 13px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 62%, transparent);
+}
+.concierge-panel .concierge-stat {
+  min-width: 64px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border-color: var(--line, #e5e5e5);
+  background: transparent;
+}
+.concierge-panel .concierge-stat-num {
+  font-size: 20px;
+}
+.concierge-panel .concierge-search {
+  margin-top: 14px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 10px;
+  background: var(--sheet, #fbfbfb);
+}
+.concierge-panel .concierge-search-input.field {
+  font-size: 13.5px;
+}
+
+/* 卡片：白底、细边、无阴影、统一圆角 */
+.concierge-panel .concierge-card {
+  padding: 18px 20px;
+  gap: 12px;
+  border: 1px solid var(--line, #e5e5e5);
+  border-radius: 16px;
+  background: var(--sheet, #fbfbfb);
+  box-shadow: none;
+  animation: none;
+}
+.concierge-panel .concierge-card-icon {
+  display: none;
+}
+.concierge-panel .concierge-card-head {
+  gap: 0;
+  align-items: center;
+}
+.concierge-panel .concierge-card-heading {
+  gap: 2px;
+}
+.concierge-panel .concierge-card-title {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.concierge-panel .concierge-card-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 60%, transparent);
+}
+
+/* 开关列表：去掉渐变盒子，改成细分隔线列表 */
+.concierge-panel .concierge-switch-list {
+  gap: 0;
+}
+.concierge-panel .concierge-switch-row {
+  gap: 4px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line, #e3e4e3) 72%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.concierge-panel .concierge-switch-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.concierge-panel .concierge-switch-row:last-child {
+  padding-bottom: 2px;
+}
+.concierge-panel .concierge-switch-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 60%, transparent);
+}
+
+/* 表单行与控件 */
+.concierge-panel .concierge-voice-picker-row {
+  gap: 10px;
+}
+.concierge-panel .concierge-pace-row {
+  margin-top: 8px;
+}
+.concierge-panel .concierge-live-weight-input,
+.concierge-panel .concierge-voice-select {
+  height: 34px;
+  border-radius: 8px;
+  border-color: var(--line-2, #d6d6d6);
+  background: var(--sheet, #fbfbfb);
+  box-shadow: none;
+}
+
+/* 记忆列表项：去掉左侧色条和底色块 */
+.concierge-panel .concierge-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e5e5e5);
+  border-radius: 10px;
+  background: var(--sheet, #fbfbfb);
+}
+.concierge-panel .concierge-memory-item {
+  padding-left: 12px;
+}
+.concierge-panel .concierge-memory-item::before {
+  display: none;
+}
+.concierge-panel .concierge-item:hover {
+  border-color: color-mix(in srgb, var(--concierge-tone, #00a870) 35%, var(--line, #e5e5e5));
+}
+.concierge-panel .concierge-count {
+  border-radius: 8px;
+}
+.concierge-panel .concierge-system-risk {
+  border-radius: 10px;
+}
+.concierge-panel .concierge-live-more,
+.concierge-panel .concierge-live-more > summary,
+.concierge-panel .concierge-live-more-body {
+  border-left: 0;
+  padding-left: 0;
+}
