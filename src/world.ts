@@ -707,6 +707,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
   /** 桌宠「回应模式」缓存：从宿主 config.json 的 worlds.desktop-pet.touch.wakeOn 读（all=积极/poke=默认/none=安静）。 */
   private proactivityCache: { at: number; level: 'eager' | 'default' | 'quiet' } | null = null;
+  /** 音频内容代次：换视频/换歌时 +1，缓冲里的旧音频和正在转写的旧结果都作废，别再按旧视频的内容接话。 */
+  private audioContentEpoch = 0;
   /** 主动陪伴的持久状态（情绪、作息、主动搭话退避、最近一起做的事/看过的画面、交情）。 */
   private life: LifeState | null = null;
   private proactiveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2738,6 +2740,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
       if (this.isConversationBusy()) return;
+      // 新内容（换歌/换视频）：旧内容的音频还在缓冲或转写就作废，别按旧内容接话。
+      if (isNew) this.dropAudioForContentSwitch();
       try {
         await this.host.pushEvent(
           {
@@ -2803,6 +2807,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /** 换内容时把缓冲里还没转写的旧音频丢掉，并让正在转写的旧结果作废（转写完发现代次变了就丢弃）。 */
+  private dropAudioForContentSwitch(): void {
+    this.audioContentEpoch += 1;
+    this.audioChunks = [];
+    this.audioBytes = 0;
+    this.audioSilenceBytes = 0;
+    this.clearAudioPreroll();
+  }
+
   /** 换了内容（换歌/换视频/同标题的下一个片段）：旧识曲、旧歌词、重复计数和缓存的旧画面都作废。 */
   private resetMediaContentContext(now: number, key: string, label: string, kind: 'live' | 'video' | 'song' | ''): void {
     this.lastRecognizeKey = '';
@@ -2824,6 +2837,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.recentVisionFrame = null;
     // 还没递出去的旧弹幕候选也别再递了，免得新视频开口还在接旧弹幕。
     this.pendingDanmaku = [];
+    // 旧视频/旧歌最后几秒的音频还在缓冲或转写：立刻作废，别等它转写完再按旧内容接话。
+    this.dropAudioForContentSwitch();
   }
 
   /**
@@ -2890,6 +2905,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         return;
       }
       const trigger = change.changed ? 'visual-change' : 'fallback';
+      // 抖音/B站切到新视频时画面明显变化：旧视频还在缓冲/转写的音频立刻作废。
+      if (change.changed) this.dropAudioForContentSwitch();
       const appLabel = title || fg.process || '前台窗口';
       const lines = [
         `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的当前屏幕画面。`,
@@ -3885,6 +3902,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /** 转写一小段音频（单独包一层，方便测试替身）。 */
+  private async transcribeAudio(
+    wav: Buffer,
+    config: { url: string; model: string; key: string; language?: string },
+  ): Promise<string> {
+    return transcribeWav(wav, config);
+  }
+
   private async flushAudioChunks(): Promise<void> {
     if (this.audioTask) return;
     // 冷却期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
@@ -3897,6 +3922,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.clearAudioPreroll();
     if (!config || chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     const wav = pcmToWav16kMono(chunks);
+    const audioEpoch = this.audioContentEpoch;
     this.setCompanionPreparing('audio', true);
     this.audioTask = (async () => {
       try {
@@ -3911,7 +3937,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const callConfig = model.includes('Qwen3-ASR')
           ? { ...config, model }
           : { ...config, model, language: undefined };
-        transcript = (await transcribeWav(wav, callConfig)).replace(/\s+/g, ' ').trim();
+        transcript = (await this.transcribeAudio(wav, callConfig)).replace(/\s+/g, ' ').trim();
         usedModel = model;
         break;
         } catch (error) {
@@ -3927,7 +3953,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       /[A-Za-z]/.test(transcript)
     ) {
       try {
-        const zh = (await transcribeWav(wav, { ...config, model: usedModel, language: 'zh' }))
+        const zh = (await this.transcribeAudio(wav, { ...config, model: usedModel, language: 'zh' }))
           .replace(/\s+/g, ' ')
           .trim();
         transcript = preferVerifiedTranscript(transcript, zh);
@@ -3935,6 +3961,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         // 复核失败就保留自动结果，不额外丢句。
       }
     }
+    // 转写期间换了视频/换了歌：这段是旧内容的音频，丢掉，别按旧视频的话接。
+    if (audioEpoch !== this.audioContentEpoch) return;
     if (transcript.length < 2) return;
       // 只有音乐符号/标点、或一个没头没尾的英文语气词（如「🎼.」「🎼Yes.」）不值得触发一轮陪聊：
       // 既会让 Coo 每次只能沉默，也会白白消耗自动搭话间隔。
@@ -3957,6 +3985,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (!this.host || !this.settings.audioListening) return;
         await this.refreshMediaContextForHeard();
         await this.ensureVisionFrameForHeard();
+        // 刷新上下文时发现换了内容（或等待期间画面变了）：这段听声已经不对应当前内容，丢弃。
+        if (audioEpoch !== this.audioContentEpoch) return;
         const visionFrame =
           this.recentVisionFrame &&
           this.recentVisionFrame.seq !== this.lastVisionSeqForHeard &&
@@ -4182,6 +4212,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.recentMediaKey = key;
         // 缓存的画面可能还是上一个视频的：作废，下一次听声需要时再抓新的。
         this.recentVisionFrame = null;
+        this.dropAudioForContentSwitch();
       }
       this.recentMediaTitle = `${now.title}${now.artist ? ` — ${now.artist}` : ''}`;
       this.recentMediaKind = this.nowPlayingKind(now);

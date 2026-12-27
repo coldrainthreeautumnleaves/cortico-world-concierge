@@ -1416,6 +1416,66 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('切视频：旧视频还在缓冲/转写的音频立刻作废，不再按旧内容接话', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      host: FakeHost;
+      settings: Record<string, any>;
+      audioChunks: Buffer[];
+      audioBytes: number;
+      audioSilenceBytes: number;
+      audioContentEpoch: number;
+      audioTask: Promise<void> | null;
+      audioTranscribeConfig: () => unknown;
+      transcribeAudio: (wav: Buffer, config: unknown) => Promise<string>;
+      refreshMediaContextForHeard: () => Promise<void>;
+      ensureVisionFrameForHeard: () => Promise<void>;
+      flushAudioChunks: () => Promise<void>;
+      dropAudioForContentSwitch: () => void;
+      lastRemarkAt: Record<string, any>;
+    };
+    internals.host = host;
+    internals.settings.audioListening = true;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
+    internals.audioTranscribeConfig = () => ({ url: 'http://x', model: 'm', key: 'k' });
+    internals.refreshMediaContextForHeard = async () => {};
+    internals.ensureVisionFrameForHeard = async () => {};
+    let release!: (value: string) => void;
+    const gate = new Promise<string>((resolve) => { release = resolve; });
+    internals.transcribeAudio = () => gate;
+    const chunk = Buffer.alloc(48000, 100);
+    internals.audioChunks = [chunk];
+    internals.audioBytes = chunk.length;
+    internals.audioSilenceBytes = 0;
+    await internals.flushAudioChunks();
+    const task = internals.audioTask;
+    // 转写还没回来，用户已经切到了新视频
+    internals.dropAudioForContentSwitch();
+    release('旧视频里说的话');
+    await task;
+    expect(host.events.filter((entry) => entry.type === 'concierge.heard')).toHaveLength(0);
+    // 切完之后新视频的音频正常转写并递出
+    internals.audioChunks = [chunk];
+    internals.audioBytes = chunk.length;
+    internals.audioSilenceBytes = 0;
+    internals.transcribeAudio = async () => '新视频里说的话';
+    await internals.flushAudioChunks();
+    await internals.audioTask;
+    const heard = host.events.filter((entry) => entry.type === 'concierge.heard');
+    expect(heard).toHaveLength(1);
+    expect(heard[0].text).toContain('新视频里说的话');
+    // 丢弃时缓冲和 preroll 也清空
+    internals.audioChunks = [chunk];
+    internals.audioBytes = chunk.length;
+    const epochBefore = internals.audioContentEpoch;
+    internals.dropAudioForContentSwitch();
+    expect(internals.audioChunks).toEqual([]);
+    expect(internals.audioBytes).toBe(0);
+    expect(internals.audioContentEpoch).toBe(epochBefore + 1);
+  });
+
   it('听声附图：缓存画面不到 8 秒但屏幕已经变了，也会重新抓一张；白屏不附', async () => {
     const world = makeWorld();
     const host = new FakeHost();
