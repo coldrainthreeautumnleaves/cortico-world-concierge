@@ -982,6 +982,35 @@ describe('Concierge World', () => {
     expect(internals.previousMediaTitle).toBe('旧歌 — 旧歌手');
   });
 
+  it('自动陪聊快线：小请求直接生成一句；[SKIP] 保持安静；没配置/失败回退主会话路径', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      fastModelConfig: () => unknown;
+      callFastModel: (system: string, user: string) => Promise<string | null>;
+      speakFastRemark: (text: string) => Promise<boolean>;
+      tryFastAutoRemark: (user: string) => Promise<string>;
+    };
+    // 默认的临时 dataDir 里没有 Coopanion provider 配置 → 走原来的主会话路径。
+    expect(await internals.tryFastAutoRemark('听到：测试')).toBe('unavailable');
+    internals.fastModelConfig = () => ({ url: 'x', model: 'm', key: '' });
+    const spoken: string[] = [];
+    internals.speakFastRemark = async (text) => {
+      spoken.push(text);
+      return true;
+    };
+    internals.callFastModel = async () => '这句听着真舒服';
+    expect(await internals.tryFastAutoRemark('听到：测试')).toBe('spoken');
+    expect(spoken).toEqual(['这句听着真舒服']);
+    internals.callFastModel = async () => '[SKIP]';
+    expect(await internals.tryFastAutoRemark('听到：测试')).toBe('silent');
+    internals.callFastModel = async () => null;
+    expect(await internals.tryFastAutoRemark('听到：测试')).toBe('unavailable');
+    // 模型生成了但桌宠说话入口不可用（没打宿主补丁/端口没通）→ 也要回退主会话，不能把这句吞掉。
+    internals.callFastModel = async () => '这句不错';
+    internals.speakFastRemark = async () => false;
+    expect(await internals.tryFastAutoRemark('听到：测试')).toBe('unavailable');
+  });
+
   it('自动搭话最短间隔保存：saveSettings 持久化并夹在 0–600 秒（默认 0）', async () => {
     const world = makeWorld();
     const initial = await invoke(world, 'load');

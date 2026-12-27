@@ -1,0 +1,43 @@
+# fast-lane host patch (prototype only, NOT applied in the released 0.21.0)
+# Coopanion 0.2.31 bundled desktop-pet world source.
+# The running app loads the compiled copy in build/core-modules.json,
+# so the same edits were mirrored there for the local prototype.
+
+--- a/node_modules/cortico-world-desktop-pet/src/server.ts
++++ b/node_modules/cortico-world-desktop-pet/src/server.ts
+@@ -97,6 +97,8 @@
+   overlay?(): boolean;
+   /** The syllables `text` is spoken as; `POST /api/speech` answers 404 without it. */
+   speech?(text: string): SpeechUnit[];
++  /** Local fast lane (Concierge extension): say a pre-written line in the pet bubble. Absent: POST /api/say answers 404. */
++  onExternalSay?(text: string): void;
+ }
+ 
+ export class PetServer {
+@@ -375,6 +377,13 @@
+       if (typeof msg?.text !== 'string') return json(res, 400, { error: 'bad json' });
+       return json(res, 200, { units: this.opts.speech(msg.text) });
+     }
++    if (req.method === 'POST' && path === '/api/say') {
++      if (!this.opts.onExternalSay) { res.writeHead(404).end(); return; }
++      const msg = parse(await readBody(req) ?? '');
++      if (typeof msg?.text !== 'string' || !msg.text.trim()) return json(res, 400, { error: 'bad json' });
++      this.opts.onExternalSay(msg.text.trim().slice(0, 600));
++      return json(res, 200, { ok: true });
++    }
+     if (req.method === 'GET' && path === '/api/looks') return json(res, 200, this.opts.looks());
+     if (req.method === 'POST' && path === '/api/looks') {
+       const msg = parse(await readBody(req) ?? '');
+
+--- a/node_modules/cortico-world-desktop-pet/src/world.ts
++++ b/node_modules/cortico-world-desktop-pet/src/world.ts
+@@ -575,6 +575,8 @@
+       text: () => this.ui,
+       overlay: () => this.cfg.window.exportOverlay,
+       speech: (text) => this.speechText.units(text, this.appLanguage),
++      // Local fast lane (Concierge extension): show a pre-written line as Coo's bubble, no model turn needed.
++      onExternalSay: (text) => { void this.say({ script: text }); },
+     });
+   }
+ 
+

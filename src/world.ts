@@ -1,7 +1,7 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, cp, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -149,6 +149,11 @@ const DANMAKU_FRESH_MS = 8_000;
 const DEFAULT_COMPANION_INTERVAL_SECONDS = 0;
 /** 听声优先：共用间隔到点后，先给听声这段转写/开口的抢先时间；陪看/游戏/自动弹幕的定时兜底再等这一小段。 */
 const AUDIO_PRIORITY_GRACE_MS = 5_000;
+/** 自动陪聊快线：用 Coopanion 当前 provider 的小请求直接生成一句（同一模型、小上下文、关思考），不经过主会话。 */
+const FAST_REMARK_TIMEOUT_MS = 12_000;
+const FAST_REMARK_MAX_OUTPUT_TOKENS = 260;
+const FAST_REMARK_SYSTEM_PROMPT =
+  '你是桌宠 Coo，正陪用户用电脑（听歌、看视频/直播、打游戏）。用一两句自然、口语化的中文随口接话，简短（十几到四十个字左右），像朋友在旁边随口感叹、吐槽或接梗；不要解说画面、不要逐句念歌词字幕弹幕、不要总结或汇报、不要连环提问、不要提“系统/检测/提示词”。可以偶尔用“喵”，别每句都加。只输出 Coo 要说的话本身，不要加引号、表情标记、动作描写或思考过程。如果确实没什么值得说的，只输出 [SKIP]。如果用户正在听/看的内容是英文，就用简短自然的英文接。';
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 const DANMAKU_MOTION_STEP = 15;
 const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
@@ -531,6 +536,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }> = [];
   /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
   private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
+  /** 自动陪聊快线最近说过的几句（放进提示词避免重复）。 */
+  private readonly fastRemarkRecent: string[] = [];
   /** 绑定的直播窗口（WGC 抓窗口 + 评论区 OCR）；窗口被遮挡也能读，不要求在前台。 */
   private liveWorker: LiveWindowWorker | null = null;
   private liveCommentTracker = new LiveCommentTracker();
@@ -1637,7 +1644,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (!this.autoRemarkPending) return;
     const streamEvent = event as {
       type?: string;
-      item?: { type?: string; name?: string };
+      item?: { type?: string; name?: string; arguments?: unknown };
     };
     if (streamEvent.type !== 'response.output_item.done') return;
     const item = streamEvent.item;
@@ -1649,6 +1656,20 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
       this.autoRemarkSpoke = true;
       this.lastCompanionAt = Date.now();
+      if (item.name === 'pet_say' && typeof item.arguments === 'string') {
+        try {
+          const args = JSON.parse(item.arguments) as { script?: unknown };
+          if (typeof args.script === 'string') {
+            const line = this.cleanAssistantText(args.script);
+            if (line) {
+              this.fastRemarkRecent.push(line);
+              while (this.fastRemarkRecent.length > 4) this.fastRemarkRecent.shift();
+            }
+          }
+        } catch {
+          // 参数解析失败不影响说话记录以外的逻辑。
+        }
+      }
       return;
     }
     if (item.name !== 'end_turn') return;
@@ -1851,47 +1872,63 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.pendingDanmaku = this.pendingDanmaku.filter((item) => !picked.has(item));
     this.companionPreparing = true;
     try {
-      await this.host.pushEvent(
-        {
-          type: 'concierge.danmaku',
-          ts: new Date().toISOString(),
-          source: this.id,
-          origin: 'internal',
-          ephemeral: true,
-          senderKey: 'concierge.danmaku-watch',
-          text: [
-            windowMode ? '【陪看 · 直播间评论】' : '【陪看 · 屏幕弹幕（OCR）】',
-            windowMode
-              ? '刚刚直播间评论区新出现的评论（从绑定的直播窗口读取，本机 OCR，可能有错字；括号里是类型和回复权重，权重大的先说，权重 0 的已过滤）：'
-              : '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
-            ...picks.map(
-              (item) =>
-                `- ${item.text}（${item.zone}${windowMode && item.weight !== undefined ? `，权重 ${item.weight}` : ''}）`,
-            ),
-            windowMode
-              ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
-              : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
-          ].join('\n'),
-          meta: {
-            lines: picks.map((item) => item.text),
-            source,
-            ...(windowMode
-              ? {
-                  items: picks.map((item) => ({
-                    id: item.id,
-                    sender: item.sender,
-                    text: item.body,
-                    kind: item.kind,
-                    weight: item.weight,
-                  })),
-                }
-              : {}),
+      const fastDanmaku = await this.tryFastAutoRemark(
+        [
+          windowMode
+            ? '直播间评论区新出现的评论（本机 OCR，可能有错字；挑 1–2 条有意思的接一句、吐槽或回一下，不要全念，礼物/关注通知不是普通聊天）：'
+            : '屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面字；挑 1–2 条有意思的接一句，不要全念，界面按钮/字幕不要当弹幕）：',
+          ...picks.map(
+            (item) =>
+              `- ${item.sender ? `${item.sender}：` : ''}${item.text}${windowMode && item.weight !== undefined ? `（权重 ${item.weight}）` : ''}`,
+          ),
+          '读不通、都不像弹幕就只输出 [SKIP]。',
+        ].join('\n'),
+      );
+      if (fastDanmaku !== 'unavailable') {
+        if (fastDanmaku === 'spoken') this.lastCompanionKind = 'danmaku';
+      } else {
+        await this.host.pushEvent(
+          {
+            type: 'concierge.danmaku',
+            ts: new Date().toISOString(),
+            source: this.id,
+            origin: 'internal',
+            ephemeral: true,
+            senderKey: 'concierge.danmaku-watch',
+            text: [
+              windowMode ? '【陪看 · 直播间评论】' : '【陪看 · 屏幕弹幕（OCR）】',
+              windowMode
+                ? '刚刚直播间评论区新出现的评论（从绑定的直播窗口读取，本机 OCR，可能有错字；括号里是类型和回复权重，权重大的先说，权重 0 的已过滤）：'
+                : '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
+              ...picks.map(
+                (item) =>
+                  `- ${item.text}（${item.zone}${windowMode && item.weight !== undefined ? `，权重 ${item.weight}` : ''}）`,
+              ),
+              windowMode
+                ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
+                : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
+            ].join('\n'),
+            meta: {
+              lines: picks.map((item) => item.text),
+              source,
+              ...(windowMode
+                ? {
+                    items: picks.map((item) => ({
+                      id: item.id,
+                      sender: item.sender,
+                      text: item.body,
+                      kind: item.kind,
+                      weight: item.weight,
+                    })),
+                  }
+                : {}),
+            },
           },
-        },
-    { trigger: 'flush' },
-  );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'danmaku';
+          { trigger: 'flush' },
+        );
+        this.markCompanionEventPushed();
+        this.lastCompanionKind = 'danmaku';
+      }
   if (windowMode) {
         const now = Date.now();
         for (const item of picks) {
@@ -2414,10 +2451,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     let videoBlobs: BlobInput[] | undefined;
     let screenshotTaken = false;
     let screenshotOcrText = '';
+    let mediaFrame: ScreenFrame | null = null;
+    const fastLaneReady = Boolean(this.fastModelConfig());
     if (this.settings.companionScreen && Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS) {
       try {
-        const frame = await this.captureScreenFrame(1600);
+        const frame = await this.captureScreenFrame(fastLaneReady ? 720 : 1600);
         if (this.host.modelFacts.accepts('image/jpeg')) {
+          mediaFrame = frame;
           videoBlobs = [{
             bytes: frame.bytes,
               mime: 'image/jpeg',
@@ -2426,7 +2466,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             }];
           screenshotTaken = true;
           this.lastMediaScreenshotAt = Date.now();
-          screenshotOcrText = await this.ocrScreenFrame(frame, 60);
+          // 快线直接看小图，不再多等一轮 OCR；只有回退主会话路径时才需要 OCR 文字。
+          screenshotOcrText = fastLaneReady ? '' : await this.ocrScreenFrame(frame, 60);
         }
         } catch {
           // Screen capture is best-effort; fall back to the text/lyric context.
@@ -2481,34 +2522,52 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
       if (this.isConversationBusy()) return;
+      const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
+      let fastHandled = false;
       try {
-        await this.host.pushEvent(
-          {
-            type: 'concierge.media',
-            ts: new Date().toISOString(),
-            source: this.id,
-            origin: 'internal',
-            ephemeral: true,
-            senderKey: 'concierge.media-companion',
-            text: lines.join('\n'),
-            ...(videoBlobs ? { blobs: videoBlobs } : {}),
-            meta: {
-              title: now.title,
-              artist: now.artist,
-              album: now.album,
-              positionSeconds: now.positionSeconds,
-              screenshot: screenshotTaken,
-              kind: mediaKind,
-              ...(recognizedSong
-                ? { recognized: { title: recognizedSong.title, artist: recognizedSong.artist, provider: recognizedSong.provider } }
-                : {}),
+        const fastKindLabel = mediaKind === 'live' ? '直播' : mediaKind === 'song' ? '音乐' : '视频';
+        const fastMedia = await this.tryFastAutoRemark(
+          [
+            `现在正在播放：${mediaLabel}（${fastKindLabel}）。`,
+            lyricBlock ? clip(lyricBlock, 500) : '',
+            screenshotTaken ? '附带当前屏幕截图，只作参考，仍以内容/声音为主。' : videoLike ? '这次没有画面截图，别假装看见画面。' : '',
+            '请就此刻的内容随口接一句（像一起听/一起看的熟人）。',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          screenshotTaken && mediaFrame ? [{ bytes: mediaFrame.bytes, mime: 'image/jpeg' }] : undefined,
+        );
+        if (fastMedia !== 'unavailable') {
+          fastHandled = true;
+          if (fastMedia === 'spoken') this.lastCompanionKind = 'media';
+        } else {
+          await this.host.pushEvent(
+            {
+              type: 'concierge.media',
+              ts: new Date().toISOString(),
+              source: this.id,
+              origin: 'internal',
+              ephemeral: true,
+              senderKey: 'concierge.media-companion',
+              text: lines.join('\n'),
+              ...(videoBlobs ? { blobs: videoBlobs } : {}),
+              meta: {
+                title: now.title,
+                artist: now.artist,
+                album: now.album,
+                positionSeconds: now.positionSeconds,
+                screenshot: screenshotTaken,
+                kind: mediaKind,
+                ...(recognizedSong
+                  ? { recognized: { title: recognizedSong.title, artist: recognizedSong.artist, provider: recognizedSong.provider } }
+                  : {}),
+              },
             },
-          },
-    { trigger: 'flush' },
-  );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'media';
-  const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
+            { trigger: 'flush' },
+          );
+          this.markCompanionEventPushed();
+          this.lastCompanionKind = 'media';
+        }
         const switchedFromPrevious =
           this.recentMediaTitle !== '' && this.recentMediaTitle !== mediaLabel;
         if (switchedFromPrevious) {
@@ -2595,8 +2654,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.lastGameScreenshotAt = Date.now();
     let blobs: BlobInput[] | undefined;
     let screenshotTaken = false;
+    let gameFrame: ScreenFrame | null = null;
     try {
-      const frame = await this.captureScreenFrame(960);
+      const frame = await this.captureScreenFrame(this.fastModelConfig() ? 640 : 960);
+      gameFrame = frame;
       blobs = [{
         bytes: frame.bytes,
         mime: 'image/jpeg',
@@ -2616,23 +2677,35 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     ];
       if (this.isConversationBusy()) return;
       try {
-        await this.host.pushEvent(
-          {
-            type: 'concierge.game',
-            ts: new Date().toISOString(),
-            source: this.id,
-            origin: 'internal',
-            ephemeral: true,
-            senderKey: 'concierge.game-companion',
-            text: lines.join('\n'),
-            ...(blobs ? { blobs } : {}),
-            meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken },
-          },
-    { trigger: 'flush' },
-  );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'game';
-  this.lastGameKey = `${fg.process}\u0000${fg.title}`;
+        const fastGame = await this.tryFastAutoRemark(
+          [
+            `用户正在玩全屏游戏「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
+            '附带当前屏幕截图。',
+            '请像坐旁边一起玩的朋友那样随口评一句/提醒一句；别解说、别念 UI、别指挥、别编截图里没有的；没什么值得说的只输出 [SKIP]。',
+          ].join('\n'),
+          gameFrame ? [{ bytes: gameFrame.bytes, mime: 'image/jpeg' }] : undefined,
+        );
+        if (fastGame !== 'unavailable') {
+          if (fastGame === 'spoken') this.lastCompanionKind = 'game';
+        } else {
+          await this.host.pushEvent(
+            {
+              type: 'concierge.game',
+              ts: new Date().toISOString(),
+              source: this.id,
+              origin: 'internal',
+              ephemeral: true,
+              senderKey: 'concierge.game-companion',
+              text: lines.join('\n'),
+              ...(blobs ? { blobs } : {}),
+              meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken },
+            },
+            { trigger: 'flush' },
+          );
+          this.markCompanionEventPushed();
+          this.lastCompanionKind = 'game';
+        }
+        this.lastGameKey = `${fg.process}\u0000${fg.title}`;
         this.lastGameCommentAt = Date.now();
       } catch {
         this.lastGameKey = '';
@@ -2755,6 +2828,199 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return this.companionIntervalMs() + grace - (now - this.lastCompanionAt);
   }
 
+  /**
+   * 自动陪聊快线的模型线路：读 Coopanion 当前 activeProvider 的 baseUrl / 模型 / 密钥（仅 openai-responses-compat），
+   * 用极小提示词直接请求；也可用环境变量 CONCIERGE_FAST_MODEL_URL / CONCIERGE_FAST_MODEL / CONCIERGE_FAST_MODEL_KEY 覆盖。
+   */
+  private fastModelConfig(): { url: string; model: string; key: string } | null {
+    try {
+      const envUrl = process.env.CONCIERGE_FAST_MODEL_URL?.trim();
+      if (envUrl) {
+        const envModel = process.env.CONCIERGE_FAST_MODEL?.trim();
+        if (!envModel) return null;
+        const base = envUrl.replace(/\/+$/, '');
+        return {
+          url: base.endsWith('/responses') ? base : `${base}/responses`,
+          model: envModel,
+          key: process.env.CONCIERGE_FAST_MODEL_KEY?.trim() ?? '',
+        };
+      }
+      const home = resolve(this.opts.dataDir, '../..');
+      const companion = JSON.parse(readFileSync(join(home, 'companion', 'config.json'), 'utf8')) as {
+        activeProvider?: string;
+      };
+      const name = companion.activeProvider;
+      if (!name) return null;
+      const dir = join(home, 'providers', name);
+      const cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')) as {
+        kind?: string;
+        baseUrl?: string;
+        secret?: string;
+        spec?: { model?: string };
+      };
+      if (cfg.kind !== 'openai-responses-compat' || !cfg.baseUrl || !cfg.spec?.model) return null;
+      let key = '';
+      if (cfg.secret) {
+        try {
+          for (const line of readFileSync(join(dir, '.env'), 'utf8').split(/\r?\n/)) {
+            const index = line.indexOf('=');
+            if (index > 0 && line.slice(0, index).trim() === cfg.secret) {
+              key = line.slice(index + 1).trim().replace(/^["']|["']$/g, '');
+              break;
+            }
+          }
+        } catch {
+          // 没有 .env 就按无密钥本地线路试。
+        }
+      }
+      return {
+        url: `${cfg.baseUrl.replace(/\/+$/, '')}/responses`,
+        model: cfg.spec.model,
+        key,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 桌宠的本地说话入口：`POST /api/say {text}`（宿主补丁；没有补丁时返回 404，自动回退主会话）。 */
+  private petSayUrl(): string {
+    const override = process.env.CONCIERGE_PET_SAY_URL?.trim();
+    if (override) return override;
+    try {
+      const home = resolve(this.opts.dataDir, '../..');
+      const cfg = JSON.parse(readFileSync(join(home, 'companion', 'config.json'), 'utf8')) as {
+        worlds?: Record<string, { port?: number }>;
+      };
+      const port = cfg.worlds?.['desktop-pet']?.port;
+      if (typeof port === 'number' && port > 0) return `http://127.0.0.1:${port}/api/say`;
+    } catch {
+      // 读不到配置就用 Coopanion 默认端口。
+    }
+    return 'http://127.0.0.1:7797/api/say';
+  }
+
+  /** 面板/诊断用：快线有没有解析到可用的模型线路，以及桌宠说话入口地址。 */
+  private fastLaneStatus(): Record<string, unknown> {
+    const cfg = this.fastModelConfig();
+    return {
+      configured: Boolean(cfg),
+      url: cfg?.url ?? '',
+      model: cfg?.model ?? '',
+      hasKey: Boolean(cfg?.key),
+      petSayUrl: this.petSayUrl(),
+      disabledByEnv: process.env.CONCIERGE_FAST_COMPANION === '0',
+    };
+  }
+
+  private async callFastModel(
+    system: string,
+    user: string,
+    images?: Array<{ bytes: Buffer; mime: string }>,
+  ): Promise<string | null> {
+    const cfg = this.fastModelConfig();
+    if (!cfg) return null;
+    const input =
+      images && images.length > 0
+        ? [
+            {
+              role: 'user',
+              content: [
+                { type: 'input_text', text: user },
+                ...images.map((image) => ({
+                  type: 'input_image',
+                  image_url: `data:${image.mime};base64,${image.bytes.toString('base64')}`,
+                })),
+              ],
+            },
+          ]
+        : user;
+    try {
+      const res = await fetch(cfg.url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(cfg.key ? { authorization: `Bearer ${cfg.key}` } : {}),
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          instructions: system,
+          input,
+          max_output_tokens: FAST_REMARK_MAX_OUTPUT_TOKENS,
+          reasoning: { effort: 'none' },
+        }),
+        signal: AbortSignal.timeout(FAST_REMARK_TIMEOUT_MS),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+      };
+      let out = '';
+      for (const item of data.output ?? []) {
+        for (const part of item.content ?? []) {
+          if (typeof part.text === 'string' && part.type !== 'reasoning_text') out += part.text;
+        }
+      }
+      out = out.replace(/\s+/g, ' ').trim();
+      return out || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 自动陪聊快线：直接用快速小请求生成一句，再让桌宠弹气泡+朗读。
+   * 返回 spoken（已说出）、silent（没值得说的，保持安静）或 unavailable（没配置/失败，由调用方回退原主会话路径）。
+   */
+  private async tryFastAutoRemark(
+    user: string,
+    images?: Array<{ bytes: Buffer; mime: string }>,
+  ): Promise<'spoken' | 'silent' | 'unavailable'> {
+    if (process.env.CONCIERGE_FAST_COMPANION === '0') return 'unavailable';
+    if (!this.fastModelConfig()) return 'unavailable';
+    const recent =
+      this.fastRemarkRecent.length > 0
+        ? `最近已经说过的话（别重复、别用一样的句式）：\n${this.fastRemarkRecent.map((line) => `- ${line}`).join('\n')}\n`
+        : '';
+    const text = await this.callFastModel(`${FAST_REMARK_SYSTEM_PROMPT}\n${recent}`, user, images);
+    if (text == null) return 'unavailable';
+    if (/^\[?skip\]?$/i.test(text) || /^[（(]?(不想说|沉默|安静)[）)]?$/.test(text)) return 'silent';
+    const clean = text.replace(/^["“”「」『』]+|["“”「」『』]+$/g, '').trim().slice(0, 120);
+    if (!clean) return 'silent';
+    const spoken = await this.speakFastRemark(clean);
+    return spoken ? 'spoken' : 'unavailable';
+  }
+
+  /** 把快线生成的一句直接交给桌宠：弹气泡 + 朗读 + 记成自己的话（OCR 过滤）。 */
+  private async speakFastRemark(text: string): Promise<boolean> {
+    try {
+      const res = await fetch(this.petSayUrl(), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(1_500),
+      });
+      if (!res.ok) return false;
+    } catch {
+      return false;
+    }
+    const cleaned = this.cleanAssistantText(text);
+    const key = cleaned.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
+    if (key.length >= 4) {
+      this.recentSelfSpeech.push({ key, at: Date.now() });
+      while (this.recentSelfSpeech.length > 14) this.recentSelfSpeech.shift();
+    }
+    this.fastRemarkRecent.push(text);
+    while (this.fastRemarkRecent.length > 4) this.fastRemarkRecent.shift();
+    this.lastCompanionAt = Date.now();
+    this.autoRemarkPending = false;
+    if (this.settings.voiceEnabled) {
+      const spokenText = cleanSpeechText(text);
+      if (spokenText) void this.enqueueVoice(spokenText, this.settings.voiceName);
+    }
+    return true;
+  }
+
   private companionCooldownActive(): boolean {
     return this.companionPreparing || Date.now() - this.lastCompanionAt < this.companionIntervalMs();
   }
@@ -2815,12 +3081,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioBytes += chunk.length;
         if (pcmEnergy([chunk]) < AUDIO_SILENCE_CHUNK_ENERGY) this.audioSilenceBytes += chunk.length;
         else this.audioSilenceBytes = 0;
-        const maxMs = audioWindowMs();
-        const maxBytes = Math.round(AUDIO_BYTES_PER_MS * maxMs);
-        // 连续声音（音乐/游戏音）没有 500ms 静音时，按块裁剪后缓冲会停在略小于 maxMs 的位置，
-        // 光看裁剪后的 bufferMs 永远到不了 maxMs；用裁剪前是否已到上限来判断该收句转写了。
-        const hitMax = this.audioBytes >= maxBytes;
-        while (this.audioBytes > maxBytes && this.audioChunks.length > 1) {
+    const maxMs = audioWindowMs();
+    const maxBytes = Math.round(AUDIO_BYTES_PER_MS * maxMs);
+    // 连续声音（音乐/游戏音）没有 500ms 静音时，按块裁剪后缓冲会停在略小于 maxMs 的位置，
+    // 光看裁剪后的 bufferMs 永远到不了 maxMs；用裁剪前是否已到上限来判断该收句转写了。
+    const hitMax = this.audioBytes >= maxBytes;
+    while (this.audioBytes > maxBytes && this.audioChunks.length > 1) {
           const dropped = this.audioChunks.shift()!;
           this.audioBytes -= dropped.length;
         }
@@ -2828,9 +3094,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const bufferMs = this.audioBytes / AUDIO_BYTES_PER_MS;
         const silenceMs = this.audioSilenceBytes / AUDIO_BYTES_PER_MS;
         const minMs = Math.min(AUDIO_MIN_CAPTURE_MS, maxMs);
-        if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || hitMax || bufferMs >= maxMs)) {
-          void this.flushAudioChunks();
-        }
+    if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || hitMax || bufferMs >= maxMs)) {
+      void this.flushAudioChunks();
+    }
       });
       this.audioCapture = capture;
     } catch (error) {
@@ -2963,6 +3229,31 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
         await this.refreshMediaContextForHeard();
+        const fastKindLabel =
+          this.recentMediaKind === 'live'
+            ? '直播'
+            : this.recentMediaKind === 'song'
+              ? '音乐'
+              : this.recentMediaKind === 'video'
+                ? '视频'
+                : '';
+        const fastResult = await this.tryFastAutoRemark(
+          [
+            '你听到电脑正在播放的声音（可能是歌词或对白，转写可能有错）：',
+            `「${clip(transcript, 400)}」`,
+            this.recentMediaTitle
+              ? `最近识别到的媒体：${this.recentMediaTitle}${fastKindLabel ? `（${fastKindLabel}）` : ''}。`
+              : '',
+            englishOnly ? '这段是英文内容，请用简短自然的英文接一句。' : '',
+            '请就着听到的意思自然接一句。',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        );
+        if (fastResult !== 'unavailable') {
+          if (fastResult === 'spoken') this.lastCompanionKind = 'audio';
+          return;
+        }
         await this.host.pushEvent(
           {
             type: 'concierge.heard',
@@ -4015,7 +4306,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         listening: this.settings.audioListening,
         capturing: Boolean(this.audioCapture),
         lastError: this.audioCaptureError,
+        voiceSpeaking: this.voiceSpeaking,
+        preparing: this.companionPreparing,
+        transcribing: Boolean(this.audioTask),
+        bufferedMs: Math.round(this.audioBytes / AUDIO_BYTES_PER_MS),
+        voicePending: this.voicePending.length,
+        voiceRunning: Boolean(this.voiceRunning),
+        sinceLastCompanionMs: this.lastCompanionAt > 0 ? Date.now() - this.lastCompanionAt : -1,
       },
+      fastLane: this.fastLaneStatus(),
       live: {
         window: this.settings.liveWindow,
         status: this.liveWindowStatus,
@@ -4216,6 +4515,32 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const imported = this.importPayload(arg.payload);
         this.scheduleAutoIndex();
         return { ...this.panelStateAndBroadcast(), imported };
+      }
+      case 'fastModelProbe': {
+        const started = Date.now();
+        const text = await this.callFastModel(
+          '你是桌宠 Coo，说话自然口语、简短。只输出要说的话。',
+          '对这句话随口接一句（20字以内，只输出那句话）：「今天天气真不错，晚上我们去吃火锅吧。」',
+        );
+        let vision: Record<string, unknown> = { skipped: true };
+        try {
+          const frame = await this.captureScreenFrame(900);
+          const visionStarted = Date.now();
+          const visionText = await this.callFastModel(
+            '你是桌宠 Coo，说话自然口语、简短。只输出要说的话。',
+            '这是我现在看到的屏幕，随口评一句（30字以内，只输出那句话）。',
+            [{ bytes: frame.bytes, mime: 'image/jpeg' }],
+          );
+          vision = {
+            ok: visionText != null,
+            ms: Date.now() - visionStarted,
+            bytes: frame.bytes.length,
+            text: visionText,
+          };
+        } catch (error) {
+          vision = { error: error instanceof Error ? error.message : String(error) };
+        }
+        return { ok: text != null, ms: Date.now() - started, text, vision };
       }
       case 'saveSettings': {
         const embeddingEnabled =
