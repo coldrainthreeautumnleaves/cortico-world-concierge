@@ -1642,6 +1642,7 @@ body:has(.concierge-panel) .pagetab.active {
 .concierge-panel .concierge-media-card,
 .concierge-panel .concierge-voice-card,
 .concierge-panel .concierge-game-card,
+.concierge-panel .concierge-live-card,
 .concierge-panel .concierge-asr-card {
   height: auto;
   max-height: none;
