@@ -146,8 +146,8 @@ const DANMAKU_PENDING_MAX = 12;
 const DANMAKU_PUSH_MAX = 6;
 /** 弹幕要刚出现/还在屏幕上才接：最后一次在屏幕上看到超过 8 秒的旧候选直接丢掉，不事后补回。 */
 const DANMAKU_FRESH_MS = 8_000;
-/** 有新弹幕时，距上次自动开口至少 10 秒就能说（其他陪聊仍是 20 秒冷却），避免等冷却等到弹幕飘走。 */
-const DANMAKU_MIN_GAP_MS = 10_000;
+/** 自动搭话最短间隔默认 45 秒（可在音视频面板改）；所有自动陪聊共用。 */
+const DEFAULT_COMPANION_INTERVAL_SECONDS = 45;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 const DANMAKU_MOTION_STEP = 15;
 const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
@@ -165,13 +165,9 @@ const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 const AUDIO_PREROLL_MS = 2_000;
 const AUDIO_PREROLL_SILENCE_MS = 500;
 const GAME_POLL_INTERVAL_MS = 2_000;
-const GAME_REPEAT_MS = 20_000;
-/** 游戏画面优先、但别话痨：游戏进行时听声/直播弹幕让位；游戏最多约 20 秒说一句（检测仍约 2 秒一次，反应不慢）。 */
-const GAME_SPEAK_MIN_GAP_MS = 20_000;
-/** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
-const COMPANION_COOLDOWN_MS = 20_000;
-/** 视频/直播以听声音为主：同一段视频的自动截图最多约 2 分钟看一次（换新视频仍马上看）。 */
-const MEDIA_SCREENSHOT_INTERVAL_MS = 120_000;
+/** 兜底看屏幕：视频/直播/游戏都以听声音为主，画面自动最多约每 1 分钟看一次（用户叫它看时才用 concierge_look）。 */
+const MEDIA_SCREENSHOT_INTERVAL_MS = 60_000;
+const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
 const execFileAsync = promisify(execFile);
 
 function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP): LiveCrop {
@@ -617,6 +613,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private gamePolling = false;
   private lastGameKey = '';
   private lastGameCommentAt = 0;
+  /** 游戏画面兜底最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。 */
+  private lastGameScreenshotAt = 0;
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
   private runPhaseState: RunPhase['state'] = 'idle';
   /** 朗读队列：按气泡出现顺序念，最多排 4 条；积压超过 4 条才丢掉最旧的待播条目，正常气泡不再被覆盖。 */
@@ -1569,7 +1567,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.danmakuTimer = timer;
   }
 
-  /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和 20 秒冷却相位锁死。 */
+  /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和自动搭话最短间隔相位锁死。 */
   private danmakuNextDelayMs(): number {
     if (this.pendingDanmaku.length > 0) {
       const now = Date.now();
@@ -1577,7 +1575,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!hasFresh) return DANMAKU_POLL_INTERVAL_MS;
       if (this.isConversationBusy()) return 2_000;
       if (this.companionPreparing) return 1_500;
-      const remaining = DANMAKU_MIN_GAP_MS - (now - this.lastCompanionAt);
+      const remaining = this.companionIntervalMs() - (now - this.lastCompanionAt);
       if (remaining > 0) return Math.max(1_000, remaining + 250);
       return 1_500;
     }
@@ -1803,8 +1801,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (
       this.isConversationBusy() ||
       this.companionPreparing ||
-      Date.now() - this.lastCompanionAt < DANMAKU_MIN_GAP_MS ||
-      this.companionTurnGamePreferred() ||
+      Date.now() - this.lastCompanionAt < this.companionIntervalMs() ||
       !this.host ||
       !this.settings.mediaCompanion
     ) {
@@ -2323,18 +2320,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!isNew && !repeatDue) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
-      if (this.companionTurnGamePreferred()) return;
-      // 视频/直播以听声音为主：同一段内容的自动截图最多约 2 分钟看一次。先做这一步，
+      // 视频/直播以听声音为主：自动兜底看屏最多约每 1 分钟看一次。先做这一步，
       // 免得每次 30 秒重试都占住陪聊机会、跑识曲/歌词，却没到截图时间而直接把事件丢掉。
       const looksLikeSongEarly = this.nowPlayingLooksLikeSong(now);
       const hasFreshRecognition =
         this.lastRecognizeKey === key &&
         this.lastRecognizedSong !== null &&
         Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS;
-      if (!looksLikeSongEarly && !hasFreshRecognition) {
-        const screenshotDue =
-          isNew || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
-        if (!screenshotDue) return;
+    if (!looksLikeSongEarly && !hasFreshRecognition) {
+      // 视频/直播以听声音为主：画面只在兜底时间到（最多约每 1 分钟）才看一次；不在换新内容时自动看屏幕。
+      if (Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) return;
       }
       this.companionPreparing = true;
       claimed = true;
@@ -2389,20 +2384,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           }
         }
       }
-      const videoLike = !songLike || !foundLyric;
-      if (videoLike) {
-        const screenshotDue =
-          isNew || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
-        if (!screenshotDue) {
-          // 视频/直播以听声音为主：同一段内容的自动截图最多约 2 分钟看一次，中间留给听声陪聊。
-          this.lastMediaCommentAt = Date.now();
-          return;
-        }
-      }
+    const videoLike = !songLike || !foundLyric;
+    if (videoLike && Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) {
+      // 视频/直播以听声音为主：画面自动兜底最多约每 1 分钟看一次，中间留给听声陪聊。
+      this.lastMediaCommentAt = Date.now();
+      return;
+    }
     let videoBlobs: BlobInput[] | undefined;
     let screenshotTaken = false;
     let screenshotOcrText = '';
-    if (videoLike && this.settings.companionScreen) {
+    if (this.settings.companionScreen && Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS) {
       try {
         const frame = await this.captureScreenFrame(1600);
         if (this.host.modelFacts.accepts('image/jpeg')) {
@@ -2435,7 +2426,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.recentMediaCommentCount >= 2
           ? `这同一首/同一个视频已经陪聊过 ${this.recentMediaCommentCount - 1} 次：别重复之前说过的句式、歌词解读或感叹，这次换个新角度，或只轻轻补一句；别每次都先念一句歌词再解释；「喵呜」只是偶尔用，别每句结尾都加。`
         : '';
-    const ocrMediaHint = screenshotOcrText
+    const ocrMediaHint = screenshotOcrText && videoLike
       ? '下面附了本机屏幕 OCR 文字（可能有错字）：直播右侧聊天栏、或画面上飘过的短句可能是弹幕，可以从中挑一两条自然接话；界面按钮、设置项、视频字幕不要当成弹幕；读不通/看不清就别念，也别编。'
       : '';
       const prompt = videoLike
@@ -2449,8 +2440,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ? '这是直播里正在放的一首歌（从系统声音识曲听到，媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽；别每次都先念一句歌词再解释，别写乐评/科普、别念歌词清单、别每句都发问；这是直播，别当录播视频猜剧情/说换下一集。开头用【happy】等自然表情，不要写【thinking】。'
             : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽；别每次都先念一句歌词再解释，别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
           : '可以想一下，需要就查一查；同一次输出里把 pet_say（随口接一两句）和 end_turn 两个工具调用一起给出，别分两轮：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽；别每次都先念一句歌词再解释，别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
-      const lines = [
-        '【陪听陪看】用户正在播放音乐或视频。',
+    const lines = [
+      '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
         mediaStaleLine,
@@ -2461,8 +2452,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
         `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
-        lyricBlock,
-        prompt,
+      lyricBlock,
+      screenshotTaken && !videoLike
+        ? '已附一张当前屏幕截图（兜底看一眼，可能只是播放器或桌面）：只作参考，仍以听到的声音/歌词为主，别做画面解说。'
+        : '',
+      prompt,
         '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
       if (this.isConversationBusy()) return;
@@ -2565,43 +2559,40 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastGameKey = '';
         this.gameActiveSeenAt = 0;
         return;
-      }
-      this.gameActiveSeenAt = Date.now();
-      const key = `${fg.process}\u0000${fg.title}`;
-      const isNew = key !== this.lastGameKey;
-      const repeatDue = !isNew && Date.now() - this.lastGameCommentAt >= GAME_REPEAT_MS;
-      if (!isNew && !repeatDue) return;
-      if (this.isConversationBusy()) return;
+    }
+    this.gameActiveSeenAt = Date.now();
+    // 以听声音为主：游戏画面只做兜底，最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。
+    if (!this.settings.companionScreen) return;
+    if (Date.now() - this.lastGameScreenshotAt < GAME_SCREENSHOT_INTERVAL_MS) return;
+    if (!this.host.modelFacts.accepts('image/jpeg')) return;
+    if (this.isConversationBusy()) return;
     if (this.companionPreparing) return;
-    if (Date.now() - this.lastCompanionAt < GAME_SPEAK_MIN_GAP_MS) return;
-      this.companionPreparing = true;
-      claimed = true;
-      let blobs: BlobInput[] | undefined;
-      let screenshotTaken = false;
-      if (this.settings.companionScreen) {
-        try {
-          const frame = await this.captureScreenFrame(960);
-          if (this.host.modelFacts.accepts('image/jpeg')) {
-            blobs = [{
-              bytes: frame.bytes,
-              mime: 'image/jpeg',
-              name: 'concierge-game-screen.jpg',
-              fallbackText: '当前游戏画面截图（可能包含游戏 UI、字幕或聊天）。',
-            }];
-            screenshotTaken = true;
-          }
-        } catch {
-          // Best-effort screenshot; fall back to text.
-        }
-      }
-      const title = fg.title || fg.process || '游戏';
-      const lines = [
-        `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
-        screenshotTaken
-          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
-          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。没什么值得说的就只调用 end_turn 保持安静。不要写【thinking】。',
-        '不要提这条提醒，也不要说“检测到你在玩游戏”。',
-      ];
+    if (Date.now() - this.lastCompanionAt < this.companionIntervalMs()) return;
+    this.companionPreparing = true;
+    claimed = true;
+    // 兜底看屏：无论这次截图成不成功，下一次自动看屏都在约 1 分钟后，避免截图失败时每 2 秒重试。
+    this.lastGameScreenshotAt = Date.now();
+    let blobs: BlobInput[] | undefined;
+    let screenshotTaken = false;
+    try {
+      const frame = await this.captureScreenFrame(960);
+      blobs = [{
+        bytes: frame.bytes,
+        mime: 'image/jpeg',
+        name: 'concierge-game-screen.jpg',
+        fallbackText: '当前游戏画面截图（可能包含游戏 UI、字幕或聊天）。',
+      }];
+      screenshotTaken = true;
+    } catch {
+      // Best-effort screenshot; without a picture we stay quiet instead of pretending to see.
+    }
+    if (!screenshotTaken) return;
+    const title = fg.title || fg.process || '游戏';
+    const lines = [
+      `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
+      '已附当前屏幕截图（自动兜底看一眼，最多约每 1 分钟一次）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。',
+      '不要提这条提醒，也不要说“检测到你在玩游戏”。',
+    ];
       if (this.isConversationBusy()) return;
       try {
         await this.host.pushEvent(
@@ -2620,7 +2611,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         );
         this.lastCompanionAt = Date.now();
         this.lastCompanionKind = 'game';
-        this.lastGameKey = key;
+    this.lastGameKey = `${fg.process}\u0000${fg.title}`;
         this.lastGameCommentAt = Date.now();
       } catch {
         this.lastGameKey = '';
@@ -2715,17 +2706,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
-  private companionCooldownActive(): boolean {
-    return this.companionPreparing || Date.now() - this.lastCompanionAt < COMPANION_COOLDOWN_MS;
+  /** 自动搭话最短间隔（毫秒）：所有自动陪聊共用，默认 45 秒、可在音视频面板改（10–600 秒）。 */
+  private companionIntervalMs(): number {
+    const value = this.settings.companionIntervalSeconds;
+    const seconds = Number.isFinite(value)
+      ? Math.max(10, Math.min(600, Math.round(value)))
+      : DEFAULT_COMPANION_INTERVAL_SECONDS;
+    return seconds * 1000;
   }
 
-  /** 游戏进行中：画面陪玩优先，听声/直播弹幕让位（退出游戏后自动恢复）。 */
-  private companionTurnGamePreferred(): boolean {
-    return (
-      this.settings.gameCompanion &&
-      this.gameActiveSeenAt > 0 &&
-      Date.now() - this.gameActiveSeenAt < 12_000
-    );
+  private companionCooldownActive(): boolean {
+    return this.companionPreparing || Date.now() - this.lastCompanionAt < this.companionIntervalMs();
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string; language?: string } | null {
@@ -2771,7 +2762,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.clearAudioPreroll();
           return;
         }
-        if (this.companionCooldownActive() || this.companionTurnGamePreferred()) {
+    if (this.companionCooldownActive()) {
           // 冷却中不转写，但保留最近一小段连续声音作为前导，避免冷却一结束就从半句中间开始听。
           this.audioChunks = [];
           this.audioBytes = 0;
@@ -2860,8 +2851,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private async flushAudioChunks(): Promise<void> {
     if (this.audioTask) return;
-    // 冷却/游戏让位期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
-    if (this.companionCooldownActive() || this.companionTurnGamePreferred()) return;
+    // 冷却期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
+    if (this.companionCooldownActive()) return;
     const config = this.audioTranscribeConfig();
     const chunks = this.audioChunks;
         this.audioChunks = [];
@@ -2910,7 +2901,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     if (transcript.length < 2) return;
       // 只有音乐符号/标点、或一个没头没尾的英文语气词（如「🎼.」「🎼Yes.」）不值得触发一轮陪聊：
-      // 既会让 Coo 每次只能沉默，也会白白消耗 20 秒冷却。
+      // 既会让 Coo 每次只能沉默，也会白白消耗自动搭话间隔。
       const spoken = transcript.replace(/[\p{Extended_Pictographic}\s.,，。!?！？、~～…'"“”‘’()（）:：;；-]/gu, '');
       if (spoken.length < 2) return;
       const hasCjk = /[\u3400-\u9fff]/.test(transcript);
@@ -4209,6 +4200,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
           gameCompanion:
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
+          companionIntervalSeconds:
+            typeof arg.companionIntervalSeconds === 'number' ? arg.companionIntervalSeconds : undefined,
           liveEnabled:
             typeof arg.liveEnabled === 'boolean' ? arg.liveEnabled : undefined,
           liveAuto:

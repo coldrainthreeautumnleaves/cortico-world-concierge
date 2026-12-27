@@ -141,13 +141,13 @@ const ZH = {
   mediaTitle: '音视频',
   mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
   mediaSwitchesTitle: '开关',
-  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话，同一媒体播放中约每 30 秒才主动搭一句。陪看/陪听共用 20 秒冷却（打游戏时画面优先、最多约 20 秒一句；自动弹幕约 10 秒），说完一句不会马上又说。',
+  mediaSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话，同一媒体播放中约每 30 秒才主动搭一句（实际受下面的自动搭话最短间隔限制）。所有自动陪聊（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 45 秒、可改；一律以听声音为主，屏幕只在你叫它看时才看，自动兜底最多约每 1 分钟看一次。',
   mediaEnabledLabel: '音视频解析',
   mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。看视频/直播时**以听系统声音为主**：画面截图只在换新内容时马上看一次，同一段内容约每 2 分钟才再看一次；音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。陪看/陪听共用 20 秒冷却，说完一句不会马上又说（打游戏时画面优先、最多约 20 秒一句；自动弹幕约 10 秒）；你自己聊天时它会先让路。默认关闭，需要时再开。',
+  mediaCompanionDesc: '陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo，同一首/同一个视频播放中约每 30 秒才主动冒一句；会自动分辨**直播 / 视频 / 音乐**并按类型聊（直播不当录播猜剧情，视频不叫成直播）。**一律以听系统声音为主**：屏幕只在你叫它看时才看（对话里让它看屏幕）；自动兜底最多约每 1 分钟看一次屏幕（换新内容也不会马上强制看屏），音乐优先用歌词/识曲。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 45 秒、可改（10–600 秒）；你自己聊天时它会先让路。默认关闭，需要时再开。',
   mediaAudioLabel: '听声音（系统环回）',
-  mediaAudioDesc: '真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回；有新弹幕时最快约 10 秒接一次。其他自动搭话和陪看共用 20 秒冷却（打游戏时画面优先、最多约 20 秒一句），不会一直说。默认关；要用时打开。',
+  mediaAudioDesc: '真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回。所有自动搭话（听声 / 陪看 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 45 秒、可改（10–600 秒），不会一直说；一律以听声音为主，屏幕只在你叫它看时才看，自动兜底最多约每 1 分钟看一次。默认关；要用时打开。',
   asrTitle: '听声转写（语音识别）',
   asrDesc: '付费的 Qwen3-ASR-1.7B 更快、歌词更准；接口地址和模型留空时用默认（https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B），想用免费的或别的模型可直接改。密钥只保存在这台电脑上；留空时沿用「索引设置」里的密钥。',
   asrUrlLabel: '接口地址',
@@ -220,6 +220,11 @@ const ZH = {
   liveFiltered: '只有界面字/没有评论',
   liveEnded: '直播已结束/复盘页，已暂停',
   liveEndedWarn: '当前是直播复盘/结束页，没有实时评论；请切回直播画面后再预览并框选评论区。',
+  paceLabel: '自动搭话最短间隔',
+  paceUnit: '秒（默认 45）',
+  paceSave: '保存间隔',
+  paceSaved: '自动搭话间隔已保存。',
+  paceHint: '所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用；默认 45 秒，可填 10–600 秒。以听声音为主；屏幕只在你叫它看时才看（对话里让它看屏幕），自动陪看画面兜底最多约 1 分钟看一次。',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -250,11 +255,11 @@ const ZH = {
     { value: '2', label: '2.0× · 极快' },
   ],
   gameTitle: '游戏',
-  gameSub: '打游戏时的陪伴：检测到全屏游戏，Coo 会定时看屏幕，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情。',
+  gameSub: '打游戏时的陪伴：检测到全屏游戏，以听一起玩的声音为主、偶尔看一眼屏幕，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情。',
   gameSwitchesTitle: '开关',
   gameSwitchesDesc: '关掉后不再自动看游戏画面。',
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时画面优先：约每 2 秒检测一次，最多约每 20 秒看画面说一句（新开的游戏会尽快反应；没值得说的会保持安静）；同时开着「听声音（系统环回）」时听声会让位、退出游戏自动恢复；需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
+  gameEnabledDesc: '前台是全屏游戏时，游戏陪伴只在兜底时间到（最多约每 1 分钟一次）才看一次屏幕，并照常把游戏标题递来；**以听系统声音为主**（游戏不会让听声让位），所有自动搭话共用「自动搭话最短间隔」（默认 45 秒、可改）；屏幕上没值得说的会保持安静。需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
 };
 
 const EN = {
@@ -395,13 +400,13 @@ const EN = {
   mediaTitle: 'Audio & Video',
   mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
   mediaSwitchesTitle: 'Switches',
-  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes, and only checks in again about every 30 seconds while the same one keeps playing. Watch/listen companion chat shares a 20-second cooldown (gaming takes priority, at most about one line every 20 seconds; live comments about 10 seconds).',
+  mediaSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation. With "Listen together" on, it speaks up when the song or video changes, and checks in again about every 30 seconds while the same one keeps playing (still limited by the shared automatic-remark interval below). All ambient companion chat (watch/listen, hearing, auto danmaku, games) shares one "Shortest gap between automatic remarks" (45 seconds by default, editable). Companionship is sound-first; Coo only looks at the screen when you ask it to, with automatic glances at most about once per minute.',
   mediaEnabledLabel: 'Audio & video lookup',
   mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It now labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. Video/live companionship is **sound-first**: a screenshot is taken right away for new content, then at most about every 2 minutes for the same content; music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. Watch/listen companion chat shares a 20-second cooldown so Coo does not talk nonstop (gaming takes priority, at most about one line every 20 seconds; live comments about 10 seconds); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
+  mediaCompanionDesc: 'Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; while the same one keeps playing it checks in again only about every 30 seconds. It labels the media kind — **live stream / recorded video / music** — so live streams are never treated like replayable videos. **System sound comes first**: Coo only looks at the screen when you ask it to (in the conversation); automatic screen glances are a fallback at most about once per minute (new content does not force an immediate look), and music mostly relies on lyrics/song recognition. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All automatic remarks (watch/listen, hearing, auto danmaku, games) share one "Shortest gap between automatic remarks" (45 seconds by default, editable, 10–600 seconds); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.',
   mediaAudioLabel: 'Hear system audio',
-  mediaAudioDesc: 'Actually listen to this computer\'s sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn\'t saved to disk. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. With fresh danmaku it can speak about once every 10 seconds; other ambient chat shares a 20-second cooldown with video companion comments (gaming takes priority, at most about one line every 20 seconds) so Coo does not talk nonstop. Off by default.',
+  mediaAudioDesc: 'Actually listen to this computer\'s sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn\'t saved to disk. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. All automatic remarks (hearing, watch/listen, auto danmaku, games) share one "Shortest gap between automatic remarks" (45 seconds by default, editable, 10–600 seconds), so Coo does not talk nonstop. Sound is primary; Coo only looks at the screen when you ask it to, with automatic glances at most about once per minute. Off by default.',
   asrTitle: 'Hearing transcription (speech recognition)',
   asrDesc: 'Paid Qwen3-ASR-1.7B is faster and more accurate on lyrics. Leave endpoint/model blank for the defaults (https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B), or enter your own — e.g. the free FunAudioLLM/SenseVoiceSmall. The key stays on this computer; if blank, the key from Index settings is reused.',
   asrUrlLabel: 'Endpoint',
@@ -474,6 +479,11 @@ const EN = {
   liveFiltered: 'only UI text / no comments',
   liveEnded: 'live ended / recap page — paused',
   liveEndedWarn: 'This is the post-live recap page with no live comments; switch back to the live picture, then preview and select the comments area again.',
+  paceLabel: 'Shortest gap between automatic remarks',
+  paceUnit: 'seconds (default 45)',
+  paceSave: 'Save interval',
+  paceSaved: 'Automatic remark interval saved.',
+  paceHint: 'Shared by all automatic remarks (watch/listen together, hearing, auto danmaku, games): 45 seconds by default, 10–600 seconds. Listening to sound is primary; Coo only looks at the screen when you ask it to, and automatic media/game screenshots fall back to at most about once per minute.',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -504,11 +514,11 @@ const EN = {
     { value: '2', label: '2.0× · very fast' },
   ],
   gameTitle: 'Games',
-  gameSub: 'Companionship while gaming: when a fullscreen game is in front, Coo peeks at the screen every so often and reacts like a friend — praise, roast, remind and chat about the story.',
+  gameSub: 'Companionship while gaming: when a fullscreen game is in front, Coo listens to the game audio first and only glances at the screen now and then, reacting like a friend — praise, roast, remind and chat about the story.',
   gameSwitchesTitle: 'Switches',
   gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
   gameEnabledLabel: 'Game companion',
-  gameEnabledDesc: 'While a fullscreen game is in front, screen companionship takes priority: the game is checked about every 2 seconds and a screenshot may be taken at most about every 20 seconds (Coo stays quiet when there is nothing worth saying); when system-audio hearing is also on, hearing steps aside during the game and resumes when you quit. Requires screen viewing in System. Off by default; turn it on when you want it.',
+  gameEnabledDesc: 'While a fullscreen game is in front and system-audio hearing is on, Coo listens first — gaming no longer takes priority over or interrupts hearing. The game screen is only a fallback glance at most about once per minute (never forced when a game starts), and all automatic remarks share the "Shortest gap between automatic remarks" setting (45 seconds by default, editable, 10–600 seconds). Coo stays quiet when there is nothing worth saying. Requires screen viewing in System. Off by default; turn it on when you want it.',
 };
 
 const ICONS = {
@@ -1816,6 +1826,19 @@ function mountMedia(ctx) {
     itemRow.append(box.el, node('p', 'concierge-switch-desc', item.desc));
     list.append(itemRow);
   }
+  const paceRow = node('div', 'concierge-voice-picker-row concierge-pace-row');
+  const paceLabel = node('label', 'concierge-voice-picker-label', S.paceLabel);
+  const paceInput = node('input', 'concierge-live-weight-input');
+  paceInput.type = 'number';
+  paceInput.min = '10';
+  paceInput.max = '600';
+  paceInput.step = '1';
+  paceInput.setAttribute('aria-label', S.paceLabel);
+  const paceUnit = node('span', 'concierge-pace-unit', S.paceUnit);
+  const paceButton = ui.button(S.paceSave, { size: 'sm', onClick: () => void savePace() });
+  paceRow.append(paceLabel, paceInput, paceUnit, paceButton);
+  const paceHint = node('p', 'concierge-switch-desc concierge-pace-hint', S.paceHint);
+  list.append(paceRow, paceHint);
   card.append(head, list);
 
   const asrCard = node('section', 'concierge-card concierge-asr-card');
@@ -1979,6 +2002,27 @@ function mountMedia(ctx) {
       : state.settings?.asrHasKey
         ? S.asrKeyFallback
         : S.asrKeyPlaceholder;
+  }
+
+  function syncPaceForm() {
+    if (paceInput && document.activeElement !== paceInput) {
+      paceInput.value = String(state.settings?.companionIntervalSeconds ?? 45);
+    }
+  }
+
+  async function savePace() {
+    const value = Number(paceInput.value);
+    if (!Number.isFinite(value) || value < 10 || value > 600) {
+      setStatus(S.opError + S.paceLabel + ' (10–600)', true);
+      return;
+    }
+    try {
+      state = await ctx.invoke('saveSettings', [{ companionIntervalSeconds: Math.round(value) }]);
+      syncPaceForm();
+      setStatus(S.paceSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
   }
 
   async function saveAsr() {
@@ -2383,6 +2427,7 @@ function mountMedia(ctx) {
       state = await ctx.invoke('load');
       renderSwitch();
       syncAsrForm();
+      syncPaceForm();
       renderLiveState();
       void refreshLiveWindows();
     } catch (error) {

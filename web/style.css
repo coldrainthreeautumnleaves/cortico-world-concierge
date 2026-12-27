@@ -1776,6 +1776,19 @@ body:has(.concierge-panel) .pagetab.active {
   gap: 10px;
 }
 
+.concierge-panel .concierge-pace-row {
+  margin-top: 12px;
+}
+
+.concierge-panel .concierge-pace-unit {
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 62%, transparent);
+}
+
+.concierge-panel .concierge-pace-hint {
+  margin: 4px 0 2px;
+}
+
 .concierge-panel .concierge-voice-picker-label {
   flex: none;
   font-size: 14px;

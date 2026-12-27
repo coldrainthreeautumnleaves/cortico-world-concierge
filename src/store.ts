@@ -140,6 +140,8 @@ export interface ConciergeSettings {
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
   gameCompanion: boolean;
+  /** 自动搭话最短间隔（秒）：所有自动陪聊（陪看/陪听/听声/自动弹幕/游戏）共用；默认 45 秒，可在面板改。 */
+  companionIntervalSeconds: number;
   /**
    * 绑定的直播窗口（抖音/抖音直播伴侣/B站直播姬等）：抓这个窗口的评论区做 OCR，窗口被遮挡也能读。
    * 没绑定时自动弹幕观察仍走前台抖音整屏截图。
@@ -207,6 +209,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   voiceSpeed: 1.5,
   audioListening: false,
   gameCompanion: false,
+  companionIntervalSeconds: 45,
   liveWindow: null,
   liveEnabled: true,
   liveAuto: true,
@@ -528,6 +531,10 @@ export class ConciergeStore {
             : 1.5,
         audioListening: parsed.audioListening === true,
         gameCompanion: parsed.gameCompanion === true,
+        companionIntervalSeconds:
+          typeof parsed.companionIntervalSeconds === 'number' && Number.isFinite(parsed.companionIntervalSeconds)
+            ? Math.max(10, Math.min(600, Math.round(parsed.companionIntervalSeconds)))
+            : 45,
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
         liveEnabled: parsed.liveEnabled !== false,
         liveAuto: parsed.liveAuto !== false,
@@ -572,6 +579,9 @@ export class ConciergeStore {
         : {}),
       ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
       ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
+      ...(typeof patch.companionIntervalSeconds === 'number' && Number.isFinite(patch.companionIntervalSeconds)
+        ? { companionIntervalSeconds: Math.max(10, Math.min(600, Math.round(patch.companionIntervalSeconds))) }
+        : {}),
       ...('liveWindow' in patch
         ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
         : {}),
