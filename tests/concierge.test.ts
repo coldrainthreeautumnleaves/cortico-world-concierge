@@ -1057,6 +1057,58 @@ describe('Concierge World', () => {
     expect(internals.envPromptVars()['touchReply']).toContain('戳');
   });
 
+  it('主动搭话跟着桌宠回应模式：积极按设定间隔，默认拉长到 3 倍（至少 10 秒），安静不再主动开口', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { companionIntervalSeconds: number };
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      store: { dataDir: string };
+      proactivity: () => 'eager' | 'default' | 'quiet';
+      proactivityCache: unknown;
+      effectiveCompanionIntervalMs: () => number;
+      holdRemainingMs: (kind: 'audio' | 'media' | 'game' | 'danmaku', now?: number) => number;
+      companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
+    };
+    internals.settings.companionIntervalSeconds = 5;
+    const hostConfig = join(internals.store.dataDir, '..', 'config.json');
+    const setWake = (wakeOn: string) => {
+      writeFileSync(hostConfig, JSON.stringify({ worlds: { 'desktop-pet': { touch: { enabled: true, wakeOn } } } }), 'utf8');
+      internals.proactivityCache = null;
+    };
+    // 读不到宿主配置：保持原来的行为（按设定间隔）
+    expect(internals.proactivity()).toBe('eager');
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
+    // 积极：按设定间隔
+    setWake('all');
+    expect(internals.proactivity()).toBe('eager');
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
+    // 默认：间隔 ×3（至少 10 秒）
+    setWake('poke');
+    expect(internals.proactivity()).toBe('default');
+    expect(internals.effectiveCompanionIntervalMs()).toBe(15_000);
+    internals.settings.companionIntervalSeconds = 0;
+    expect(internals.effectiveCompanionIntervalMs()).toBe(10_000);
+    internals.settings.companionIntervalSeconds = 5;
+    // 自定义按默认算
+    setWake('custom');
+    expect(internals.proactivity()).toBe('default');
+    // 安静：不再主动开口
+    setWake('none');
+    expect(internals.proactivity()).toBe('quiet');
+    internals.lastRemarkAt.audio = 0;
+    expect(internals.holdRemainingMs('audio')).toBeGreaterThan(0);
+    expect(internals.companionCooldownActive('audio')).toBe(true);
+    expect(internals.companionCooldownActive('media')).toBe(true);
+    // 切回积极立刻恢复
+    setWake('all');
+    expect(internals.proactivity()).toBe('eager');
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
+    internals.lastRemarkAt.audio = Date.now();
+    expect(internals.companionCooldownActive('audio')).toBe(true);
+    internals.lastRemarkAt.audio = Date.now() - 6_000;
+    expect(internals.companionCooldownActive('audio')).toBe(false);
+  });
+
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
     const world = makeWorld();
     const internals = world as unknown as {

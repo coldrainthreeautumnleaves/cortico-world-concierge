@@ -183,6 +183,11 @@ const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
 const AWAY_AFTER_MS = 5 * 60_000;
 const AWAY_GREET_AFTER_MS = 10 * 60_000;
 const AWAY_POLL_INTERVAL_MS = 15_000;
+/** 桌宠「回应模式」→ 主动搭话积极程度：积极(all)=按面板间隔；默认(poke/自定义)=间隔×3（至少 10 秒）；安静(none)=完全不主动搭话。 */
+const PROACTIVITY_DEFAULT_MULTIPLIER = 3;
+const PROACTIVITY_DEFAULT_MIN_MS = 10_000;
+const PROACTIVITY_QUIET_MS = 24 * 60 * 60 * 1000;
+const PROACTIVITY_CACHE_MS = 3_000;
 /** 前台游戏状态在这段时间内算新鲜：听声时用它判断听到的是不是游戏声音。 */
 const GAME_CONTEXT_FRESH_MS = 10_000;
 /** 常见音乐播放器 / 视频平台的媒体会话应用标识（只是辅助线索，因机器和安装方式而异）。 */
@@ -682,6 +687,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 上次已判断过的用户消息游标，避免同一批重复判断。 */
   private smartThinkingLastUserCursor = 0;
   private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 桌宠「回应模式」缓存：从宿主 config.json 的 worlds.desktop-pet.touch.wakeOn 读（all=积极/poke=默认/none=安静）。 */
+  private proactivityCache: { at: number; level: 'eager' | 'default' | 'quiet' } | null = null;
   /** 久别回来问候：离开检测定时器、这次离开的开始时间（最后一次键鼠输入的時刻）、上次问候时间。 */
   private awayTimer: ReturnType<typeof setTimeout> | null = null;
   private awaySince = 0;
@@ -1675,6 +1682,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和自动搭话最短间隔相位锁死。 */
   private danmakuNextDelayMs(): number {
+    if (this.proactivity() === 'quiet') {
+      return this.danmakuFastPoll ? DANMAKU_VIDEO_POLL_INTERVAL_MS : DANMAKU_POLL_INTERVAL_MS;
+    }
     if (this.pendingDanmaku.length > 0) {
       const now = Date.now();
       const hasFresh = this.pendingDanmaku.some((item) => now - item.lastSeen <= DANMAKU_FRESH_MS);
@@ -1795,6 +1805,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (this.danmakuPolling) return;
     if (!this.host) return;
     this.danmakuFastPoll = false;
+    // 桌宠回应模式选「安静」：不主动搭话，也不截屏 OCR，等切回积极/默认再继续。
+    if (this.proactivity() === 'quiet') return;
     if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) {
       this.resetDanmakuWatcherState();
       return;
@@ -1937,6 +1949,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async deliverPendingDanmaku(source: 'screen' | 'window'): Promise<void> {
     if (this.pendingDanmaku.length === 0) return;
     if (
+      this.proactivity() === 'quiet' ||
       this.isConversationBusy() ||
       this.preparingKinds.has('danmaku') ||
       this.holdRemainingMs('danmaku') > 0 ||
@@ -2222,6 +2235,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async pollLiveWindowWatcher(): Promise<void> {
     if (this.liveWindowPolling) return;
     if (!this.host) return;
+    // 桌宠回应模式选「安静」：不主动搭话，也不读取直播窗口评论。
+    if (this.proactivity() === 'quiet') {
+      this.liveWindowStatus = 'paused';
+      return;
+    }
     if (
       !this.settings.companionScreen ||
       !this.settings.mediaEnabled ||
@@ -2397,6 +2415,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.mediaPolling = true;
     let claimed = false;
     try {
+      // 桌宠回应模式选「安静」：不主动搭话，也不采样/截屏（放在 try 里，finally 仍会重新排期，切回积极/默认能恢复）。
+      if (this.proactivity() === 'quiet') return;
       if (this.isConversationBusy()) return;
       let now: NowPlaying | null = null;
       try {
@@ -2731,6 +2751,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    */
   private async pollMediaVisionFallback(): Promise<void> {
     if (!this.host || !this.settings.companionScreen || !this.host.modelFacts.accepts('image/jpeg')) return;
+    if (this.proactivity() === 'quiet') return;
     if (this.isConversationBusy()) return;
     let fg: ForegroundState | null = null;
     try {
@@ -2863,6 +2884,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     let claimed = false;
     let activeGame = false;
     try {
+      // 桌宠回应模式选「安静」：不主动搭话，也不采样/截屏（放在 try 里，finally 仍会重新排期，切回积极/默认能恢复）。
+      if (this.proactivity() === 'quiet') return;
       if (this.isConversationBusy()) return;
       let fg: ForegroundState | null = null;
       try {
@@ -3058,6 +3081,35 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /** 读宿主 Coopanion 桌宠的「回应模式」：all=积极、none=安静、poke/自定义=默认；读不到按积极（保持原有行为）。 */
+  private proactivity(): 'eager' | 'default' | 'quiet' {
+    const now = Date.now();
+    if (this.proactivityCache && now - this.proactivityCache.at < PROACTIVITY_CACHE_MS) return this.proactivityCache.level;
+    let level: 'eager' | 'default' | 'quiet' = 'eager';
+    try {
+      const cfg = JSON.parse(readFileSync(resolve(this.store.dataDir, '..', 'config.json'), 'utf8')) as {
+        worlds?: Record<string, { touch?: { wakeOn?: unknown } }>;
+      };
+      const wakeOn = cfg.worlds?.['desktop-pet']?.touch?.wakeOn;
+      if (wakeOn === 'all') level = 'eager';
+      else if (wakeOn === 'none') level = 'quiet';
+      else if (wakeOn === 'poke' || wakeOn === 'custom') level = 'default';
+    } catch {
+      // 读不到宿主配置（测试环境/非 Coopanion 部署）就保持原来的行为。
+    }
+    this.proactivityCache = { at: now, level };
+    return level;
+  }
+
+  /** 实际生效的自动搭话间隔：积极=按面板设定；默认=间隔×3（至少 10 秒）；安静=极大值（等于不再主动开口）。 */
+  private effectiveCompanionIntervalMs(): number {
+    const base = this.companionIntervalMs();
+    const level = this.proactivity();
+    if (level === 'quiet') return PROACTIVITY_QUIET_MS;
+    if (level === 'default') return Math.max(base * PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS);
+    return base;
+  }
+
   /** 每个自动陪聊功能各自的最短间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
   private companionIntervalMs(): number {
     const value = this.settings.companionIntervalSeconds;
@@ -3099,13 +3151,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (this.settings.smartThinking) void this.applyHostThinking(false);
   }
 
-  /** 某个功能还要等多久才能再次自动开口（每个功能独立冷却，默认 0 = 不等待）。 */
+  /** 某个功能还要等多久才能再次自动开口（每个功能独立冷却，默认 0 = 不等待；按桌宠回应模式缩放）。 */
   private holdRemainingMs(kind: 'audio' | 'media' | 'game' | 'danmaku', now = Date.now()): number {
-    return this.companionIntervalMs() - (now - this.lastRemarkAt[kind]);
+    if (this.proactivity() === 'quiet') return PROACTIVITY_QUIET_MS;
+    return this.effectiveCompanionIntervalMs() - (now - this.lastRemarkAt[kind]);
   }
 
   private companionCooldownActive(kind: 'audio' | 'media' | 'game' | 'danmaku'): boolean {
-    return this.preparingKinds.has(kind) || Date.now() - this.lastRemarkAt[kind] < this.companionIntervalMs();
+    if (this.proactivity() === 'quiet') return true;
+    return this.preparingKinds.has(kind) || Date.now() - this.lastRemarkAt[kind] < this.effectiveCompanionIntervalMs();
   }
 
   private setCompanionPreparing(kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {
