@@ -709,6 +709,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private proactivityCache: { at: number; level: 'eager' | 'default' | 'quiet' } | null = null;
   /** 音频内容代次：换视频/换歌时 +1，缓冲里的旧音频和正在转写的旧结果都作废，别再按旧视频的内容接话。 */
   private audioContentEpoch = 0;
+  /** 上次「换内容时打断在途的旧自动轮」的时间，避免画面快速变化时反复打断。 */
+  private lastMediaPreemptAt = 0;
   /** 主动陪伴的持久状态（情绪、作息、主动搭话退避、最近一起做的事/看过的画面、交情）。 */
   private life: LifeState | null = null;
   private proactiveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2462,6 +2464,32 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return readNowPlaying();
   }
 
+  /**
+   * 这一轮是不是我们自己推的自动陪聊轮（而不是用户在聊天）：
+   * 只有自动轮才允许在换视频时被打断，用户自己的轮次绝不抢。
+   */
+  private inFlightAutoTurn(): boolean {
+    if (!this.isConversationBusy()) return false;
+    if (this.pendingAutoRemarks.size === 0) return false;
+    try {
+      const events = this.host?.store.range({ limit: 20 }) ?? [];
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const type = String(events[i]?.type ?? '');
+        if (type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'console.message') return false;
+        if (type.startsWith('concierge.')) return true;
+      }
+    } catch {
+      // 读不到事件库就按保守处理：当作自动轮（pendingAutoRemarks 里有记录）。
+    }
+    return true;
+  }
+
+  /** 换视频时把旧回复的朗读清掉（队列 + 正在播的），别让旧内容的声音在新视频里继续冒出来。 */
+  private dropStaleSpeechForSwitch(): void {
+    this.voicePending = [];
+    interruptSpeech();
+  }
+
   /** 换歌/换视频时主动把标题、进度和当前歌词递给 Coo，让它像有情绪的朋友一样开口。 */
   private async pollMediaCompanion(): Promise<void> {
     if (!this.host || !this.settings.mediaEnabled || !this.settings.mediaCompanion || this.mediaPolling) return;
@@ -2470,7 +2498,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     try {
       // 桌宠回应模式选「安静」：不主动搭话，也不采样/截屏（放在 try 里，finally 仍会重新排期，切回积极/默认能恢复）。
       if (this.proactivity() === 'quiet') return;
-      if (this.isConversationBusy()) return;
+      const busy = this.isConversationBusy();
+      const autoRound = busy && this.inFlightAutoTurn();
+      if (busy && !autoRound) return;
       let now: NowPlaying | null = null;
       try {
         now = await this.readCurrentMediaForCompanion();
@@ -2584,14 +2614,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       // 换视频的转场/加载白屏：别把它当当前画面递出去，等真正的画面出现再算变化。
       if (visualChanged && isBlankScreenSample(visualSample)) return;
       if (!isNew && !visualChanged) return;
-      if (this.isConversationBusy()) return;
-      if (this.companionCooldownActive('media')) return;
-      if (this.holdRemainingMs('media') > 0) return;
+      // 自动轮在途 + 换内容（新歌/新视频）：打断旧一轮，带着新内容重新问，别让旧视频的回复冒出来。
+      const preempt = autoRound && isNew && Date.now() - this.lastMediaPreemptAt >= 4_000;
+      if (busy && !preempt) return;
+      if (!preempt) {
+        if (this.companionCooldownActive('media')) return;
+        if (this.holdRemainingMs('media') > 0) return;
+      }
       this.setCompanionPreparing('media', true);
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let recognizedSong: RecognizedSong | null = null;
-      if (isNew && !looksLikeSong) {
+      if (isNew && !looksLikeSong && !preempt) {
         const sameRecognizeKey = this.lastRecognizeKey === key;
         const recognizeStale = Date.now() - this.lastRecognizeAt >= MEDIA_RECOGNIZE_REFRESH_MS;
         if (sameRecognizeKey && this.lastRecognizedSong && !recognizeStale) {
@@ -2652,11 +2686,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const videoLike = this.mediaVideoLike(mediaKind, foundLyric);
     const visualTrigger = visualChanged && videoLike;
     const sinceMediaShot = Date.now() - this.lastMediaScreenshotAt;
-    if (videoLike && !visualTrigger && sinceMediaShot < MEDIA_SCREENSHOT_INTERVAL_MS) {
+    if (videoLike && !visualTrigger && !preempt && sinceMediaShot < MEDIA_SCREENSHOT_INTERVAL_MS) {
       // 视频/直播没有画面变化、也没到兜底看屏时间：中间由听声照常陪着。
       return;
     }
-    if (videoLike && visualTrigger && sinceMediaShot < VISION_MIN_PUSH_GAP_MS) {
+    if (videoLike && visualTrigger && !preempt && sinceMediaShot < VISION_MIN_PUSH_GAP_MS) {
       // 画面变化抓拍至少隔约 10 秒，避免画面一直动时连续刷屏。
       return;
     }
@@ -2665,7 +2699,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     let screenshotOcrText = '';
     if (
       this.settings.companionScreen &&
-      (visualTrigger || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS)
+      (preempt || visualTrigger || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS)
     ) {
       try {
         const frame = await this.captureScreenFrame(1600);
@@ -2739,7 +2773,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       prompt,
         '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
-      if (this.isConversationBusy()) return;
+      if (this.isConversationBusy() && !preempt) return;
       // 新内容（换歌/换视频）：旧内容的音频还在缓冲或转写就作废，别按旧内容接话。
       if (isNew) this.dropAudioForContentSwitch();
       try {
@@ -2766,8 +2800,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
                 : {}),
             },
           },
-    { trigger: 'flush' },
+    { trigger: preempt ? 'preempt' : 'flush' },
   );
+  if (preempt) {
+    this.lastMediaPreemptAt = Date.now();
+    this.dropStaleSpeechForSwitch();
+  }
   this.markCompanionEventPushed('media');
   const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
   this.recordScreen(mediaLabel);
@@ -2849,7 +2887,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async pollMediaVisionFallback(): Promise<void> {
     if (!this.host || !this.settings.companionScreen || !this.host.modelFacts.accepts('image/jpeg')) return;
     if (this.proactivity() === 'quiet') return;
-    if (this.isConversationBusy()) return;
+    const busy = this.isConversationBusy();
+    // 用户在聊天：不打扰。自动陪聊轮在途时仍继续采样——换视频要能打断旧回复。
+    const autoRound = busy && this.inFlightAutoTurn();
+    if (busy && !autoRound) return;
     let fg: ForegroundState | null = null;
     try {
       fg = await this.desktop.readForegroundState();
@@ -2893,9 +2934,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     const fallbackDue = now - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
     if (!change.changed && !fallbackDue) return;
-    if (now - this.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
-    if (this.isConversationBusy() || this.preparingKinds.has('media')) return;
-    if (this.companionCooldownActive('media') || this.holdRemainingMs('media') > 0) return;
+    if (busy && !change.changed) return;
+    // 自动轮在途 + 画面明显变化（换视频/换场景）：打断旧一轮，带着新画面重新问，避免旧视频的回复冒出来。
+    const preempt = autoRound && change.changed && now - this.lastMediaPreemptAt >= 4_000;
+    if (!preempt) {
+      if (now - this.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
+      if (this.preparingKinds.has('media')) return;
+      if (this.companionCooldownActive('media') || this.holdRemainingMs('media') > 0) return;
+    }
     this.setCompanionPreparing('media', true);
     try {
       let frame: ScreenFrame;
@@ -2938,8 +2984,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             source: 'vision-fallback',
           },
         },
-        { trigger: 'flush' },
+        { trigger: preempt ? 'preempt' : 'flush' },
       );
+      if (preempt) {
+        this.lastMediaPreemptAt = Date.now();
+        this.dropStaleSpeechForSwitch();
+      }
       this.markCompanionEventPushed('media');
       this.lastMediaFallbackSample = sample;
       this.lastMediaScreenshotAt = Date.now();
@@ -5154,15 +5204,6 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         listening: this.settings.audioListening,
         capturing: Boolean(this.audioCapture),
         lastError: this.audioCaptureError,
-        debug: {
-          chunks: this.audioChunks.length,
-          bytes: this.audioBytes,
-          task: Boolean(this.audioTask),
-          epoch: this.audioContentEpoch,
-          lastRemarkAt: this.lastRemarkAt.audio,
-          voiceSpeaking: this.voiceSpeaking,
-          runPhase: this.runPhaseState,
-        },
       },
       live: {
         window: this.settings.liveWindow,

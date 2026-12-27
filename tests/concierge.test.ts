@@ -1416,6 +1416,59 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('换视频打断在途自动轮：自动轮里画面变了用 preempt 重发；用户轮不抢', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      pollMediaVisionFallback: () => Promise<void>;
+      clearMediaTimer: () => void;
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true });
+    internals.clearMediaTimer();
+    const screenFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 };
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    const oldSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = oldSample;
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 5_000;
+    // 自动轮在途：正在生成旧视频的回复
+    world.onRunPhase({ state: 'model', running: [], enteredAt: new Date().toISOString() });
+    internals.pendingAutoRemarks.set('media', { pushedAt: Date.now(), spoke: false });
+    internals.lastRemarkAt.media = Date.now();
+    await internals.pollMediaVisionFallback();
+    internals.clearMediaTimer();
+    const media = () => host.events.filter((entry: any) => entry.type === 'concierge.media');
+    expect(media()).toHaveLength(1);
+    expect(host.pushOpts[host.pushOpts.length - 1]).toMatchObject({ trigger: 'preempt' });
+    // 用户自己的轮次：同样的画面变化也不抢
+    world.onRunPhase({ state: 'idle', running: [], enteredAt: new Date().toISOString() });
+    host.events.length = 0;
+    host.pushOpts.length = 0;
+    internals.lastMediaFallbackSample = oldSample;
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.pendingAutoRemarks.clear();
+    world.onRunPhase({ state: 'model', running: [], enteredAt: new Date().toISOString() });
+    await internals.pollMediaVisionFallback();
+    internals.clearMediaTimer();
+    expect(media()).toHaveLength(0);
+    await world.stop();
+  });
+
   it('切视频：旧视频还在缓冲/转写的音频立刻作废，不再按旧内容接话', async () => {
     const world = makeWorld();
     const host = new FakeHost();
