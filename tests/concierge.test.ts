@@ -951,6 +951,39 @@ describe('Concierge World', () => {
     expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(49_000);
   });
 
+  it('听声与非听声轮流让路：上一轮是听声时非听声先开口，上一轮是非听声时听声先开口', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { audioListening: boolean; companionIntervalSeconds: number };
+      audioCapture: unknown;
+      lastCompanionAt: number;
+      lastCompanionKind: 'audio' | 'media' | 'game' | 'danmaku' | '';
+      nonAudioHoldRemainingMs: (now?: number) => number;
+      audioHoldRemainingMs: (now?: number) => number;
+      companionIntervalMs: () => number;
+    };
+    internals.settings.audioListening = true;
+    internals.audioCapture = {};
+    internals.settings.companionIntervalSeconds = 20;
+    // 刚过共用间隔：上一轮是听声 → 非听声可以开口，听声再多让 5 秒
+    internals.lastCompanionKind = 'audio';
+    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
+    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(0);
+    expect(internals.audioHoldRemainingMs()).toBeGreaterThan(4_000);
+    expect(internals.audioHoldRemainingMs()).toBeLessThanOrEqual(5_000);
+    // 上一轮是非听声 → 听声可以开口，非听声多让 5 秒
+    internals.lastCompanionKind = 'media';
+    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
+    expect(internals.audioHoldRemainingMs()).toBeLessThanOrEqual(0);
+    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(4_000);
+    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(5_000);
+    // 还没到共用间隔时两边都等
+    internals.lastCompanionKind = 'audio';
+    internals.lastCompanionAt = Date.now();
+    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(19_000);
+    expect(internals.audioHoldRemainingMs()).toBeGreaterThan(24_000);
+  });
+
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
     const world = makeWorld();
     const internals = world as unknown as {

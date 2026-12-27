@@ -3074,13 +3074,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   /**
-   * 非听声的定时自动搭话（陪看事件 / 游戏兜底看屏 / 自动弹幕）还要等多久才能开口。
-   * 听声开着且在采集时，共用间隔到点后先留 AUDIO_PRIORITY_GRACE_MS 给听声转写、开口；
-   * 听声真的开口会重新开始共用间隔，这些定时兜底再等下一轮。听声没开口（静音/纯音乐）才轮到它们。
+   * 听声 / 非听声轮流让路：共用间隔到点后，上一轮开口的一方多等 AUDIO_PRIORITY_GRACE_MS，
+   * 另一方先开口。否则声音连续时听声每 20 秒就能开口一次，陪看/游戏/弹幕/实时画面永远抢不到。
    */
+  private audioPriorityGraceMs(): number {
+    return this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
+  }
+
+  /** 非听声（陪看 / 游戏 / 自动弹幕 / 实时画面）还要等多久才能开口。 */
   private nonAudioHoldRemainingMs(now = Date.now()): number {
-    const grace = this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
-    return this.companionIntervalMs() + grace - (now - this.lastCompanionAt);
+    const grace = this.audioPriorityGraceMs();
+    // 上一轮是听声 → 非听声不再额外等；上一轮不是听声 → 非听声多等 5 秒，让听声先。
+    const hold = this.lastCompanionKind === 'audio' ? 0 : grace;
+    return this.companionIntervalMs() + hold - (now - this.lastCompanionAt);
+  }
+
+  /** 听声还要等多久才能开口：上一轮不是听声时只等共用间隔；上一轮是听声时多让 5 秒给非听声功能。 */
+  private audioHoldRemainingMs(now = Date.now()): number {
+    const grace = this.audioPriorityGraceMs();
+    const hold = this.lastCompanionKind === 'audio' ? grace : 0;
+    return this.companionIntervalMs() + hold - (now - this.lastCompanionAt);
   }
 
   private companionCooldownActive(): boolean {
@@ -3130,7 +3143,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.clearAudioPreroll();
           return;
         }
-    if (this.companionCooldownActive()) {
+    if (this.audioHoldRemainingMs() > 0) {
           // 冷却中不转写，但保留最近一小段连续声音作为前导，避免冷却一结束就从半句中间开始听。
           this.audioChunks = [];
           this.audioBytes = 0;
@@ -3223,7 +3236,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async flushAudioChunks(): Promise<void> {
     if (this.audioTask) return;
     // 冷却期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
-    if (this.companionCooldownActive()) return;
+    if (this.audioHoldRemainingMs() > 0) return;
     const config = this.audioTranscribeConfig();
     const chunks = this.audioChunks;
         this.audioChunks = [];
