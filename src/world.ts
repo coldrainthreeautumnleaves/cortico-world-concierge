@@ -169,6 +169,22 @@ const GAME_POLL_INTERVAL_MS = 2_000;
 /** 兜底看屏幕：视频/直播/游戏都以听声音为主，画面自动最多约每 1 分钟看一次（用户叫它看时才用 concierge_look）。 */
 const MEDIA_SCREENSHOT_INTERVAL_MS = 60_000;
 const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
+/** 前台游戏状态在这段时间内算新鲜：听声时用它判断听到的是不是游戏声音。 */
+const GAME_CONTEXT_FRESH_MS = 10_000;
+/** 常见音乐播放器 / 视频平台的媒体会话应用标识（只是辅助线索，因机器和安装方式而异）。 */
+const MUSIC_APP_HINT =
+  /muyu|qqmusic|qq\s*music|cloudmusic|netease|music\.163|网易云音乐|spotify|apple\s*music|applemusic|itunes|zunemusic|groove\s*music|kugou|酷狗|kuwo|酷我|sodamusic|汽水音乐|lx\s*music|lxmusic|listen1|foobar|aimp|winamp|musicbee|clementine|strawberry|deadbeef|dopamine|mediamonkey|wmplayer|music\b/i;
+const VIDEO_APP_HINT =
+  /bilibili|哔哩哔哩|douyin|抖音|tiktok|iqiyi|爱奇艺|qiyi|youku|优酷|mgtv|芒果|tencentvideo|腾讯视频|qqlive|kuaishou|快手|ixigua|西瓜视频|youtube|netflix|disney\+?|hulu|twitch|dailymotion|video\b/i;
+/** 媒体会话标题只是视频站点 / 平台名，不是具体歌曲标题。 */
+const SITE_MEDIA_TITLE =
+  /^(抖音|哔哩哔哩|bilibili|youtube|腾讯视频|爱奇艺|优酷|芒果\s*tv|西瓜视频|微信)/i;
+/** 标题只是音乐播放器 / 应用自己的名字（没有具体曲目）时，不能当歌名去搜歌词。 */
+const GENERIC_MUSIC_APP_TITLE =
+  /^(qq\s*music|qq音乐|网易云音乐|cloudmusic|酷狗音乐?|酷我音乐?|汽水音乐|apple\s*music|spotify|muyu|木鱼音乐?|音乐播放器)(\.exe)?(?:\s*[-—–·|｜].*)?$/i;
+/** 没有歌手时，标题像纯音乐 / 器乐 / 原声，也更可能是音乐而不是视频。 */
+const INSTRUMENTAL_TITLE_HINT =
+  /纯音乐|纯音乐|instrumental|钢琴曲|钢琴版|轻音乐|伴奏|纯享|原声带|\bost\b|\bbgm\b|交响|协奏|奏鸣|萧邦|肖邦|贝多芬|莫扎特|巴赫|久石让|班得瑞/i;
 const execFileAsync = promisify(execFile);
 
 function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP): LiveCrop {
@@ -609,6 +625,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private gamePolling = false;
   private lastGameKey = '';
   private lastGameCommentAt = 0;
+  /** 最近一次确认到的前台全屏游戏；媒体会话没在播放时，听声用它区分“游戏声音”与歌曲 / 视频。 */
+  private recentForegroundGame: { title: string; process: string; at: number } | null = null;
   /** 游戏画面兜底最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。 */
   private lastGameScreenshotAt = 0;
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
@@ -1179,19 +1197,33 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
-  /** 有歌手信息、且标题不是视频/站点名时，才把当前播放当歌曲去匹配歌词，避免“抖音-记录美好生活”配到随机歌词。 */
+  /**
+   * 判断当前播放的媒体是不是歌曲：
+   * - 视频 / 短视频平台的窗口（即使带了“歌手/作者”字段）不算歌；
+   * - 有歌手、标题不是站点名时算歌；
+   * - 没有歌手时，音乐播放器、带专辑信息、或标题像纯音乐/器乐/原声带的也算歌，
+   *   这样纯音乐、没有歌手信息的器乐不会被误判成视频。
+   */
   private nowPlayingLooksLikeSong(now: NowPlaying): boolean {
     const title = now.title.trim();
     const artist = now.artist.trim();
-    if (!title || !artist) return false;
-    if (/^(抖音|哔哩哔哩|bilibili|youtube|腾讯视频|爱奇艺|优酷|芒果\s*tv|西瓜视频|微信)/i.test(title)) return false;
-    return true;
+    const app = now.appId.trim();
+    if (!title) return false;
+    if (VIDEO_APP_HINT.test(app)) return false;
+    if (SITE_MEDIA_TITLE.test(title)) return false;
+    if (artist) return true;
+    if (GENERIC_MUSIC_APP_TITLE.test(title)) return false;
+    if (MUSIC_APP_HINT.test(app)) return true;
+    if (now.album.trim()) return true;
+    if (INSTRUMENTAL_TITLE_HINT.test(title)) return true;
+    return false;
   }
 
   /**
    * 判定当前媒体是直播、视频还是音乐。
-   * 标题/歌手/应用里带「直播/直播间/live」等且不是回放/录播/切片才算直播；
-   * 有歌手且标题不是站点名（或识歌成功）算音乐；剩下的都算视频（录播/短视频）。
+   * 标题/歌手/应用里带「直播/直播间」、live room/stream/now、on air 或醒目的「LIVE」，
+   * 且不是回放/录播/切片才算直播（单独的英文单词 Live 可能是歌名，不算直播）；
+   * 像歌曲（或识歌成功）算音乐；剩下的都算视频（录播/短视频）。
    */
   private nowPlayingKind(
     now: NowPlaying,
@@ -1200,10 +1232,21 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const title = now.title.trim();
     const haystack = `${title} ${now.artist} ${now.album} ${now.appId}`;
     const replay = /回放|重播|录播|录像|切片|精彩集锦|直播录屏|回看/i.test(title);
-    const live = !replay && /直播|直播间|正在直播|直播中|live\s*(?:room|stream|now)?\b|on\s*air/i.test(haystack);
+    const live = !replay && (
+      /直播|直播间|正在直播|直播中|\blive\s*(?:room|stream|now)\b|\bon\s*air\b/i.test(haystack) ||
+      /\bLIVE\b/.test(title)
+    );
     if (live) return 'live';
     if (this.nowPlayingLooksLikeSong(now) || recognizedSong) return 'song';
     return 'video';
+  }
+
+  /**
+   * 只有视频、以及“没找到歌词的直播”才走看画面/视频提示词。
+   * 纯音乐 / 没有歌词的歌仍然是音乐——不能因为没歌词就改口说成视频。
+   */
+  private mediaVideoLike(mediaKind: 'live' | 'video' | 'song', foundLyric: boolean): boolean {
+    return mediaKind === 'video' || (mediaKind === 'live' && !foundLyric);
   }
 
   private async findNowPlayingLyrics(
@@ -2407,7 +2450,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           }
         }
       }
-    const videoLike = !songLike || !foundLyric;
+      if (songLike && !foundLyric) {
+        lyricBlock = '没有查到这首歌的歌词（可能是纯音乐/伴奏，或者歌词库没收录）：别因此当成视频，也别硬编歌词。';
+      }
+    const videoLike = this.mediaVideoLike(mediaKind, foundLyric);
     if (videoLike && Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) {
       // 视频/直播没有画面截图就没什么可看的：等兜底看屏时间到再一次看完；中间由听声照常陪着。
       return;
@@ -2423,7 +2469,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             bytes: frame.bytes,
               mime: 'image/jpeg',
               name: 'concierge-media-screen.jpg',
-              fallbackText: '当前屏幕截图：正在播放的视频或直播画面（可能包含字幕和弹幕）。',
+              fallbackText: '当前屏幕截图（可能是播放器、桌面、视频或直播画面，可能包含字幕和弹幕）。',
             }];
           screenshotTaken = true;
           this.lastMediaScreenshotAt = Date.now();
@@ -2581,9 +2627,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!fg || !isGameForeground(fg)) {
         this.lastGameKey = '';
         this.gameActiveSeenAt = 0;
+        this.recentForegroundGame = null;
         return;
     }
     this.gameActiveSeenAt = Date.now();
+    this.recentForegroundGame = {
+      title: fg.title || fg.process || '游戏',
+      process: fg.process,
+      at: Date.now(),
+    };
     // 以听声音为主：游戏画面只做兜底，最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。
     if (!this.settings.companionScreen) return;
     if (Date.now() - this.lastGameScreenshotAt < GAME_SCREENSHOT_INTERVAL_MS) return;
@@ -3028,6 +3080,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private heardMediaContextLines(): string[] {
     const lines: string[] = [];
     const fresh = Date.now() - this.recentMediaAt < 10 * 60_000;
+    const game = this.recentForegroundGame;
+    const gameFresh = Boolean(game && Date.now() - game.at < GAME_CONTEXT_FRESH_MS);
+    // 媒体会话没在播放、前台又是全屏游戏时，听到的声音就是游戏里的对白/音效/配乐；
+    // 不能再笼统地说“视频/歌曲无法确认”，否则 Coo 会把游戏声音当成视频或猜歌名。
+    if (gameFresh && game && !this.mediaSessionPlaying) {
+      lines.push(
+        `当前前台是游戏「${game.title}」${game.process ? `（${game.process}）` : ''}，你听到的大概率是游戏里的对白、音效或配乐，不是正在播放的歌曲、视频或直播；就当一起玩时听到的声音自然回应，不要猜歌名，也别把它说成视频/直播。`,
+      );
+      return lines;
+    }
     const sessionLost =
       !this.mediaSessionPlaying &&
       this.mediaSessionLostAt > 0 &&
@@ -3090,7 +3152,25 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async refreshMediaContextForHeard(): Promise<void> {
     try {
       const now = await this.readCurrentMediaForCompanion();
-      if (!now || !now.title || now.status !== 'Playing') return;
+      if (!now || !now.title || now.status !== 'Playing') {
+        // 媒体会话没在播放/没报告时，听声前顺手看一眼前台：全屏游戏要明确告诉 Coo 这是游戏声音。
+        const gameFresh = Boolean(
+          this.recentForegroundGame &&
+            Date.now() - this.recentForegroundGame.at < GAME_CONTEXT_FRESH_MS,
+        );
+        if (!gameFresh) {
+          try {
+            const fg = await readForegroundState();
+            this.recentForegroundGame =
+              fg && isGameForeground(fg)
+                ? { title: fg.title || fg.process || '游戏', process: fg.process, at: Date.now() }
+                : null;
+          } catch {
+            // 前台读取失败时保留上一次的结果；过期后 heardMediaContextLines 会按旧逻辑处理。
+          }
+        }
+        return;
+      }
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}\u0000${now.appId}`;
       if (key !== this.recentMediaKey) {
         if (this.recentMediaTitle) this.previousMediaTitle = this.recentMediaTitle;

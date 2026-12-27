@@ -1049,7 +1049,62 @@ describe('Concierge World', () => {
     expect(kind({ ...base, title: '直播回放：昨晚的比赛' })).toBe('video');
     expect(kind({ ...base, title: '抖音-记录美好生活', appId: 'electron.app.douyin' })).toBe('video');
     expect(kind({ ...base, title: '半生雪', artist: '七叔（叶泽浩）' })).toBe('song');
+    // 纯音乐 / 没有歌手信息的器乐：标题或音乐播放器应用能认出来，不再当成视频
+    expect(kind({ ...base, title: '钢琴曲：夜的第五章', appId: 'Muyu.exe' })).toBe('song');
+    expect(kind({ ...base, title: '纯音乐 - 雨的印记' })).toBe('song');
+    // 歌名里单独的 Live 不是直播
+    expect(kind({ ...base, title: 'Live Forever', artist: 'Oasis', appId: 'Spotify.exe' })).toBe('song');
+    // 视频平台即使把投稿人放进歌手字段，也还是视频
+    expect(kind({ ...base, title: '某视频标题', artist: '某UP主', appId: 'com.bilibili.bilibiliPC' })).toBe('video');
     expect(kind({ ...base, title: '某主播直播间' }, { title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' })).toBe('live');
+  });
+
+  it('媒体类型：纯音乐没有歌词也不算视频，直播识曲到歌且找到歌词仍按直播歌曲聊', () => {
+    const world = makeWorld();
+    const videoLike = (
+      world as unknown as { mediaVideoLike: (kind: 'live' | 'video' | 'song', foundLyric: boolean) => boolean }
+    ).mediaVideoLike.bind(world);
+    expect(videoLike('song', false)).toBe(false);
+    expect(videoLike('song', true)).toBe(false);
+    expect(videoLike('video', false)).toBe(true);
+    expect(videoLike('video', true)).toBe(true);
+    expect(videoLike('live', false)).toBe(true);
+    expect(videoLike('live', true)).toBe(false);
+  });
+
+  it('听声上下文：媒体会话没在播放且前台是游戏时，明确说听到的是游戏声音', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      mediaSessionPlaying: boolean;
+      mediaSessionLostAt: number;
+      recentForegroundGame: { title: string; process: string; at: number } | null;
+      recentMediaAt: number;
+      recentMediaTitle: string;
+      recentMediaKind: string;
+      heardMediaContextLines(): string[];
+    };
+    internals.mediaSessionPlaying = false;
+    internals.mediaSessionLostAt = Date.now() - 5_000;
+    internals.recentForegroundGame = { title: '原神', process: 'YuanShen', at: Date.now() };
+    let text = internals.heardMediaContextLines().join('\n');
+    expect(text).toContain('当前前台是游戏「原神」');
+    expect(text).toContain('不是正在播放的歌曲、视频或直播');
+    expect(text).not.toContain('当前视频/歌曲无法确认');
+    // 游戏状态过期后，回到原来的“无法确认”提示
+    internals.recentForegroundGame = { title: '原神', process: 'YuanShen', at: Date.now() - 20_000 };
+    text = internals.heardMediaContextLines().join('\n');
+    expect(text).toContain('现在媒体会话没有在播放或没报告内容');
+    expect(text).not.toContain('当前前台是游戏');
+    // 后台还在播放歌曲时，前台游戏不抢走媒体上下文
+    internals.mediaSessionPlaying = true;
+    internals.mediaSessionLostAt = 0;
+    internals.recentMediaAt = Date.now();
+    internals.recentMediaTitle = '半生雪 — 七叔（叶泽浩）';
+    internals.recentMediaKind = 'song';
+    internals.recentForegroundGame = { title: '原神', process: 'YuanShen', at: Date.now() };
+    text = internals.heardMediaContextLines().join('\n');
+    expect(text).toContain('最近识别到的媒体：半生雪');
+    expect(text).not.toContain('当前前台是游戏');
   });
 
   it('联网搜索：从百度结果页解析标题、摘要和链接', () => {
