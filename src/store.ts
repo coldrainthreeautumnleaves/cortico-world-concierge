@@ -149,6 +149,8 @@ export interface ConciergeSettings {
   smartThinking: boolean;
   /** 久别回来问候：离开电脑超过约 10 分钟，回来动鼠标/键盘时 Coo 主动打个招呼。默认开。 */
   awayGreeting: boolean;
+  /** 戳一戳回应：用户戳、摸、扔或拎起桌宠时，Coo 用一两句话抱怨/撒娇/回应（不只做动作不说话）。默认开。 */
+  touchReply: boolean;
   /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
   replyLanguage: ReplyLanguage;
   /**
@@ -221,6 +223,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   companionIntervalSeconds: 0,
   smartThinking: true,
   awayGreeting: true,
+  touchReply: true,
   replyLanguage: 'zh',
   liveWindow: null,
   liveEnabled: true,
@@ -549,6 +552,7 @@ export class ConciergeStore {
             : 0,
         smartThinking: parsed.smartThinking !== false,
         awayGreeting: parsed.awayGreeting !== false,
+        touchReply: parsed.touchReply !== false,
         replyLanguage:
           parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
@@ -600,6 +604,7 @@ export class ConciergeStore {
         : {}),
       ...(typeof patch.smartThinking === 'boolean' ? { smartThinking: patch.smartThinking } : {}),
       ...(typeof patch.awayGreeting === 'boolean' ? { awayGreeting: patch.awayGreeting } : {}),
+      ...(typeof patch.touchReply === 'boolean' ? { touchReply: patch.touchReply } : {}),
       ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
         ? { replyLanguage: patch.replyLanguage }
         : {}),

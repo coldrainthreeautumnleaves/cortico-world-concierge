@@ -1037,6 +1037,21 @@ describe('Concierge World', () => {
     }
   });
 
+  it('戳一戳回应：默认开启；环境提示词带戳/摸桌宠时的抱怨/撒娇回应规则，关掉后为空', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { touchReply: boolean };
+      envPromptVars: () => Record<string, string>;
+    };
+    expect(internals.settings.touchReply).toBe(true);
+    expect(internals.envPromptVars()['touchReply']).toContain('desktop-pet.touch');
+    expect(internals.envPromptVars()['touchReply']).toContain('pet_say');
+    await invoke(world, 'saveSettings', { touchReply: false });
+    expect(internals.envPromptVars()['touchReply']).toBe('');
+    await invoke(world, 'saveSettings', { touchReply: true });
+    expect(internals.envPromptVars()['touchReply']).toContain('戳');
+  });
+
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
     const world = makeWorld();
     const internals = world as unknown as {

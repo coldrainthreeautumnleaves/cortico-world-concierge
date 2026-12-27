@@ -727,10 +727,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         : this.settings.liveReplyEnabled
           ? '读取并交给 Coo 回复'
           : '仅识别（不交给 Coo 回复）';
+    const touchReply = this.settings.touchReply
+      ? '- 如果收到 `desktop-pet.touch` 事件（用户戳你、摸你的头、把你扔出去或拎起放下，文字类似「小冷戳了你 3 下」）：像被戳到的桌宠一样，用 pet_say 回一句带情绪的话——抱怨、撒娇、吐槽或玩笑（例如「哎哟别戳啦」「再戳要生气了喵」），一两句就够，别真生气、别长篇大论；可以顺带配一个合适的 pet_act 动作，但不要只做动作不说话。'
+      : '';
     return {
       'live.window': binding ? `${binding.title || binding.processName}（${binding.processName}）` : '未选择',
       'live.state': state,
       'live.memory': this.liveMemory.digest(10),
+      touchReply,
     };
   }
 
@@ -837,6 +841,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         { name: 'live.window', description: zh ? '绑定的直播窗口' : 'Bound live window' },
         { name: 'live.state', description: zh ? '直播评论采集/回复状态' : 'Live comment capture/reply state' },
         { name: 'live.memory', description: zh ? '最近 10 条直播评论记忆（可改可删）' : 'Last 10 live comment memories (editable)' },
+        { name: 'touchReply', description: zh ? '戳/摸/扔/拎起桌宠时的回应规则（开关关闭时为空）' : 'Rule for responding to pokes/pat/throw/pick-up (empty when the switch is off)' },
       ],
     },
       ],
@@ -4907,6 +4912,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.smartThinking === 'boolean' ? arg.smartThinking : undefined,
           awayGreeting:
             typeof arg.awayGreeting === 'boolean' ? arg.awayGreeting : undefined,
+          touchReply:
+            typeof arg.touchReply === 'boolean' ? arg.touchReply : undefined,
         replyLanguage:
           arg.replyLanguage === 'zh' || arg.replyLanguage === 'en' || arg.replyLanguage === 'auto'
             ? arg.replyLanguage
