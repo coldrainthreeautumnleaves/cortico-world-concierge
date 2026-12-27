@@ -1400,6 +1400,7 @@ describe('Concierge World', () => {
     expect(detectLiveEndedPage([{ text: '直播已结束' }, { text: '直播复盘' }])).toBe(true);
     expect(detectLiveEndedPage([{ text: '直播已结束' }, { text: '数据汇总' }])).toBe(true);
     expect(detectLiveEndedPage([{ text: '直播已结束' }])).toBe(false);
+    expect(detectLiveEndedPage([{ text: '〕 田凵口不' }, { text: '播复盘' }, { text: '艍汇总' }])).toBe(true);
     expect(detectLiveEndedPage([{ text: '南筏：今天打本吗？' }, { text: '直播复盘是什么意思' }])).toBe(false);
   });
 

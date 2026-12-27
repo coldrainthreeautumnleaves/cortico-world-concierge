@@ -288,9 +288,17 @@ export function liveKindLabel(kind: LiveCommentKind): string {
   return kind === 'gift' ? '礼物' : kind === 'follow' ? '关注' : kind === 'enter' ? '进场' : '聊天';
 }
 
-/** 直播复盘/结束页：有「直播已结束」且带「直播复盘 / 数据汇总 / 直播回放分析 / 本场榜」等复盘栏目名。 */
+/**
+ * 直播复盘/结束页：有「直播已结束」且带「直播复盘 / 数据汇总 / 直播回放分析 / 本场榜」等复盘栏目名。
+ * OCR 偶尔会认错个别字（如「直播复盘」只读出「播复盘」、「数据汇总」只读出「汇总」），
+ * 所以在同一帧的不同行里同时出现「结束」类和「复盘/汇总/本场榜/回放分析」类，或同时出现「复盘」和「汇总/本场榜/回放分析」，也算复盘页。
+ */
 export function detectLiveEndedPage(lines: Array<{ text: string }>): boolean {
   const labels = lines.map((line) => normalizeLiveText(line.text).replace(/\s/g, ''));
-  const joined = labels.join('\n');
-  return /直播已结束/.test(joined) && /直播复盘|数据汇总|直播回放分析|本场榜/.test(joined);
+  const ended = labels.some((label) => /直播已结束|直播结束|已结束/.test(label));
+  const recap = labels.some((label) => /直播复盘|数据汇总|直播回放分析|复盘|汇总|本场榜|回放分析/.test(label));
+  if (ended && recap) return true;
+  const hasReview = labels.some((label) => /复盘/.test(label));
+  const hasSummary = labels.some((label) => /汇总|本场榜|回放分析/.test(label));
+  return hasReview && hasSummary;
 }
