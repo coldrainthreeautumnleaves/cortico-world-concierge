@@ -5156,6 +5156,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         listening: this.settings.audioListening,
         capturing: Boolean(this.audioCapture),
         lastError: this.audioCaptureError,
+        debug: {
+          chunks: this.audioChunks.length,
+          bytes: this.audioBytes,
+          task: Boolean(this.audioTask),
+          epoch: this.audioContentEpoch,
+          lastRemarkAt: this.lastRemarkAt.audio,
+          voiceSpeaking: this.voiceSpeaking,
+          runPhase: this.runPhaseState,
+        },
       },
       live: {
         window: this.settings.liveWindow,
