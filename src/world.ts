@@ -90,7 +90,13 @@ import {
 } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 import { webSearch } from './web-search.ts';
-import { danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
+import {
+  danmakuAuthorNames,
+  filterMovingScreenDanmaku,
+  formatOcrForPrompt,
+  likelyDanmakuLine,
+  ocrImageBytes,
+} from './ocr.ts';
 import {
   DEFAULT_LIVE_CROP,
   LiveWindowWorker,
@@ -179,21 +185,6 @@ function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP
   return { x, y, width, height };
 }
 
-/** 两段 OCR 文字的字组相似度（Dice），用于跨帧认出同一行飘屏（OCR 偶尔差一两个字）。 */
-function danmakuTextSimilar(a: string, b: string): number {
-  if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return 0;
-  const grams = (value: string) => {
-    const set = new Set<string>();
-    for (let i = 0; i + 1 < value.length; i += 1) set.add(value.slice(i, i + 2));
-    return set;
-  };
-  const left = grams(a);
-  const right = grams(b);
-  let common = 0;
-  for (const gram of left) if (right.has(gram)) common += 1;
-  return (2 * common) / (left.size + right.size);
-}
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -1757,36 +1748,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.danmakuPrimed = false;
         }
         this.danmakuFastPoll = true;
-        const previous = this.floatingPrev;
-        const moved: typeof rawCandidates = [];
-        const current = new Map<string, { x: number; y: number; at: number }>();
-        for (const line of rawCandidates) {
-          const key = keyOf(line.text);
-          if (key.length < 2) continue;
-          let best: { x: number; y: number } | null = null;
-          let bestScore = 0;
-          for (const [prevKey, prev] of previous) {
-            if (now - prev.at > DANMAKU_MOTION_PREV_TTL_MS) continue;
-            const score =
-              prevKey === key
-                ? 1
-                : key.length >= 5 && prevKey.length >= 5
-                  ? danmakuTextSimilar(prevKey, key)
-                  : 0;
-            if (score > bestScore) {
-              bestScore = score;
-              best = prev;
-            }
-          }
-          if (best && bestScore >= 0.55) {
-            const dx = Math.abs(line.x - best.x);
-            const dy = Math.abs(line.y - best.y);
-            if (dx >= DANMAKU_MOTION_STEP || dy >= DANMAKU_MOTION_STEP) moved.push(line);
-          }
-          current.set(key, { x: line.x, y: line.y, at: now });
-        }
-        this.floatingPrev = current;
-        candidates = moved;
+        const tracked = filterMovingScreenDanmaku(this.floatingPrev, rawCandidates, now, {
+          step: DANMAKU_MOTION_STEP,
+          ttlMs: DANMAKU_MOTION_PREV_TTL_MS,
+        });
+        this.floatingPrev = tracked.current;
+        candidates = tracked.moved;
       } else {
         this.floatingPrev.clear();
         this.floatingSourceKey = '';

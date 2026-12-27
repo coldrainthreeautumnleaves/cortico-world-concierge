@@ -19,6 +19,71 @@ export interface OcrLine {
   height: number;
 }
 
+export interface FloatingSeen {
+  x: number;
+  y: number;
+  at: number;
+}
+
+/** 两段 OCR 文字的字组相似度（Dice），用于跨帧认出同一行飘屏（OCR 偶尔差一两个字）。 */
+function bigramDice(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const grams = (value: string) => {
+    const set = new Set<string>();
+    for (let i = 0; i + 1 < value.length; i += 1) set.add(value.slice(i, i + 2));
+    return set;
+  };
+  const left = grams(a);
+  const right = grams(b);
+  let common = 0;
+  for (const gram of left) if (right.has(gram)) common += 1;
+  return (2 * common) / (left.size + right.size);
+}
+
+/**
+ * 视频飘屏弹幕的「运动判定」：连续两帧 OCR 文字（允许差一两个字）位置明显移动才算弹幕；
+ * 不动的字幕 / PPT / 界面文字会被丢掉。首次出现（上一帧没有）的只记下来、不确认。
+ */
+export function filterMovingScreenDanmaku<
+  T extends { text: string; x: number; y: number },
+>(
+  previous: Map<string, FloatingSeen>,
+  lines: T[],
+  now: number,
+  options: { step?: number; ttlMs?: number } = {},
+): { moved: T[]; current: Map<string, FloatingSeen> } {
+  const step = options.step ?? 15;
+  const ttlMs = options.ttlMs ?? 8_000;
+  const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
+  const moved: T[] = [];
+  const current = new Map<string, FloatingSeen>();
+  for (const line of lines) {
+    const key = keyOf(line.text);
+    if (key.length < 2) continue;
+    let best: FloatingSeen | null = null;
+    let bestScore = 0;
+    for (const [prevKey, prev] of previous) {
+      if (now - prev.at > ttlMs) continue;
+      const score =
+        prevKey === key
+          ? 1
+          : key.length >= 5 && prevKey.length >= 5
+            ? bigramDice(prevKey, key)
+            : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        best = prev;
+      }
+    }
+    if (best && bestScore >= 0.55) {
+      if (Math.abs(line.x - best.x) >= step || Math.abs(line.y - best.y) >= step) moved.push(line);
+    }
+    current.set(key, { x: line.x, y: line.y, at: now });
+  }
+  return { moved, current };
+}
+
 export interface OcrResult {
   text: string;
   lines: OcrLine[];

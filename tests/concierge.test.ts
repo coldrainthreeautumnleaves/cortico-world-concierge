@@ -16,7 +16,13 @@ import { pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript } from '../src/aud
 import { isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
-import { cleanOcrText, danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
+import {
+  cleanOcrText,
+  danmakuAuthorNames,
+  filterMovingScreenDanmaku,
+  formatOcrForPrompt,
+  likelyDanmakuLine,
+} from '../src/ocr.ts';
 import {
   LiveCommentTracker,
   LIVE_WEIGHT_DEFAULTS,
@@ -1246,6 +1252,44 @@ describe('Concierge World', () => {
     ];
     expect(danmakuAuthorNames(frameLines)).toEqual(['星晚曦']);
     expect(danmakuAuthorNames([{ text: '_@星晚 · 1 周', x: 400, y: 300, width: 80, height: 20 }])).toEqual(['星晚']);
+  });
+
+  it('视频飘屏弹幕运动判定：不动的字幕/界面字被丢掉，位置移动的（含 OCR 差一两个字的）才算弹幕', () => {
+    const first = filterMovingScreenDanmaku(
+      new Map(),
+      [
+        { text: '静态字幕停五分钟以上反转', x: 300, y: 480 },
+        { text: '飘过的弹幕一号真在动', x: 100, y: 200 },
+      ],
+      1_000,
+    );
+    expect(first.moved).toHaveLength(0);
+    const second = filterMovingScreenDanmaku(
+      first.current,
+      [
+        { text: '静态字幕停五分钟以上反转', x: 302, y: 481 },
+        { text: '飘过的弹幕一号真在动', x: 260, y: 200 },
+        { text: '新出现的字幕六个模型', x: 480, y: 560 },
+      ],
+      3_000,
+    );
+    expect(second.moved.map((line) => line.text)).toEqual(['飘过的弹幕一号真在动']);
+    const third = filterMovingScreenDanmaku(
+      second.current,
+      [
+        { text: '静态字幕停五分钟以上反转', x: 300, y: 480 },
+        { text: '新出现的字幕六个模型', x: 481, y: 561 },
+      ],
+      5_000,
+    );
+    expect(third.moved).toHaveLength(0);
+    // OCR 差一个字但位置明显移动：仍按同一行弹幕确认。
+    const prev = new Map([['飘过的弹幕一号真在动', { x: 100, y: 200, at: 6_000 }]]);
+    const fuzzy = filterMovingScreenDanmaku(prev, [{ text: '飘过的弹幕一号真在劫', x: 280, y: 200 }], 8_000);
+    expect(fuzzy.moved).toHaveLength(1);
+    // 上一帧太久（超过 8 秒）不拿来比较，避免暂停后恢复把静止字幕误判为移动。
+    const stale = filterMovingScreenDanmaku(prev, [{ text: '飘过的弹幕一号真在动', x: 800, y: 200 }], 30_000);
+    expect(stale.moved).toHaveLength(0);
   });
 
   it('自动弹幕过滤：Coo 自己刚说的话被 OCR 读回来时不会当成弹幕再递给自己', () => {
