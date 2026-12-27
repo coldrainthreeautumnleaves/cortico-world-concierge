@@ -3150,8 +3150,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    * 免得拖慢听声；换歌/换视频时清掉上次识曲与歌词参考，避免把旧歌的歌词硬套到新歌上。
    */
   private async refreshMediaContextForHeard(): Promise<void> {
+    let now: NowPlaying | null = null;
     try {
-      const now = await this.readCurrentMediaForCompanion();
+      now = await this.readCurrentMediaForCompanion();
+    } catch {
+      // 读不到媒体会话时仍要往下检查前台，别让一次瞬时读取失败丢掉游戏声音上下文。
+      now = null;
+    }
+    try {
       if (!now || !now.title || now.status !== 'Playing') {
         // 媒体会话没在播放/没报告时，听声前顺手看一眼前台：全屏游戏要明确告诉 Coo 这是游戏声音。
         const gameFresh = Boolean(
@@ -3184,7 +3190,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.recentMediaKind = this.nowPlayingKind(now);
       this.recentMediaAt = Date.now();
     } catch {
-      // 读不到媒体会话不影响听声本身。
+      // 更新媒体/前台上下文失败不影响听声本身。
     }
   }
 
