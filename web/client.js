@@ -129,6 +129,7 @@ const ZH = {
   replyLanguageZh: '中文',
   replyLanguageEn: 'English',
   replyLanguageAuto: '跟随内容（英文内容用英文接）',
+  replyLanguageSaved: '自动陪聊回复语言已保存。',
   systemAdminLabel: '系统级操作',
   systemAdminDesc: '开启后，Coo 在会话里可以使用 concierge_system：修改/移动/删除文件、卸载应用、清理临时文件。关闭时一律拒绝。',
   systemRiskTitle: '高风险操作',
@@ -393,6 +394,7 @@ const EN = {
   replyLanguageZh: '中文',
   replyLanguageEn: 'English',
   replyLanguageAuto: 'Follow content (English content gets an English reply)',
+  replyLanguageSaved: 'Automatic-companion reply language saved.',
   systemAdminLabel: 'System-level operations',
   systemAdminDesc: 'When on, Coo can use concierge_system in the conversation: edit/move/delete files, uninstall apps and clean temporary files. When off, everything is refused.',
   systemRiskTitle: 'High-risk operations',
@@ -1644,20 +1646,6 @@ function mountSystem(ctx) {
   head.append(badge, heading);
 
   const list = node('div', 'concierge-switch-list');
-  const languageRow = node('div', 'concierge-switch-row concierge-voice-picker-row');
-  const languageLabel = node('label', 'concierge-voice-picker-label', S.replyLanguageLabel);
-  const languageSelect = node('select', 'concierge-voice-select concierge-reply-language-select');
-  languageSelect.setAttribute('aria-label', S.replyLanguageLabel);
-  for (const [value, label] of [['zh', S.replyLanguageZh], ['en', S.replyLanguageEn], ['auto', S.replyLanguageAuto]]) {
-    const option = node('option', '', label);
-    option.value = value;
-    languageSelect.append(option);
-  }
-  languageSelect.addEventListener('change', () => void saveReplyLanguage(languageSelect.value));
-  languageRow.append(languageLabel, languageSelect);
-  const languageDesc = node('p', 'concierge-switch-desc', S.replyLanguageDesc);
-  list.append(languageRow, languageDesc);
-
   const companionRows = [
     { key: 'companionScreen', label: S.companionScreenLabel, desc: S.companionScreenDesc },
     { key: 'companionMedia', label: S.companionMediaLabel, desc: S.companionMediaDesc },
@@ -1741,7 +1729,6 @@ function mountSystem(ctx) {
 
   function renderSwitch() {
     systemBox.setChecked(Boolean(state.settings?.systemAdmin));
-    languageSelect.value = state.settings?.replyLanguage ?? 'zh';
     for (const item of companionRows) {
       companionBoxes[item.key].setChecked(Boolean(state.settings?.[item.key]));
     }
@@ -1769,17 +1756,6 @@ function mountSystem(ctx) {
       state = await ctx.invoke('saveSettings', [{ systemAdmin: value }]);
       renderSwitch();
       setStatus(value ? '' : S.systemDisabled);
-    } catch (error) {
-      renderSwitch();
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-
-  async function saveReplyLanguage(value) {
-    try {
-      state = await ctx.invoke('saveSettings', [{ replyLanguage: value }]);
-      renderSwitch();
-      setStatus('');
     } catch (error) {
       renderSwitch();
       setStatus(S.opError + errorText(error), true);
@@ -1862,6 +1838,20 @@ function mountMedia(ctx) {
     itemRow.append(box.el, node('p', 'concierge-switch-desc', item.desc));
     list.append(itemRow);
   }
+  const replyLanguageRow = node('div', 'concierge-voice-picker-row concierge-pace-row concierge-reply-language-row');
+  const replyLanguageLabel = node('label', 'concierge-voice-picker-label', S.replyLanguageLabel);
+  const replyLanguageSelect = node('select', 'concierge-voice-select concierge-reply-language-select');
+  replyLanguageSelect.setAttribute('aria-label', S.replyLanguageLabel);
+  for (const [value, label] of [['zh', S.replyLanguageZh], ['en', S.replyLanguageEn], ['auto', S.replyLanguageAuto]]) {
+    const option = node('option', '', label);
+    option.value = value;
+    replyLanguageSelect.append(option);
+  }
+  replyLanguageSelect.addEventListener('change', () => void saveReplyLanguage(replyLanguageSelect.value));
+  replyLanguageRow.append(replyLanguageLabel, replyLanguageSelect);
+  const replyLanguageHint = node('p', 'concierge-switch-desc concierge-pace-hint', S.replyLanguageDesc);
+  list.append(replyLanguageRow, replyLanguageHint);
+
   const paceRow = node('div', 'concierge-voice-picker-row concierge-pace-row');
   const paceLabel = node('label', 'concierge-voice-picker-label', S.paceLabel);
   const paceInput = node('input', 'concierge-live-weight-input');
@@ -2043,6 +2033,21 @@ function mountMedia(ctx) {
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
       paceInput.value = String(state.settings?.companionIntervalSeconds ?? 0);
+    }
+  }
+
+  function syncReplyLanguage() {
+    replyLanguageSelect.value = state.settings?.replyLanguage ?? 'zh';
+  }
+
+  async function saveReplyLanguage(value) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ replyLanguage: value }]);
+      syncReplyLanguage();
+      setStatus(S.replyLanguageSaved);
+    } catch (error) {
+      syncReplyLanguage();
+      setStatus(S.opError + errorText(error), true);
     }
   }
 
@@ -2464,6 +2469,7 @@ function mountMedia(ctx) {
       renderSwitch();
       syncAsrForm();
       syncPaceForm();
+      syncReplyLanguage();
       renderLiveState();
       void refreshLiveWindows();
     } catch (error) {
