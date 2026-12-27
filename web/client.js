@@ -1860,6 +1860,13 @@ function mountMedia(ctx) {
   paceInput.max = '600';
   paceInput.step = '1';
   paceInput.setAttribute('aria-label', S.paceLabel);
+  // 输完直接按回车也能保存（以前只有点「保存间隔」才会写入，按回车看似设置了其实没存）。
+  paceInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void savePace();
+    }
+  });
   const paceUnit = node('span', 'concierge-pace-unit', S.paceUnit);
   const paceButton = ui.button(S.paceSave, { size: 'sm', onClick: () => void savePace() });
   paceRow.append(paceLabel, paceInput, paceUnit, paceButton);
