@@ -2022,3 +2022,24 @@ body:has(.concierge-panel) .pagetab.active {
 .concierge-panel .concierge-live-card .concierge-switch-row {
   padding: 4px 0;
 }
+
+/* 傻瓜式直播评论：更多设置折叠区 */
+.concierge-panel .concierge-live-more,
+.concierge-panel .concierge-live-manual {
+  margin-top: 10px;
+}
+.concierge-panel .concierge-live-more > summary,
+.concierge-panel .concierge-live-manual > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 4px 0;
+  color: color-mix(in srgb, var(--ink, #1b1a1e) 76%, transparent);
+}
+.concierge-panel .concierge-live-more-body,
+.concierge-panel .concierge-live-manual-body {
+  margin-top: 6px;
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--concierge-tone, #00a870) 22%, transparent);
+}

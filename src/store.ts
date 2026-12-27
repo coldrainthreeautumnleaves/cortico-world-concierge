@@ -147,6 +147,8 @@ export interface ConciergeSettings {
   liveWindow: LiveWindowBinding | null;
   /** 绑定窗口的直播评论采集开关（关掉只暂停抓窗口，不影响整屏弹幕）。 */
   liveEnabled: boolean;
+  /** 傻瓜式：自动找直播窗口（抖音 / 直播伴侣 / 直播姬）、自动绑定与默认评论区；窗口重开自动重绑。默认开。 */
+  liveAuto: boolean;
   /** 是否把抓到的新评论交给 Coo 自己挑着回复（关掉只记记忆，不让 Coo 开口）。 */
   liveReplyEnabled: boolean;
   /** 自己的直播间昵称（逗号分隔）：识别到这些人的发言不投喂、不记记忆（避免接自己的话）。 */
@@ -207,6 +209,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   gameCompanion: false,
   liveWindow: null,
   liveEnabled: true,
+  liveAuto: true,
   liveReplyEnabled: true,
   liveSelfNames: '',
   liveWeights: { ...LIVE_WEIGHT_DEFAULTS },
@@ -527,6 +530,7 @@ export class ConciergeStore {
         gameCompanion: parsed.gameCompanion === true,
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
         liveEnabled: parsed.liveEnabled !== false,
+        liveAuto: parsed.liveAuto !== false,
         liveReplyEnabled: parsed.liveReplyEnabled !== false,
         liveSelfNames: typeof parsed.liveSelfNames === 'string' ? parsed.liveSelfNames.trim() : '',
         liveWeights: normalizeLiveWeights(parsed.liveWeights),
@@ -572,6 +576,7 @@ export class ConciergeStore {
         ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
         : {}),
       ...(typeof patch.liveEnabled === 'boolean' ? { liveEnabled: patch.liveEnabled } : {}),
+      ...(typeof patch.liveAuto === 'boolean' ? { liveAuto: patch.liveAuto } : {}),
       ...(typeof patch.liveReplyEnabled === 'boolean' ? { liveReplyEnabled: patch.liveReplyEnabled } : {}),
       ...(typeof patch.liveSelfNames === 'string' ? { liveSelfNames: patch.liveSelfNames.trim() } : {}),
       ...(patch.liveWeights !== undefined ? { liveWeights: normalizeLiveWeights(patch.liveWeights) } : {}),

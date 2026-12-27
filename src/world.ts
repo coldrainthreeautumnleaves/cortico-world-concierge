@@ -27,6 +27,7 @@ import {
   splitForMemory,
   type AutoMemoryState,
   type ConciergeSettings,
+  type LiveWindowBinding,
   type PendingMemoryTurn,
   type VectorIndexData,
 } from './store.ts';
@@ -104,6 +105,7 @@ import {
   liveKindLabel,
   normalizeLiveText,
   parseLiveComments,
+  pickLiveWindowCandidate,
   weightOfLiveComment,
   type LiveCommentKind,
   type LiveWeights,
@@ -544,6 +546,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private liveReplyTargets: Array<{ id?: string; sender: string; text: string; at: number }> = [];
   private liveEmptyPolls = 0;
   private liveEnded = false;
+  /** 傻瓜式自动模式：窗口失效（抖音重开等）时强制下一次重新挑窗口。 */
+  private liveAutoForceBind = false;
+  /** 记住上一次用户/自动模式下同一窗口类型的评论区，窗口重开后沿用。 */
+  private lastLiveCrop: LiveCrop | null = null;
+  private lastLiveKey = '';
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
@@ -1814,6 +1821,47 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return this.liveWorker;
   }
 
+  /** 傻瓜式自动挑直播窗口并绑定：优先开播软件/抖音/B站，沿用上次同一窗口类型的评论区，否则用默认右侧互动栏。 */
+  private async autoBindLiveWindow(previous: LiveWindowBinding | null): Promise<LiveWindowBinding | null> {
+    this.liveAutoForceBind = false;
+    let windows: LiveWindowInfo[] = [];
+    try {
+      windows = await this.ensureLiveWorker().listWindows();
+    } catch {
+      windows = [];
+    }
+    const picked = pickLiveWindowCandidate(windows);
+    if (!picked) {
+      if (this.settings.liveWindow) {
+        this.lastLiveCrop = this.settings.liveWindow.crop;
+        this.lastLiveKey = `${this.settings.liveWindow.processName}|${this.settings.liveWindow.title}`;
+        this.settings = this.store.writeSettings({ liveWindow: null });
+      }
+      return null;
+    }
+    const key = `${picked.processName}|${picked.title}`;
+    const sameAsPrevious = Boolean(previous && `${previous.processName}|${previous.title}` === key);
+    const crop = sameAsPrevious
+      ? previous!.crop
+      : this.lastLiveCrop && this.lastLiveKey === key
+        ? this.lastLiveCrop
+        : DEFAULT_LIVE_CROP;
+    const binding: LiveWindowBinding = {
+      hwnd: picked.hwnd,
+      pid: picked.pid,
+      processName: picked.processName,
+      title: picked.title,
+      startTime: picked.startTime,
+      crop,
+    };
+    this.lastLiveCrop = crop;
+    this.lastLiveKey = key;
+    this.settings = this.store.writeSettings({ liveWindow: binding });
+    this.resetLiveCaptureState();
+    this.liveWindowStatus = 'baseline';
+    return this.settings.liveWindow;
+  }
+
   /** 绑定窗口/改评论区/解绑时清掉旧的抓取状态（评论跟踪基线、待发评论、结束页标记）。 */
   private resetLiveCaptureState(): void {
     this.liveCommentTracker.reset();
@@ -1825,6 +1873,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.liveEnded = false;
     this.liveReplyTargets = [];
     this.liveRows = [];
+  }
+
+  private rememberLiveCrop(binding: LiveWindowBinding | null): void {
+    if (!binding) return;
+    this.lastLiveCrop = binding.crop;
+    this.lastLiveKey = `${binding.processName}|${binding.title}`;
   }
 
   private clearLiveWindowTimer(): void {
@@ -1855,7 +1909,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.liveWindowStatus === 'ended' ||
       this.liveWindowStatus === 'idle'
     ) {
-      return 5_000;
+      return this.settings.liveAuto && this.liveWindowStatus === 'idle' ? 3_000 : 5_000;
     }
     return 1_500;
   }
@@ -1880,11 +1934,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    */
   private async pollLiveWindowWatcher(): Promise<void> {
     if (this.liveWindowPolling) return;
-    const binding = this.settings.liveWindow;
-    if (!this.host || !binding) {
-      this.liveWindowStatus = 'idle';
-      return;
-    }
+    if (!this.host) return;
     if (
       !this.settings.companionScreen ||
       !this.settings.mediaEnabled ||
@@ -1895,12 +1945,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       return;
     }
     if (this.isConversationBusy()) return;
-    if (this.isDouyinViewerWindow(binding) && this.recentMediaKind === 'video') {
-      this.liveWindowStatus = 'paused';
-      return;
-    }
     this.liveWindowPolling = true;
     try {
+      let binding = this.settings.liveWindow;
+      // 傻瓜式：没绑定、或者绑定的窗口重开/最小化失效时，自动重新找直播窗口并绑定。
+      if (this.settings.liveAuto && (!binding || this.liveAutoForceBind)) {
+        binding = await this.autoBindLiveWindow(binding);
+        if (!binding) {
+          this.liveWindowStatus = 'idle';
+          this.liveWindowError = '';
+          return;
+        }
+      }
+      if (!binding) {
+        this.liveWindowStatus = 'idle';
+        return;
+      }
+      if (this.isDouyinViewerWindow(binding) && this.recentMediaKind === 'video') {
+        this.liveWindowStatus = 'paused';
+        return;
+      }
       const target: LiveWindowTarget = {
         hwnd: binding.hwnd,
         pid: binding.pid,
@@ -1992,8 +2056,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
       if (this.settings.liveReplyEnabled) await this.deliverPendingDanmaku('window');
     } catch (error) {
-      this.liveWindowStatus = 'error';
       this.liveWindowError = error instanceof Error ? error.message : String(error);
+      if (
+        this.settings.liveAuto &&
+        /WINDOW_STALE|WINDOW_MINIMIZED|WINDOW_IDENTITY|WINDOW_SIZE|invalid window handle/i.test(this.liveWindowError)
+      ) {
+        // 自动模式下窗口失效不是错误：下次轮询自动找新窗口重新绑定。
+        this.liveAutoForceBind = true;
+        this.liveWindowStatus = 'idle';
+      } else {
+        this.liveWindowStatus = 'error';
+      }
     } finally {
       this.liveWindowPolling = false;
     }
@@ -3991,6 +4064,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
           liveEnabled:
             typeof arg.liveEnabled === 'boolean' ? arg.liveEnabled : undefined,
+          liveAuto:
+            typeof arg.liveAuto === 'boolean' ? arg.liveAuto : undefined,
           liveReplyEnabled:
             typeof arg.liveReplyEnabled === 'boolean' ? arg.liveReplyEnabled : undefined,
           liveSelfNames:
@@ -3998,6 +4073,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           liveWeights:
             arg.liveWeights && typeof arg.liveWeights === 'object' ? (arg.liveWeights as LiveWeights) : undefined,
         });
+        if (typeof arg.liveAuto === 'boolean') {
+          // 打开傻瓜式：尽快自动找直播窗口；关掉后沿用当前绑定，可手动选窗口/框选。
+          if (arg.liveAuto) this.liveAutoForceBind = true;
+          this.scheduleLiveWindowWatcher(300);
+        }
         if (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '') {
           try {
             this.opts.storeSecret?.(EMBEDDING_KEY_NAME, arg.embeddingKey.trim());
@@ -4071,6 +4151,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             crop: sanitizeLiveCrop(arg.crop),
           },
         });
+        this.rememberLiveCrop(this.settings.liveWindow);
         this.resetLiveCaptureState();
         this.liveWindowStatus = 'paused';
         this.scheduleLiveWindowWatcher(300);
@@ -4082,6 +4163,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.settings = this.store.writeSettings({
           liveWindow: { ...binding, crop: sanitizeLiveCrop(arg.crop) },
         });
+        this.rememberLiveCrop(this.settings.liveWindow);
         this.resetLiveCaptureState();
         this.liveWindowStatus = 'paused';
         this.scheduleLiveWindowWatcher(300);

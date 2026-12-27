@@ -302,3 +302,23 @@ export function detectLiveEndedPage(lines: Array<{ text: string }>): boolean {
   const hasSummary = labels.some((label) => /汇总|本场榜|回放分析/.test(label));
   return hasReview && hasSummary;
 }
+
+/**
+ * 傻瓜式自动挑直播窗口：优先开播软件（直播伴侣 / 直播姬 / 直播助手），其次抖音，再 B站，最后是标题在放直播的浏览器；
+ * 其他窗口（包括 Coopanion、聊天软件、桌面）一律不算。只从没最小化的窗口里挑。
+ */
+export function pickLiveWindowCandidate<
+  T extends { processName: string; title?: string; minimized?: boolean },
+>(windows: T[]): T | null {
+  const score = (win: T): number => {
+    const text = `${win.processName} ${win.title ?? ''}`.toLowerCase();
+    if (/直播伴侣|直播姬|直播助手|livehime/.test(text)) return 0;
+    if (/douyin|抖音/.test(text) && !/deepseek|harness/.test(text)) return 1;
+    if (/bilibili|哔哩哔哩/.test(text)) return 2;
+    if (/chrome|msedge|firefox|brave|opera/.test(text) && /抖音|douyin|直播|bilibili|哔哩哔哩/.test(text)) return 3;
+    return 99;
+  };
+  const candidates = windows.filter((win) => !win.minimized && score(win) < 99);
+  candidates.sort((a, b) => score(a) - score(b) || (a.title ?? '').localeCompare(b.title ?? ''));
+  return candidates[0] ?? null;
+}

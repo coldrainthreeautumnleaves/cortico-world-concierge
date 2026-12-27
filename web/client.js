@@ -161,7 +161,7 @@ const ZH = {
   asrSave: '保存听声设置',
   asrSaved: '听声转写设置已保存。',
   liveTitle: '直播窗口评论（窗口抓取）',
-  liveDesc: '绑定直播软件窗口（抖音 / 抖音直播伴侣 / B站直播姬等）：用 Windows 窗口抓取只拍这个窗口的评论区做本地 OCR，窗口被遮挡也能读，不用保持前台。先刷新窗口并绑定，再预览整窗拖框选评论区（默认框住右侧互动栏），保存后约每 1.5 秒读一次；首帧只当历史，新评论连续两帧出现才算，由 Coo 自己挑着接话。最小化的窗口读不到。',
+  liveDesc: '打开「自动读取直播评论（傻瓜式）」时自动找直播窗口（抖音 / 直播伴侣 / 直播姬等）、自动绑定右侧评论区并做本地 OCR，窗口被遮挡也能读、不用保持前台；抖音重开自动重新绑定。手动选窗口、拖框选评论区、检查识别在「更多设置 → 手动选窗口 / 框选评论区」里。约每 1.5 秒读一次；首帧只当历史，新评论连续两帧出现才算，由 Coo 自己挑着接话。最小化的窗口读不到。',
   liveWindowLabel: '选择窗口',
   liveRefresh: '刷新窗口',
   liveBind: '绑定窗口',
@@ -175,7 +175,7 @@ const ZH = {
   liveCropTip: '在预览图上拖一个框，框住右侧评论区（不要框到观众榜、统计和底部输入框），再点「保存评论区」。',
   liveInspectTitle: '识别到的评论（不会发给 Coo）：',
   liveRawTitle: 'OCR 原文：',
-  liveIdle: '未运行',
+  liveIdle: '等待直播窗口（打开抖音 / 直播伴侣 / 直播姬后自动开始）',
   liveWatching: '正在读取评论',
   livePaused: '已暂停（等直播间/开关）',
   liveError: '读取失败',
@@ -183,6 +183,10 @@ const ZH = {
   liveCropSaved: '评论区已保存。',
   liveUnbound: '已解绑直播窗口。',
   liveLoading: '正在读取…',
+  liveAutoLabel: '自动读取直播评论（傻瓜式）',
+  liveAutoDesc: '打开后自动找直播窗口（抖音 / 直播伴侣 / 直播姬等）、自动绑定并用默认的右侧评论区读取；抖音重开或换窗口自动重新绑定，不用手动选窗口/框选。',
+  liveManualSummary: '手动选窗口 / 框选评论区 / 检查识别',
+  liveMoreSummary: '更多设置（回复权重 / 自己的昵称 / 弹幕记忆 / 手动选窗口与框选）',
   liveEnabledLabel: '开始采集（抓直播窗口评论区）',
   liveEnabledDesc: '关掉只暂停抓这个窗口，不删除绑定和评论区；整屏弹幕也不会接管这个窗口。',
   liveReplyLabel: '交给 Coo 回复（自己从新评论里挑着说）',
@@ -411,7 +415,7 @@ const EN = {
   asrSave: 'Save hearing settings',
   asrSaved: 'Hearing transcription settings saved.',
   liveTitle: 'Live window comments (window capture)',
-  liveDesc: 'Bind the live app window (Douyin, Douyin Live Companion, Bilibili Livehime, etc.): Windows window capture grabs only that window\'s comment column and runs local OCR, even when the window is covered — no need to keep it in front. Refresh and bind, then preview the window, drag a box over the comment column (defaults to the right-side interaction bar) and save; it is read about every 1.5 seconds. The first frame is history only; a new comment must appear in two consecutive frames, then Coo picks one or two to answer by itself. Minimized windows cannot be captured.',
+  liveDesc: 'With "Read live comments automatically (simple mode)" on, Concierge finds the live window (Douyin, Live Companion, Livehime, etc.) by itself, binds the right-side comment column and runs local OCR — even while the window is covered, no need to keep it in front; it rebinds automatically when Douyin restarts. Manual window picking, preview/drag to select comments area and recognition check are under "More settings → Manual window / select comments area". It is read about every 1.5 seconds; the first frame is history only, a new comment must appear in two consecutive frames, then Coo picks one or two to answer by itself. Minimized windows cannot be captured.',
   liveWindowLabel: 'Choose a window',
   liveRefresh: 'Refresh windows',
   liveBind: 'Bind window',
@@ -425,7 +429,7 @@ const EN = {
   liveCropTip: 'Drag a box on the preview over the right-side comment column (do not include the viewer ranks, stats or the bottom input), then click "Save comments area".',
   liveInspectTitle: 'Recognised comments (not sent to Coo):',
   liveRawTitle: 'OCR raw text:',
-  liveIdle: 'not running',
+  liveIdle: 'waiting for a live window (starts automatically when Douyin / Live Companion / Livehime is open)',
   liveWatching: 'reading comments',
   livePaused: 'paused (waiting for live room/switches)',
   liveError: 'read failed',
@@ -433,6 +437,10 @@ const EN = {
   liveCropSaved: 'Comments area saved.',
   liveUnbound: 'Live window unbound.',
   liveLoading: 'Reading…',
+  liveAutoLabel: 'Read live comments automatically (simple mode)',
+  liveAutoDesc: 'Finds the live window (Douyin, Live Companion, Livehime, etc.), binds it by itself and reads the default right-side comment column; it rebinds automatically when Douyin restarts or the window changes — no manual window picking or box dragging.',
+  liveManualSummary: 'Manual window / select comments area / check recognition',
+  liveMoreSummary: 'More settings (reply weights / own nicknames / comment memory / manual window & area)',
   liveEnabledLabel: 'Capture (read the live window comments)',
   liveEnabledDesc: 'Turning this off only pauses capture of this window; the bound window and comments area stay saved, and the screen danmaku watcher does not take over this window.',
   liveReplyLabel: 'Hand to Coo to reply (pick from fresh comments by itself)',
@@ -1887,6 +1895,7 @@ function mountMedia(ctx) {
   const liveSwitchList = node('div', 'concierge-switch-list concierge-live-switches');
   const liveSwitchBoxes = {};
   for (const item of [
+    { key: 'liveAuto', label: S.liveAutoLabel, desc: S.liveAutoDesc },
     { key: 'liveEnabled', label: S.liveEnabledLabel, desc: S.liveEnabledDesc },
     { key: 'liveReplyEnabled', label: S.liveReplyLabel, desc: S.liveReplyDesc },
   ]) {
@@ -1940,20 +1949,15 @@ function mountMedia(ctx) {
   const liveMemoryClearButton = ui.button(S.liveMemoryClear, { size: 'sm', onClick: () => void clearLiveMemory() });
   liveMemoryClearButton.classList.add('concierge-ghost');
   liveMemoryWrap.append(liveMemoryTitle, liveMemoryList, liveMemoryClearButton);
-  liveCard.append(
-    liveHead,
-    liveStatus,
-    liveSwitchList,
-    liveControls,
-    liveActions,
-    liveTip,
-    livePreviewWrap,
-    liveResult,
-    liveWeightsWrap,
-    liveNamesRow,
-    liveRowsWrap,
-    liveMemoryWrap,
-  );
+  const liveManualBody = node('div', 'concierge-live-manual-body');
+  liveManualBody.append(liveControls, liveActions, liveTip, livePreviewWrap, liveResult);
+  const liveManualDetails = node('details', 'concierge-live-manual');
+  liveManualDetails.append(node('summary', '', S.liveManualSummary), liveManualBody);
+  const liveMoreDetails = node('details', 'concierge-live-more');
+  const liveMoreBody = node('div', 'concierge-live-more-body');
+  liveMoreBody.append(liveWeightsWrap, liveNamesRow, liveMemoryWrap, liveManualDetails);
+  liveMoreDetails.append(node('summary', '', S.liveMoreSummary), liveMoreBody);
+  liveCard.append(liveHead, liveStatus, liveSwitchList, liveRowsWrap, liveMoreDetails);
   shell.append(hero, status, card, asrCard, liveCard);
   root.append(shell);
 
@@ -2084,6 +2088,7 @@ function mountMedia(ctx) {
     liveInspectButton.disabled = !win;
     liveUnbindButton.disabled = !win;
     drawLiveCropBox();
+    liveManualDetails.hidden = state.settings?.liveAuto !== false;
     renderLiveSwitches();
     syncLiveInputs();
     renderLiveRows();
@@ -2091,6 +2096,7 @@ function mountMedia(ctx) {
   }
 
   function renderLiveSwitches() {
+    liveSwitchBoxes.liveAuto.setChecked(state.settings?.liveAuto !== false);
     liveSwitchBoxes.liveEnabled.setChecked(state.settings?.liveEnabled !== false);
     liveSwitchBoxes.liveReplyEnabled.setChecked(state.settings?.liveReplyEnabled !== false);
   }

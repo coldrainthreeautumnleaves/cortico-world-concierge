@@ -27,6 +27,7 @@ import {
   formatLiveCommentLine,
   normalizeLiveWeights,
   parseLiveComments,
+  pickLiveWindowCandidate,
   weightOfLiveComment,
 } from '../src/live-comments.ts';
 import { LiveCommentMemory } from '../src/live-memory.ts';
@@ -1427,6 +1428,23 @@ describe('Concierge World', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('傻瓜式自动挑直播窗口：优先开播软件，其次抖音，再 B站/直播浏览器；忽略其它窗口和最小化', () => {
+    const win = (processName: string, title: string, minimized = false) => ({ processName, title, minimized });
+    expect(pickLiveWindowCandidate([win('explorer', 'Program Manager'), win('Coopanion', 'Cortico 桌宠')])).toBeNull();
+    expect(
+      pickLiveWindowCandidate([
+        win('chrome', '抖音直播 - 浏览'),
+        win('douyin', '抖音'),
+        win('直播伴侣', '抖音直播伴侣'),
+      ])?.processName,
+    ).toBe('直播伴侣');
+    expect(
+      pickLiveWindowCandidate([win('msedge', 'B站直播 - 哔哩哔哩'), win('douyin', '抖音')])?.processName,
+    ).toBe('douyin');
+    expect(pickLiveWindowCandidate([win('douyin', '抖音', true)])).toBeNull();
+    expect(pickLiveWindowCandidate([win('notepad', '无标题 - 记事本')])).toBeNull();
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
