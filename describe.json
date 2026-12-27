@@ -404,6 +404,30 @@
         "en": "Auto-picked danmaku/live comments: fresh candidates from the bound live window (or the foreground Douyin screen); delivered to Coo while watching together so it picks one or two to answer by itself."
       },
       "trigger": "flush"
+    },
+    {
+      "type": "concierge.media",
+      "description": {
+        "zh": "陪听陪看：换歌/换视频/换直播，或同一段视频/直播画面明显变化时，把标题、进度、歌词和当前画面截图递给 Coo。",
+        "en": "Watch/listen companion: when the song/video/live stream changes, or the picture of the current video changes noticeably, hands Coo the title, position, lyrics and a fresh screenshot."
+      },
+      "trigger": "flush"
+    },
+    {
+      "type": "concierge.heard",
+      "description": {
+        "zh": "陪听：系统环回收到的声音转成文字后递给 Coo，附当前媒体信息和最近的实时画面截图。",
+        "en": "Hearing: a phrase captured from system audio, transcribed and handed to Coo with the current media context and the latest real-time screen frame."
+      },
+      "trigger": "flush"
+    },
+    {
+      "type": "concierge.game",
+      "description": {
+        "zh": "游戏陪玩：前台全屏游戏时画面明显变化（或静帧兜底）时抓图递给 Coo。",
+        "en": "Game companion: when a fullscreen game is in the foreground, a fresh screenshot is handed to Coo on noticeable screen changes (or as a fallback glance)."
+      },
+      "trigger": "flush"
     }
   ],
   "prompts": [
