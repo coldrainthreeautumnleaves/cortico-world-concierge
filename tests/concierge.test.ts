@@ -1046,6 +1046,11 @@ describe('Concierge World', () => {
     expect(internals.settings.touchReply).toBe(true);
     expect(internals.envPromptVars()['touchReply']).toContain('desktop-pet.touch');
     expect(internals.envPromptVars()['touchReply']).toContain('pet_say');
+    expect(internals.envPromptVars()['touchReply']).toContain('傲娇');
+    expect(internals.envPromptVars()['touchReply']).toContain('摸头');
+    expect(internals.envPromptVars()['touchReply']).toContain('抱抱');
+    expect(internals.envPromptVars()['touchReply']).toContain('喂');
+    expect(internals.envPromptVars()['touchReply']).toContain('蹭蹭');
     await invoke(world, 'saveSettings', { touchReply: false });
     expect(internals.envPromptVars()['touchReply']).toBe('');
     await invoke(world, 'saveSettings', { touchReply: true });
