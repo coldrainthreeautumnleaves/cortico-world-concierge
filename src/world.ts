@@ -150,10 +150,8 @@ const DANMAKU_PENDING_MAX = 12;
 const DANMAKU_PUSH_MAX = 6;
 /** 弹幕要刚出现/还在屏幕上才接：最后一次在屏幕上看到超过 8 秒的旧候选直接丢掉，不事后补回。 */
 const DANMAKU_FRESH_MS = 8_000;
-/** 自动搭话最短间隔默认 0（不等待，有新的动静就马上递）；可在音视频面板调大当“安静模式”，所有自动陪聊共用。 */
+/** 每个自动陪聊功能各自的最短间隔默认 0（不等待，有新的动静就马上递）；可在音视频面板调大当“安静模式”。 */
 const DEFAULT_COMPANION_INTERVAL_SECONDS = 0;
-/** 听声优先：共用间隔到点后，先给听声这段转写/开口的抢先时间；陪看/游戏/自动弹幕的定时兜底再等这一小段。 */
-const AUDIO_PRIORITY_GRACE_MS = 5_000;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 const DANMAKU_MOTION_STEP = 15;
 const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
@@ -668,15 +666,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private voicePending: Array<{ text: string; voiceName: string; volume: number; speed: number }> = [];
   private voiceRunning: Promise<void> | null = null;
   private voiceStartedAt = 0;
-  /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
-  private lastCompanionAt = 0;
-  /** 这条自动事件是不是真的让 Coo 开口了（pet_say）；只 end_turn 的兜底看屏不占满自动搭话间隔。 */
-  private autoRemarkPending = false;
-  private autoRemarkSpoke = false;
-  private autoRemarkPushedAt = 0;
-  /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
-  private companionPreparing = false;
-  private lastCompanionKind: 'audio' | 'media' | 'game' | 'danmaku' | '' = '';
+  /** 每个自动陪聊功能各自上次开口的时间：听声 / 陪看(含实时画面) / 游戏 / 自动弹幕各管各的冷却，互不共用。 */
+  private lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number> = { audio: 0, media: 0, game: 0, danmaku: 0 };
+  /** 每个功能正在准备/推送中的标记（各自一把锁，互不阻塞）。 */
+  private preparingKinds = new Set<'audio' | 'media' | 'game' | 'danmaku'>();
+  /** 刚推送、等 Coo 这一轮 pet_say / end_turn 判定的自动事件，按功能记录，可多个并行。 */
+  private pendingAutoRemarks = new Map<'audio' | 'media' | 'game' | 'danmaku', { pushedAt: number; spoke: boolean }>();
   private gameActiveSeenAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
@@ -1651,8 +1646,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const hasFresh = this.pendingDanmaku.some((item) => now - item.lastSeen <= DANMAKU_FRESH_MS);
       if (!hasFresh) return DANMAKU_POLL_INTERVAL_MS;
       if (this.isConversationBusy()) return 2_000;
-      if (this.companionPreparing) return 1_500;
-      const remaining = this.nonAudioHoldRemainingMs(now);
+      if (this.preparingKinds.has('danmaku')) return 1_500;
+      const remaining = this.holdRemainingMs('danmaku', now);
       if (remaining > 0) return Math.max(1_000, remaining + 250);
       return 1_500;
     }
@@ -1706,11 +1701,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   /**
-   * 自动搭话间隔只算真的开口：自动事件递出去后，Coo 调了 pet_say/pet_ask 才把间隔从说话时算起；
-   * 只 end_turn 沉默的兜底看屏不占满整个间隔，只留最小防抖（否则会挡住听声/自动弹幕/换歌）。
+   * 每个功能各自算“真的开口”：自动事件递出去后，Coo 调了 pet_say/pet_ask 才把该功能的冷却从说话时算起；
+   * 只 end_turn 沉默的兜底看屏不占该功能的间隔。多个功能同时递事件时各自独立结算，互不影响。
    */
   private trackAutoRemarkFromTap(event: unknown): void {
-    if (!this.autoRemarkPending) return;
+    if (this.pendingAutoRemarks.size === 0) return;
     const streamEvent = event as {
       type?: string;
       item?: { type?: string; name?: string };
@@ -1718,22 +1713,23 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (streamEvent.type !== 'response.output_item.done') return;
     const item = streamEvent.item;
     if (!item || item.type !== 'function_call') return;
-    if (Date.now() - this.autoRemarkPushedAt > 45_000) {
-      this.autoRemarkPending = false;
-      return;
+    const now = Date.now();
+    for (const [kind, pending] of [...this.pendingAutoRemarks]) {
+      if (now - pending.pushedAt > 45_000) this.pendingAutoRemarks.delete(kind);
     }
+    if (this.pendingAutoRemarks.size === 0) return;
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
-      this.autoRemarkSpoke = true;
-      this.lastCompanionAt = Date.now();
+      for (const [kind, pending] of this.pendingAutoRemarks) {
+        pending.spoke = true;
+        this.lastRemarkAt[kind] = now;
+      }
       return;
     }
     if (item.name !== 'end_turn') return;
-    if (!this.autoRemarkSpoke) {
-      // 没开口 = 不算一次自动搭话：冷却和听声优先窗口都不占用，后面的听声/弹幕/新内容不用等。
-      const grace = this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
-      this.lastCompanionAt = Date.now() - (this.companionIntervalMs() + grace);
+    for (const [kind, pending] of [...this.pendingAutoRemarks]) {
+      if (!pending.spoke) this.lastRemarkAt[kind] = 0;
+      this.pendingAutoRemarks.delete(kind);
     }
-    this.autoRemarkPending = false;
   }
 
   private isSelfSpeechFragment(key: string): boolean {
@@ -1908,8 +1904,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (this.pendingDanmaku.length === 0) return;
     if (
       this.isConversationBusy() ||
-      this.companionPreparing ||
-      this.nonAudioHoldRemainingMs() > 0 ||
+      this.preparingKinds.has('danmaku') ||
+      this.holdRemainingMs('danmaku') > 0 ||
       !this.host ||
       !this.settings.mediaCompanion
     ) {
@@ -1933,7 +1929,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       Date.now() - this.recentVisionFrame.at < 30_000
         ? this.recentVisionFrame
         : null;
-    this.companionPreparing = true;
+    this.setCompanionPreparing('danmaku', true);
     try {
       await this.host.pushEvent(
         {
@@ -1991,8 +1987,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         },
     { trigger: 'flush' },
   );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'danmaku';
+  this.markCompanionEventPushed('danmaku');
   if (visionFrame) this.lastVisionSeqForDanmaku = visionFrame.seq;
   if (windowMode) {
         const now = Date.now();
@@ -2008,7 +2003,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.liveReplyTargets = this.liveReplyTargets.filter((entry) => now - entry.at < 120_000).slice(-12);
       }
     } finally {
-      this.companionPreparing = false;
+      this.setCompanionPreparing('danmaku', false);
     }
   }
 
@@ -2479,9 +2474,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       if (!isNew && !visualChanged) return;
       if (this.isConversationBusy()) return;
-      if (this.companionCooldownActive()) return;
-      if (this.nonAudioHoldRemainingMs() > 0) return;
-      this.companionPreparing = true;
+      if (this.companionCooldownActive('media')) return;
+      if (this.holdRemainingMs('media') > 0) return;
+      this.setCompanionPreparing('media', true);
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let recognizedSong: RecognizedSong | null = null;
@@ -2657,8 +2652,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
     { trigger: 'flush' },
   );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'media';
+  this.markCompanionEventPushed('media');
   const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
         const switchedFromPrevious =
           this.recentMediaTitle !== '' && this.recentMediaTitle !== mediaLabel;
@@ -2688,7 +2682,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastMediaCommentAt = 0;
       }
     } finally {
-      if (claimed) this.companionPreparing = false;
+      if (claimed) this.setCompanionPreparing('media', false);
       this.mediaPolling = false;
       if (this.host && this.settings.mediaEnabled && this.settings.mediaCompanion && !this.isConversationBusy()) {
         this.scheduleMediaCompanion();
@@ -2743,9 +2737,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const fallbackDue = now - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
     if (!change.changed && !fallbackDue) return;
     if (now - this.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
-    if (this.isConversationBusy() || this.companionPreparing) return;
-    if (this.companionCooldownActive() || this.nonAudioHoldRemainingMs() > 0) return;
-    this.companionPreparing = true;
+    if (this.isConversationBusy() || this.preparingKinds.has('media')) return;
+    if (this.companionCooldownActive('media') || this.holdRemainingMs('media') > 0) return;
+    this.setCompanionPreparing('media', true);
     try {
       let frame: ScreenFrame;
       try {
@@ -2788,8 +2782,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         },
         { trigger: 'flush' },
       );
-      this.markCompanionEventPushed();
-      this.lastCompanionKind = 'media';
+      this.markCompanionEventPushed('media');
       this.lastMediaFallbackSample = sample;
       this.lastMediaScreenshotAt = Date.now();
       // 前台是视频/直播类应用且没有媒体会话时按视频处理：让屏幕弹幕恢复工作、直播窗口评论暂停，避免把视频右侧画面误读成直播评论。
@@ -2797,7 +2790,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.recentMediaTitle = appLabel;
       this.recentMediaAt = Date.now();
     } finally {
-      this.companionPreparing = false;
+      this.setCompanionPreparing('media', false);
     }
   }
 
@@ -2882,9 +2875,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!changed && !fallbackDue) return;
       if (now - this.lastGameScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
       if (this.isConversationBusy()) return;
-      if (this.companionPreparing) return;
-      if (this.nonAudioHoldRemainingMs() > 0) return;
-      this.companionPreparing = true;
+      if (this.preparingKinds.has('game')) return;
+      if (this.holdRemainingMs('game') > 0) return;
+      this.setCompanionPreparing('game', true);
       claimed = true;
       // 无论这次截图/递话成不成功都记下触发时间，避免失败时每个采样周期都重试；画面基准只在成功递出后更新。
       this.lastGameScreenshotAt = now;
@@ -2931,8 +2924,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
           { trigger: 'flush' },
         );
-        this.markCompanionEventPushed();
-        this.lastCompanionKind = 'game';
+        this.markCompanionEventPushed('game');
         this.lastGameKey = gameKey;
         this.lastGameCommentAt = Date.now();
         this.lastGameSample = sample;
@@ -2941,7 +2933,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastGameCommentAt = 0;
       }
     } finally {
-      if (claimed) this.companionPreparing = false;
+      if (claimed) this.setCompanionPreparing('game', false);
       this.gamePolling = false;
       if (this.host && this.settings.gameCompanion && !this.isConversationBusy()) {
         const fast = activeGame && this.settings.companionScreen;
@@ -3032,7 +3024,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
-  /** 自动搭话最短间隔（毫秒）：所有自动陪聊共用，默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
+  /** 每个自动陪聊功能各自的最短间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
   private companionIntervalMs(): number {
     const value = this.settings.companionIntervalSeconds;
     const seconds = Number.isFinite(value)
@@ -3064,40 +3056,25 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return '回复语言：请用简短、自然的中文接话（即使内容或原句是英文，也用中文回应，可顺口引用一两个英文词或原句片段；不要整句用英文回答）。';
   }
 
-  /** 自动事件刚递给 Coo：先按间隔挡住并发的自动搭话；这一轮是否真的开口由 tap 里的 pet_say / end_turn 判定。 */
-  private markCompanionEventPushed(): void {
+  /** 某个功能的自动事件刚递给 Coo：记下这个功能自己的冷却，并等这一轮 pet_say / end_turn 判定是否真的开口。 */
+  private markCompanionEventPushed(kind: 'audio' | 'media' | 'game' | 'danmaku'): void {
     const now = Date.now();
-    this.lastCompanionAt = now;
-    this.autoRemarkPending = true;
-    this.autoRemarkSpoke = false;
-    this.autoRemarkPushedAt = now;
+    this.lastRemarkAt[kind] = now;
+    this.pendingAutoRemarks.set(kind, { pushedAt: now, spoke: false });
   }
 
-  /**
-   * 听声 / 非听声轮流让路：共用间隔到点后，上一轮开口的一方多等 AUDIO_PRIORITY_GRACE_MS，
-   * 另一方先开口。否则声音连续时听声每 20 秒就能开口一次，陪看/游戏/弹幕/实时画面永远抢不到。
-   */
-  private audioPriorityGraceMs(): number {
-    return this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
+  /** 某个功能还要等多久才能再次自动开口（每个功能独立冷却，默认 0 = 不等待）。 */
+  private holdRemainingMs(kind: 'audio' | 'media' | 'game' | 'danmaku', now = Date.now()): number {
+    return this.companionIntervalMs() - (now - this.lastRemarkAt[kind]);
   }
 
-  /** 非听声（陪看 / 游戏 / 自动弹幕 / 实时画面）还要等多久才能开口。 */
-  private nonAudioHoldRemainingMs(now = Date.now()): number {
-    const grace = this.audioPriorityGraceMs();
-    // 上一轮是听声 → 非听声不再额外等；上一轮不是听声 → 非听声多等 5 秒，让听声先。
-    const hold = this.lastCompanionKind === 'audio' ? 0 : grace;
-    return this.companionIntervalMs() + hold - (now - this.lastCompanionAt);
+  private companionCooldownActive(kind: 'audio' | 'media' | 'game' | 'danmaku'): boolean {
+    return this.preparingKinds.has(kind) || Date.now() - this.lastRemarkAt[kind] < this.companionIntervalMs();
   }
 
-  /** 听声还要等多久才能开口：上一轮不是听声时只等共用间隔；上一轮是听声时多让 5 秒给非听声功能。 */
-  private audioHoldRemainingMs(now = Date.now()): number {
-    const grace = this.audioPriorityGraceMs();
-    const hold = this.lastCompanionKind === 'audio' ? grace : 0;
-    return this.companionIntervalMs() + hold - (now - this.lastCompanionAt);
-  }
-
-  private companionCooldownActive(): boolean {
-    return this.companionPreparing || Date.now() - this.lastCompanionAt < this.companionIntervalMs();
+  private setCompanionPreparing(kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {
+    if (value) this.preparingKinds.add(kind);
+    else this.preparingKinds.delete(kind);
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string; language?: string } | null {
@@ -3143,7 +3120,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.clearAudioPreroll();
           return;
         }
-    if (this.audioHoldRemainingMs() > 0) {
+    if (this.holdRemainingMs('audio') > 0) {
           // 冷却中不转写，但保留最近一小段连续声音作为前导，避免冷却一结束就从半句中间开始听。
           this.audioChunks = [];
           this.audioBytes = 0;
@@ -3236,7 +3213,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async flushAudioChunks(): Promise<void> {
     if (this.audioTask) return;
     // 冷却期间不转写；缓冲区已在采集回调里直接丢弃，避免把旧声音当成刚说的。
-    if (this.audioHoldRemainingMs() > 0) return;
+    if (this.holdRemainingMs('audio') > 0) return;
     const config = this.audioTranscribeConfig();
     const chunks = this.audioChunks;
         this.audioChunks = [];
@@ -3245,7 +3222,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.clearAudioPreroll();
     if (!config || chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     const wav = pcmToWav16kMono(chunks);
-    this.companionPreparing = true;
+    this.setCompanionPreparing('audio', true);
     this.audioTask = (async () => {
       try {
     let transcript = '';
@@ -3349,8 +3326,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           },
     { trigger: 'flush' },
   );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'audio';
+  this.markCompanionEventPushed('audio');
   if (visionFrame) this.lastVisionSeqForHeard = visionFrame.seq;
   } catch (error) {
         this.audioCaptureError = error instanceof Error ? error.message : String(error);
@@ -3360,7 +3336,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // Logging is best-effort.
         }
       } finally {
-        this.companionPreparing = false;
+        this.setCompanionPreparing('audio', false);
         this.audioTask = null;
       }
     })();
@@ -4887,9 +4863,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (!row) throw new Error('这条评论已经过期，请刷新后再选。');
         if (!this.host || !this.settings.liveWindow) throw new Error('先绑定直播窗口。');
         if (!this.settings.liveEnabled) throw new Error('直播评论采集已暂停，先开始采集。');
-        if (this.isConversationBusy() || this.companionPreparing) throw new Error('Coo 正忙，等这一轮结束再交给它。');
+        if (this.isConversationBusy() || this.preparingKinds.has('danmaku')) throw new Error('Coo 正忙，等这一轮结束再交给它。');
         const now = Date.now();
-        this.companionPreparing = true;
+        this.setCompanionPreparing('danmaku', true);
         try {
           await this.host.pushEvent(
             {
@@ -4914,12 +4890,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             { trigger: 'flush' },
           );
   row.delivered = true;
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'danmaku';
+  this.markCompanionEventPushed('danmaku');
           this.liveReplyTargets.push({ id: row.id, sender: row.sender, text: row.text, at: now });
           this.liveReplyTargets = this.liveReplyTargets.filter((entry) => now - entry.at < 120_000).slice(-12);
         } finally {
-          this.companionPreparing = false;
+          this.setCompanionPreparing('danmaku', false);
         }
         return this.panelStateAndBroadcast();
       }

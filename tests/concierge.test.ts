@@ -851,38 +851,44 @@ describe('Concierge World', () => {
     expect(result).toMatchObject({ title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' });
   });
 
-  it('自动搭话最短间隔：默认 0 = 不等待；可在设置里调大（0–600 秒）当安静模式', () => {
+  it('自动搭话最短间隔：默认 0 = 不等待；每个功能各自按间隔冷却（0–600 秒），互不共用', () => {
     const world = makeWorld();
     const internals = world as unknown as {
       settings: { companionIntervalSeconds: number };
-      lastCompanionAt: number;
-      companionPreparing: boolean;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      preparingKinds: Set<'audio' | 'media' | 'game' | 'danmaku'>;
       companionIntervalMs: () => number;
-      companionCooldownActive: () => boolean;
+      companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
     };
     expect(internals.settings.companionIntervalSeconds).toBe(0);
     expect(internals.companionIntervalMs()).toBe(0);
-    internals.lastCompanionAt = Date.now();
-    expect(internals.companionCooldownActive()).toBe(false);
-    // 调成 45 秒后按 45 秒生效（陪看/听声/自动弹幕/游戏都走这一个间隔）。
+    internals.lastRemarkAt.audio = Date.now();
+    expect(internals.companionCooldownActive('audio')).toBe(false);
+    // 调成 45 秒后，每个功能各自按 45 秒冷却；media 冷却不影响其他功能。
     internals.settings.companionIntervalSeconds = 45;
     expect(internals.companionIntervalMs()).toBe(45_000);
-    internals.lastCompanionAt = Date.now();
-    expect(internals.companionCooldownActive()).toBe(true);
-    internals.lastCompanionAt = Date.now() - 44_000;
-    expect(internals.companionCooldownActive()).toBe(true);
-    internals.lastCompanionAt = Date.now() - 46_000;
-    expect(internals.companionCooldownActive()).toBe(false);
-    internals.companionPreparing = true;
-    expect(internals.companionCooldownActive()).toBe(true);
-    internals.companionPreparing = false;
-    // 改成 30 秒后按 30 秒生效（陪看/听声/自动弹幕/游戏都走这一个间隔）。
+    internals.lastRemarkAt.audio = 0;
+    internals.lastRemarkAt.media = Date.now();
+    expect(internals.companionCooldownActive('media')).toBe(true);
+    expect(internals.companionCooldownActive('audio')).toBe(false);
+    expect(internals.companionCooldownActive('game')).toBe(false);
+    expect(internals.companionCooldownActive('danmaku')).toBe(false);
+    internals.lastRemarkAt.media = Date.now() - 44_000;
+    expect(internals.companionCooldownActive('media')).toBe(true);
+    internals.lastRemarkAt.media = Date.now() - 46_000;
+    expect(internals.companionCooldownActive('media')).toBe(false);
+    // 某个功能在准备中（如陪看在转写/截图）只锁它自己，不阻塞其他功能。
+    internals.preparingKinds.add('game');
+    expect(internals.companionCooldownActive('game')).toBe(true);
+    expect(internals.companionCooldownActive('media')).toBe(false);
+    internals.preparingKinds.delete('game');
+    // 改成 30 秒后按 30 秒生效。
     internals.settings.companionIntervalSeconds = 30;
     expect(internals.companionIntervalMs()).toBe(30_000);
-    internals.lastCompanionAt = Date.now() - 31_000;
-    expect(internals.companionCooldownActive()).toBe(false);
-    internals.lastCompanionAt = Date.now() - 29_000;
-    expect(internals.companionCooldownActive()).toBe(true);
+    internals.lastRemarkAt.danmaku = Date.now() - 31_000;
+    expect(internals.companionCooldownActive('danmaku')).toBe(false);
+    internals.lastRemarkAt.danmaku = Date.now() - 29_000;
+    expect(internals.companionCooldownActive('danmaku')).toBe(true);
     // 超出 0–600 秒会被夹住。
     internals.settings.companionIntervalSeconds = -5;
     expect(internals.companionIntervalMs()).toBe(0);
@@ -890,98 +896,80 @@ describe('Concierge World', () => {
     expect(internals.companionIntervalMs()).toBe(600_000);
   });
 
-  it('自动搭话间隔只算真的开口：只 end_turn 的兜底看屏完全不占间隔，开口后从说话时算满间隔', async () => {
+  it('自动搭话间隔只算真的开口：只 end_turn 不占该功能的间隔，开口后从说话时算满间隔（各功能独立）', async () => {
     const world = makeWorld();
     await world.start(new FakeHost());
     const tap = world.outputTap();
     expect(tap).toBeTruthy();
     const internals = world as unknown as {
       settings: { companionIntervalSeconds: number };
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       companionIntervalMs: () => number;
-      companionCooldownActive: () => boolean;
-      markCompanionEventPushed: () => void;
+      companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
+      markCompanionEventPushed: (kind: 'audio' | 'media' | 'game' | 'danmaku') => void;
     };
     internals.settings.companionIntervalSeconds = 45;
-    const remaining = () => internals.companionIntervalMs() - (Date.now() - internals.lastCompanionAt);
-    // 兜底看屏递出去、Coo 只调用 end_turn 没开口：不算一次自动搭话，冷却和听声优先窗口都不占用。
-    internals.markCompanionEventPushed();
-    expect(remaining()).toBeGreaterThan(44_000);
+    const remaining = (kind: 'audio' | 'media' | 'game' | 'danmaku') =>
+      internals.companionIntervalMs() - (Date.now() - internals.lastRemarkAt[kind]);
+    // 游戏事件递出去、Coo 只调用 end_turn 没开口：不算一次自动搭话，不占游戏的间隔。
+    internals.markCompanionEventPushed('game');
+    expect(remaining('game')).toBeGreaterThan(44_000);
     tap?.onEvent({
       type: 'response.output_item.done',
       item: { type: 'function_call', name: 'end_turn', arguments: '{}' },
     } as never);
-    expect(remaining()).toBeLessThanOrEqual(0);
-    expect(internals.companionCooldownActive()).toBe(false);
-    // 真的开口了（pet_say）：间隔从说话时重新算满；同轮再 end_turn 也不会清掉它。
-    internals.markCompanionEventPushed();
+    expect(remaining('game')).toBeLessThanOrEqual(0);
+    expect(internals.companionCooldownActive('game')).toBe(false);
+    // 真的开口了（pet_say）：从说话时重新算满；同轮再 end_turn 也不会清掉它。
+    internals.markCompanionEventPushed('game');
     tap?.onEvent({
       type: 'response.output_item.done',
       item: { type: 'function_call', name: 'pet_say', arguments: JSON.stringify({ script: '这段好看' }) },
     } as never);
-    expect(remaining()).toBeGreaterThan(44_000);
+    expect(remaining('game')).toBeGreaterThan(44_000);
     tap?.onEvent({
       type: 'response.output_item.done',
       item: { type: 'function_call', name: 'end_turn', arguments: '{}' },
     } as never);
-    expect(remaining()).toBeGreaterThan(44_000);
-    expect(internals.companionCooldownActive()).toBe(true);
+    expect(remaining('game')).toBeGreaterThan(44_000);
+    expect(internals.companionCooldownActive('game')).toBe(true);
     await world.stop();
   });
 
-  it('听声优先：听声开着时，陪看/游戏/自动弹幕的定时兜底要让过约 5 秒给听声先转写开口', () => {
+  it('每个功能各自独立执行：不共用间隔和锁，听声/陪看/游戏/弹幕互不阻塞', () => {
     const world = makeWorld();
     const internals = world as unknown as {
       settings: { audioListening: boolean; companionIntervalSeconds: number };
       audioCapture: unknown;
-      lastCompanionAt: number;
-      nonAudioHoldRemainingMs: (now?: number) => number;
-      companionIntervalMs: () => number;
-    };
-    internals.settings.companionIntervalSeconds = 45;
-    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
-    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(0);
-    internals.settings.audioListening = true;
-    internals.audioCapture = {};
-    const remaining = internals.nonAudioHoldRemainingMs();
-    expect(remaining).toBeGreaterThan(4_000);
-    expect(remaining).toBeLessThanOrEqual(5_000);
-    // 听声真的开口后（lastCompanionAt 刷新），非听声兜底重新等满间隔 + 听声优先窗口。
-    internals.lastCompanionAt = Date.now();
-    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(49_000);
-  });
-
-  it('听声与非听声轮流让路：上一轮是听声时非听声先开口，上一轮是非听声时听声先开口', () => {
-    const world = makeWorld();
-    const internals = world as unknown as {
-      settings: { audioListening: boolean; companionIntervalSeconds: number };
-      audioCapture: unknown;
-      lastCompanionAt: number;
-      lastCompanionKind: 'audio' | 'media' | 'game' | 'danmaku' | '';
-      nonAudioHoldRemainingMs: (now?: number) => number;
-      audioHoldRemainingMs: (now?: number) => number;
-      companionIntervalMs: () => number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      preparingKinds: Set<'audio' | 'media' | 'game' | 'danmaku'>;
+      holdRemainingMs: (kind: 'audio' | 'media' | 'game' | 'danmaku', now?: number) => number;
+      companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
     };
     internals.settings.audioListening = true;
     internals.audioCapture = {};
     internals.settings.companionIntervalSeconds = 20;
-    // 刚过共用间隔：上一轮是听声 → 非听声可以开口，听声再多让 5 秒
-    internals.lastCompanionKind = 'audio';
-    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
-    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(0);
-    expect(internals.audioHoldRemainingMs()).toBeGreaterThan(4_000);
-    expect(internals.audioHoldRemainingMs()).toBeLessThanOrEqual(5_000);
-    // 上一轮是非听声 → 听声可以开口，非听声多让 5 秒
-    internals.lastCompanionKind = 'media';
-    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
-    expect(internals.audioHoldRemainingMs()).toBeLessThanOrEqual(0);
-    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(4_000);
-    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(5_000);
-    // 还没到共用间隔时两边都等
-    internals.lastCompanionKind = 'audio';
-    internals.lastCompanionAt = Date.now();
-    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(19_000);
-    expect(internals.audioHoldRemainingMs()).toBeGreaterThan(24_000);
+    // 听声刚开口：听声自己在冷却，但陪看/游戏/弹幕完全不受影响。
+    internals.lastRemarkAt.audio = Date.now();
+    expect(internals.holdRemainingMs('audio')).toBeGreaterThan(19_000);
+    expect(internals.companionCooldownActive('audio')).toBe(true);
+    expect(internals.holdRemainingMs('media')).toBeLessThanOrEqual(0);
+    expect(internals.holdRemainingMs('game')).toBeLessThanOrEqual(0);
+    expect(internals.holdRemainingMs('danmaku')).toBeLessThanOrEqual(0);
+    expect(internals.companionCooldownActive('media')).toBe(false);
+    // 陪看在准备中：只锁陪看自己，不阻塞听声/游戏/弹幕。
+    internals.preparingKinds.add('media');
+    expect(internals.companionCooldownActive('media')).toBe(true);
+    internals.lastRemarkAt.audio = Date.now() - 21_000;
+    expect(internals.companionCooldownActive('audio')).toBe(false);
+    expect(internals.companionCooldownActive('game')).toBe(false);
+    expect(internals.companionCooldownActive('danmaku')).toBe(false);
+    internals.preparingKinds.delete('media');
+    // 游戏刚开口也不影响听声和其他功能。
+    internals.lastRemarkAt.game = Date.now();
+    expect(internals.companionCooldownActive('game')).toBe(true);
+    expect(internals.companionCooldownActive('audio')).toBe(false);
+    expect(internals.companionCooldownActive('media')).toBe(false);
   });
 
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
@@ -1218,7 +1206,7 @@ describe('Concierge World', () => {
       ocrScreenFrame: () => Promise<string>;
       recognizeSongFromAudio: () => Promise<null>;
       pollMediaCompanion: () => Promise<void>;
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       lastMediaScreenshotAt: number;
       lastMediaCommentAt: number;
     };
@@ -1241,7 +1229,7 @@ describe('Concierge World', () => {
 
     // Same title/artist/album/app, but the clip restarted (progress jumped back): new content.
     // 视频/直播要有画面截图才递事件；距上次兜底看屏不到 1 分钟就先不看，由听声陪着。
-    internals.lastCompanionAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     current = { ...current, positionSeconds: 0.3 };
     await internals.pollMediaCompanion();
     expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(1);
@@ -1253,7 +1241,7 @@ describe('Concierge World', () => {
 
     // Same video 30 s later but the 1-minute fallback screenshot throttle has not elapsed: do NOT claim
     // a turn, and do NOT reset lastMediaCommentAt (otherwise the screenshot due time keeps slipping).
-    internals.lastCompanionAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     internals.lastMediaCommentAt = Date.now() - 31_000;
     internals.lastMediaScreenshotAt = Date.now();
     const commentAtBefore = internals.lastMediaCommentAt;
@@ -1584,11 +1572,11 @@ describe('Concierge World', () => {
     const internals = world as unknown as {
       settings: { companionIntervalSeconds: number };
       pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }>;
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       danmakuNextDelayMs: () => number;
     };
     internals.settings.companionIntervalSeconds = 45;
-    internals.lastCompanionAt = Date.now() - 2_000;
+    internals.lastRemarkAt.danmaku = Date.now() - 2_000;
     internals.pendingDanmaku = [{ text: '主播好厉害', zone: '上部', lastSeen: Date.now() }];
     const wait = internals.danmakuNextDelayMs();
     expect(wait).toBeGreaterThanOrEqual(42_000);
@@ -1820,7 +1808,7 @@ describe('Concierge World', () => {
         }>;
       };
       lastGameScreenshotAt: number;
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       pollGameCompanion(): Promise<void>;
       clearGameTimer(): void;
     };
@@ -1829,7 +1817,7 @@ describe('Concierge World', () => {
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
     internals.settings.companionIntervalSeconds = 0;
-    internals.lastCompanionAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     let gray = Array(32 * 18).fill(80);
     let captures = 0;
     internals.desktop = {
@@ -1923,7 +1911,7 @@ describe('Concierge World', () => {
       lastRecognizedSong: unknown;
       lastMediaVisionSampleAt: number;
       lastMediaScreenshotAt: number;
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       ocrScreenFrame(frame: unknown, maxLines: number): Promise<string>;
       pollMediaCompanion(): Promise<void>;
       clearMediaTimer(): void;
@@ -1937,7 +1925,7 @@ describe('Concierge World', () => {
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
     internals.settings.companionIntervalSeconds = 0;
-    internals.lastCompanionAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     const nowPlaying = {
       title: '测试视频',
       artist: '',
@@ -1988,7 +1976,7 @@ describe('Concierge World', () => {
       gray = Array(32 * 18).fill(150);
       internals.lastMediaVisionSampleAt = Date.now() - 2_000;
       internals.lastMediaScreenshotAt = Date.now() - 20_000;
-      internals.lastCompanionAt = 0;
+      Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
       await internals.pollMediaCompanion();
       internals.clearMediaTimer();
       expect(mediaEvents()).toHaveLength(2);
@@ -2047,7 +2035,7 @@ describe('Concierge World', () => {
       readCurrentMediaForCompanion(): Promise<null>;
       lastMediaScreenshotAt: number;
       lastMediaFallbackSampleAt: number;
-      lastCompanionAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       recentMediaKind: string;
       pollMediaCompanion(): Promise<void>;
       clearMediaTimer(): void;
@@ -2058,7 +2046,7 @@ describe('Concierge World', () => {
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
     internals.settings.companionIntervalSeconds = 0;
-    internals.lastCompanionAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     internals.lastMediaScreenshotAt = 0;
     internals.readCurrentMediaForCompanion = async () => null;
     let gray = Array(32 * 18).fill(40);
@@ -2114,7 +2102,7 @@ describe('Concierge World', () => {
       gray = Array(32 * 18).fill(170);
       internals.lastMediaScreenshotAt = Date.now() - 20_000;
       internals.lastMediaFallbackSampleAt = 0;
-      internals.lastCompanionAt = 0;
+      Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
       await internals.pollMediaCompanion();
       internals.clearMediaTimer();
       expect(mediaEvents()).toHaveLength(2);
