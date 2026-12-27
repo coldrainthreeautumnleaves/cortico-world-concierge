@@ -2,7 +2,7 @@
   "name": "cortico-world-concierge",
   "version": "0.18.1",
   "type": "module",
-  "description": "Concierge: a growing toolbox for the Coopanion desktop pet. First module: local memory and knowledge base — one shared memory, one knowledge base, keyword search, stored only on this computer.",
+  "description": "Concierge: a growing toolbox for the Coopanion desktop pet — local memory & knowledge base, sound-first listen/watch companionship with song recognition and lyrics, live & Bilibili video danmaku, game companionship, and bubble TTS. Data stays on this computer.",
   "license": "MIT",
   "author": "coldrainthreeautumnleaves",
   "keywords": [
@@ -40,7 +40,7 @@
     "locales": {
       "zh": {
         "displayName": "聚合管理",
-        "description": "Concierge：给 Coopanion 桌宠的聚合工具箱。第一版是本地记忆与知识库：一份全局记忆、一个知识库、关键词检索，数据只存本机。"
+        "description": "Concierge：给 Coopanion 桌宠的聚合工具箱——本地记忆与知识库、以听声为主的陪听陪看（识曲/歌词）、直播与B站视频自动弹幕、游戏陪伴、气泡朗读；数据只存本机。"
       }
     }
   },
