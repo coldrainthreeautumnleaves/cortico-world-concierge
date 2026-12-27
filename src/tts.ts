@@ -1,8 +1,10 @@
 /** 气泡朗读：优先用 Edge 神经语音（流式、可被新气泡打断），失败时快速回退 Windows 本机中文语音。 */
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { unlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -93,7 +95,8 @@ async function speakWithEdge(
   const options = {
     voice,
     lang: 'zh-CN',
-    outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+    // 48kbps 的 mp3 在 24kHz 下容易发碎/发闷：用 96kbps，音质更稳。
+    outputFormat: 'audio-24khz-96kbitrate-mono-mp3',
     // Edge 偶尔连接超时/429：5 秒还没开始出声就重试，别让用户等满 20 秒。
     timeout: 5_000,
     rate: edgeRate(speed),
@@ -116,25 +119,11 @@ async function speakWithEdge(
     let iterator: AsyncGenerator<Buffer | unknown> | null = null;
     let unregister: (() => void) | null = null;
     let cancelled = false;
+    let tempFile: string | null = null;
     try {
       const tts = new EdgeTTS(options);
       if (typeof tts.streamAudio !== 'function') return 'failed';
       iterator = tts.streamAudio(text);
-      ffplay = spawn(
-        resolveFfplay(),
-        ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(clampVolume(volume)), '-f', 'mp3', '-i', 'pipe:0'],
-        { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
-      );
-      const stdin = ffplay.stdin;
-      if (!stdin) {
-        ffplay.kill();
-        return 'failed';
-      }
-      stdin.on('error', () => {});
-      const closed = new Promise<number | null>((resolve) => {
-        ffplay!.once('close', (code) => resolve(code));
-        ffplay!.once('error', () => resolve(-1));
-      });
       const cancel = () => {
         cancelled = true;
         try {
@@ -149,7 +138,8 @@ async function speakWithEdge(
         }
       };
       unregister = registerCancel(cancel);
-      let gotAudio = false;
+      // 先把整句音频收完再交给 ffplay：边收边写管道时，网络一卡 ffplay 就断粮，听起来是一段段的碎音。
+      const chunks: Buffer[] = [];
       while (true) {
         const next = await iterator.next();
         if (next.done) break;
@@ -157,25 +147,25 @@ async function speakWithEdge(
           cancel();
           break;
         }
-        if (!Buffer.isBuffer(next.value)) continue;
-        gotAudio = true;
-        if (!stdin.write(next.value)) {
-          try {
-            await once(stdin, 'drain');
-          } catch {
-            cancel();
-            break;
-          }
-        }
+        if (Buffer.isBuffer(next.value)) chunks.push(next.value);
       }
-      try {
-        stdin.end();
-      } catch {
-        // Already closed.
-      }
+      if (cancelled || token !== speechToken) return 'cancelled';
+      if (chunks.length === 0) continue;
+      tempFile = join(tmpdir(), `concierge-tts-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp3`);
+      await writeFile(tempFile, Buffer.concat(chunks));
+      if (cancelled || token !== speechToken) return 'cancelled';
+      ffplay = spawn(
+        resolveFfplay(),
+        ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(clampVolume(volume)), '-i', tempFile],
+        { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] },
+      );
+      const closed = new Promise<number | null>((resolve) => {
+        ffplay!.once('close', (code) => resolve(code));
+        ffplay!.once('error', () => resolve(-1));
+      });
       const code = await closed;
       if (cancelled || token !== speechToken) return 'cancelled';
-      if (gotAudio && code === 0) return 'ok';
+      if (code === 0) return 'ok';
     } catch {
       if (cancelled || token !== speechToken) return 'cancelled';
       try {
@@ -185,6 +175,13 @@ async function speakWithEdge(
       }
     } finally {
       unregister?.();
+      if (tempFile) {
+        try {
+          await unlink(tempFile);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
     }
   }
   return token !== speechToken ? 'cancelled' : 'failed';
