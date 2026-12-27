@@ -2272,3 +2272,21 @@ body:has(.concierge-panel) .pagetab.active {
 .concierge-panel .concierge-advanced[open] > summary::after {
   content: '−';
 }
+
+/* 主动面板：自定义提示词输入框与时间输入 */
+.concierge-panel .concierge-proactive-prompt {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2, #d0d2d0);
+  border-radius: 8px;
+  background: var(--sheet, #fbfbfb);
+  color: var(--ink, #1b1a1e);
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+.concierge-panel .concierge-proactive-panel input[type="time"].concierge-live-weight-input {
+  width: 96px;
+}

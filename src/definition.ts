@@ -76,6 +76,22 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
         },
         trigger: 'flush',
       },
+      {
+        type: 'concierge.self',
+        description: {
+          zh: '主动搭话（自主发言）：安静一阵后叫醒 Coo，附上心情、最近一起做过的事、最近看过的画面（可带一张当前屏幕截图），由它自己决定开不开口。',
+          en: 'Proactive self-talk: after a quiet stretch, wakes Coo with its mood, recent moments and recently seen screens (optionally a screenshot) and lets it decide whether to speak.',
+        },
+        trigger: 'flush',
+      },
+      {
+        type: 'concierge.rhythm',
+        description: {
+          zh: '作息：按睡觉时段睡醒后叫醒 Coo（带昨晚的梦和心情），让它自己决定要不要打个招呼。',
+          en: 'Rhythm: wakes Coo after its sleep window with the last dream and mood, letting it decide whether to greet the user.',
+        },
+        trigger: 'flush',
+      },
     ],
   },
 };

@@ -39,6 +39,21 @@ import {
 } from '../src/live-comments.ts';
 import { LiveCommentMemory } from '../src/live-memory.ts';
 import { normalizeLiveWindowBinding } from '../src/store.ts';
+import {
+  applyEmotionEvent,
+  bondLevel,
+  clockLabel,
+  decayEmotion,
+  dominantMoods,
+  dreamLine,
+  emotionSummary,
+  formatRecentMoments,
+  inClockWindow,
+  initialEmotion,
+  normalizeClock,
+  proactiveBackoffFactor,
+  proactiveDue,
+} from '../src/proactive.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
 let scratchDir: string;
@@ -93,7 +108,7 @@ describe('Concierge World', () => {
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
-    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media', 'voice', 'game']);
+    expect(ui.panels?.map((panel) => panel.id)).toEqual(['notebook', 'system', 'media', 'voice', 'game', 'proactive']);
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
@@ -1107,6 +1122,200 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive('audio')).toBe(true);
     internals.lastRemarkAt.audio = Date.now() - 6_000;
     expect(internals.companionCooldownActive('audio')).toBe(false);
+  });
+
+  it('主动陪伴：情绪会随时间回落、随互动变化，摘要里有心情和精力', () => {
+    const now = 1_800_000_000_000;
+    const base = initialEmotion(now);
+    expect(base.axes.anger).toBe(10);
+    expect(base.energy).toBe(60);
+    const poked = applyEmotionEvent(base, 'poke', now);
+    expect(poked.axes.anger).toBeGreaterThan(base.axes.anger);
+    expect(poked.axes.grievance).toBeGreaterThan(base.axes.grievance);
+    expect(dominantMoods(poked).map((item) => item.axis)).toContain('grievance');
+    expect(emotionSummary(poked)).toContain('委屈');
+    expect(emotionSummary(poked)).toContain('精力 60/100');
+    // 过很久以后回落到基线附近
+    const later = decayEmotion(poked, now + 48 * 3_600_000);
+    expect(later.axes.anger).toBeCloseTo(10, 0);
+    expect(later.axes.grievance).toBeCloseTo(15, 0);
+    const praised = applyEmotionEvent(base, 'praise', now);
+    expect(praised.axes.joy).toBeGreaterThan(base.axes.joy);
+    expect(praised.axes.pride).toBeGreaterThan(base.axes.pride);
+    expect(emotionSummary(base)).toContain('精力');
+  });
+
+  it('主动陪伴：作息时段跨午夜、勿扰时段、主动搭话的退避和概率判断', () => {
+    const at = (h: number, m: number) => new Date(2026, 11, 27, h, m, 0, 0).getTime();
+    expect(inClockWindow(at(23, 30), '23:00', '08:00')).toBe(true);
+    expect(inClockWindow(at(3, 0), '23:00', '08:00')).toBe(true);
+    expect(inClockWindow(at(12, 0), '23:00', '08:00')).toBe(false);
+    expect(inClockWindow(at(8, 0), '23:00', '08:00')).toBe(false);
+    expect(inClockWindow(at(9, 30), '09:00', '17:00')).toBe(true);
+    expect(inClockWindow(at(9, 30), '09:00', '09:00')).toBe(false);
+    expect(normalizeClock('7:5', '23:00')).toBe('23:00');
+    expect(normalizeClock('07:05', '23:00')).toBe('07:05');
+    expect(clockLabel(at(7, 5))).toBe('07:05');
+    expect(proactiveBackoffFactor(0)).toBe(1);
+    expect(proactiveBackoffFactor(1)).toBe(2);
+    expect(proactiveBackoffFactor(9)).toBe(5);
+    const base = { now: 10_000_000, lastActivityAt: 0, intervalMs: 60_000, backoffRound: 0, quiet: false, sleeping: false, busy: false };
+    expect(proactiveDue(base)).toBe(true);
+    expect(proactiveDue({ ...base, now: 30_000 })).toBe(false);
+    expect(proactiveDue({ ...base, backoffRound: 2, now: 170_000 })).toBe(false);
+    expect(proactiveDue({ ...base, backoffRound: 2, now: 180_000 })).toBe(true);
+    expect(proactiveDue({ ...base, quiet: true })).toBe(false);
+    expect(proactiveDue({ ...base, sleeping: true })).toBe(false);
+    expect(proactiveDue({ ...base, busy: true })).toBe(false);
+  });
+
+  it('主动陪伴：梦、交情等级、最近一起做的事', () => {
+    const now = 1_800_000_000_000;
+    expect(dreamLine(now, ['一起看了会儿视频'], 0)).toContain('梦里你还在和用户一起');
+    expect(dreamLine(now, [], 0)).toContain('海');
+    expect(bondLevel(0)).toBe('刚认识');
+    expect(bondLevel(15)).toBe('有点熟了');
+    expect(bondLevel(40)).toBe('眼熟');
+    expect(bondLevel(120)).toBe('朋友');
+    expect(bondLevel(400)).toBe('老熟人');
+    const formatted = formatRecentMoments([
+      { at: now, text: '一起打游戏' },
+      { at: now + 60_000, text: '用户摸了摸你的头' },
+    ], 1);
+    expect(formatted).toContain('用户摸了摸你的头');
+    expect(formatted).not.toContain('一起打游戏');
+  });
+
+  it('主动陪伴：默认开启主动搭话/作息/情绪；保存设置会夹紧范围；环境提示词带主动与心情', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: Record<string, any>;
+      life: any;
+      store: { readLifeState(): any };
+      envPromptVars: () => Record<string, string>;
+    };
+    expect(internals.settings.proactiveEnabled).toBe(true);
+    expect(internals.settings.proactiveIntervalMinutes).toBe(15);
+    expect(internals.settings.proactiveProbability).toBe(60);
+    expect(internals.settings.proactiveScreen).toBe(true);
+    expect(internals.settings.proactiveQuietStart).toBe('23:00');
+    expect(internals.settings.proactiveQuietEnd).toBe('08:00');
+    expect(internals.settings.rhythmEnabled).toBe(true);
+    expect(internals.settings.rhythmSleepStart).toBe('23:00');
+    expect(internals.settings.rhythmSleepEnd).toBe('07:00');
+    expect(internals.settings.emotionEnabled).toBe(true);
+    internals.life = internals.store.readLifeState();
+    expect(internals.envPromptVars()['proactive']).toContain('【自己待着】');
+    expect(internals.envPromptVars()['proactive']).toContain('pet_say');
+    expect(internals.envPromptVars()['mood']).toContain('精力');
+    const saved = await invoke(world, 'saveSettings', {
+      proactiveIntervalMinutes: 999,
+      proactiveProbability: 150,
+      proactiveQuietStart: '25:00',
+      proactivePrompt: 'hello {time}',
+    });
+    expect(saved.settings.proactiveIntervalMinutes).toBe(240);
+    expect(saved.settings.proactiveProbability).toBe(100);
+    expect(saved.settings.proactiveQuietStart).toBe('23:00');
+    expect(saved.settings.proactivePrompt).toBe('hello {time}');
+    expect(saved.life).toBeTruthy();
+    expect(saved.life.bondLevel).toBe('刚认识');
+    await invoke(world, 'saveSettings', { proactiveEnabled: false, emotionEnabled: false });
+    expect(internals.envPromptVars()['proactive']).toBe('');
+    expect(internals.envPromptVars()['mood']).toBe('');
+  });
+
+  it('主动陪伴：安静够久会递一条自主发言事件（带心情与最近一起），没开口会退避', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      host: FakeHost;
+      life: any;
+      settings: Record<string, any>;
+      store: { readLifeState(): any };
+      proactiveTick(): Promise<void>;
+      trackAutoRemarkFromTap(event: unknown): void;
+    };
+    internals.host = host;
+    internals.life = internals.store.readLifeState();
+    const now = Date.now();
+    Object.assign(internals.settings, {
+      proactiveEnabled: true,
+      proactiveIntervalMinutes: 15,
+      proactiveProbability: 100,
+      proactiveScreen: false,
+      rhythmEnabled: false,
+      proactiveQuietStart: '00:00',
+      proactiveQuietEnd: '00:01',
+      smartThinking: false,
+    });
+    internals.life.lastInteractionAt = now - 20 * 60_000;
+    internals.life.firstSeenAt = now - 60 * 60_000;
+    internals.life.sharedMoments = [{ at: now - 60_000, text: '一起看了会儿视频' }];
+    await internals.proactiveTick();
+    const self = () => host.events.filter((e: any) => e.type === 'concierge.self');
+    expect(self()).toHaveLength(1);
+    expect(self()[0].text).toContain('【自己待着】');
+    expect(self()[0].text).toContain('安静了约 20 分钟');
+    expect(self()[0].text).toContain('一起看了会儿视频');
+    // 没开口 → 退避 +1
+    internals.trackAutoRemarkFromTap({ type: 'response.output_item.done', item: { type: 'function_call', name: 'end_turn' } });
+    expect(internals.life.backoffRound).toBe(1);
+    // 刚叫醒过，短时间内不再叫
+    await internals.proactiveTick();
+    expect(self()).toHaveLength(1);
+    // 开口了 → 退避归零、交情涨
+    internals.life.lastProactiveAt = now - 40 * 60_000;
+    internals.life.lastInteractionAt = now - 40 * 60_000;
+    await internals.proactiveTick();
+    expect(self()).toHaveLength(2);
+    const bondBefore = internals.life.bond;
+    internals.trackAutoRemarkFromTap({ type: 'response.output_item.done', item: { type: 'function_call', name: 'pet_say' } });
+    internals.trackAutoRemarkFromTap({ type: 'response.output_item.done', item: { type: 'function_call', name: 'end_turn' } });
+    expect(internals.life.backoffRound).toBe(0);
+    expect(internals.life.bond).toBe(bondBefore + 1);
+  });
+
+  it('主动陪伴：作息睡觉时不主动搭话，睡醒后递一条作息事件', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      host: FakeHost;
+      life: any;
+      settings: Record<string, any>;
+      store: { readLifeState(): any };
+      proactiveTick(): Promise<void>;
+    };
+    internals.host = host;
+    internals.life = internals.store.readLifeState();
+    const now = new Date();
+    const fmt = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const sleepStart = new Date(now.getTime() - 60_000);
+    const sleepEnd = new Date(now.getTime() + 2 * 60_000);
+    Object.assign(internals.settings, {
+      proactiveEnabled: true,
+      proactiveIntervalMinutes: 1,
+      proactiveProbability: 100,
+      proactiveScreen: false,
+      rhythmEnabled: true,
+      rhythmSleepStart: fmt(sleepStart),
+      rhythmSleepEnd: fmt(sleepEnd),
+      smartThinking: false,
+    });
+    internals.life.lastInteractionAt = now.getTime() - 5 * 60_000;
+    await internals.proactiveTick();
+    expect(internals.life.sleeping).toBe(true);
+    expect(host.events.filter((e: any) => e.type === 'concierge.self')).toHaveLength(0);
+    // 改到 3 小时后的睡觉时段 → 不在睡觉了，应该醒来并递作息事件
+    const laterStart = new Date(now.getTime() + 3 * 3_600_000);
+    const laterEnd = new Date(now.getTime() + 4 * 3_600_000);
+    internals.settings.rhythmSleepStart = fmt(laterStart);
+    internals.settings.rhythmSleepEnd = fmt(laterEnd);
+    await internals.proactiveTick();
+    expect(internals.life.sleeping).toBe(false);
+    const rhythm = host.events.filter((e: any) => e.type === 'concierge.rhythm');
+    expect(rhythm).toHaveLength(1);
+    expect(rhythm[0].text).toContain('【作息】');
   });
 
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {

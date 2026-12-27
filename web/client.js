@@ -273,6 +273,39 @@ const ZH = {
   gameSwitchesDesc: "",
   gameEnabledLabel: '打游戏陪伴',
   gameEnabledDesc: "需要「系统」里的「看屏幕」也开着；以听声为主，自动搭话间隔与其他陪聊共用。",
+  proactiveTitle: '主动',
+  proactiveSub: "安静一阵自己开口、主动看一眼屏幕、自己的作息与情绪、记得最近一起做过的事。",
+  proactiveSwitchesTitle: '主动陪伴',
+  proactiveSwitchesDesc: "由 Coo 自己决定开不开口；没命中、勿扰或睡觉时不打扰。",
+  proactiveEnabledLabel: '主动搭话',
+  proactiveEnabledDesc: "安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口；连续没开口会自动等更久（退避）。",
+  proactiveScreenLabel: '主动看一眼屏幕',
+  proactiveScreenDesc: "主动搭话时附一张当前屏幕截图（需要「系统」页的看屏幕开着）。",
+  rhythmEnabledLabel: '作息',
+  rhythmEnabledDesc: "按睡觉时段睡觉、做梦、醒来；睡觉时不主动搭话，醒来可以自然说一句。",
+  emotionEnabledLabel: '情绪',
+  emotionEnabledDesc: "Coo 有自己的十二条情绪轴和精力，会随时间回落、随互动变化，并影响主动搭话时的语气。",
+  proactiveSettingsTitle: '频率与时段',
+  proactiveSettingsDesc: "安静够久才叫醒一次；命中概率、勿扰时段、睡觉时段都可以自己调。",
+  proactiveIntervalLabel: '安静多久后主动搭话',
+  proactiveProbabilityLabel: '命中概率',
+  proactiveQuietLabel: '勿扰时段',
+  proactiveSleepLabel: '睡觉时段',
+  proactivePromptLabel: '自定义提示词（可用 {time} / {quiet} / {round}）',
+  proactivePromptPlaceholder: "留空用内置提示：安静一阵后自己决定要不要说点什么…",
+  proactiveSave: '保存',
+  proactiveSaved: '已保存。',
+  proactiveStatusTitle: '现在的状态',
+  proactiveMoodLabel: '心情',
+  proactiveBondLabel: '交情',
+  proactiveNextLabel: '下次主动搭话',
+  proactiveTogetherLabel: '最近一起',
+  proactiveScreenMemoryLabel: '最近看过',
+  proactiveDreamLabel: '最近的梦',
+  proactiveSleepingText: '睡觉中',
+  proactiveWaitingText: '安静中，等你互动',
+  proactiveNoneText: '还没有',
+  proactiveRangeError: '数值超出范围。',
 };
 
 const EN = {
@@ -545,6 +578,39 @@ const EN = {
   gameSwitchesDesc: "",
   gameEnabledLabel: 'Game companion',
   gameEnabledDesc: "Requires 「See the screen」 in System; sound-first, sharing the automatic-remark interval with other companion features.",
+  proactiveTitle: 'Proactive',
+  proactiveSub: "Speaks up after quiet time, glances at the screen, has its own rhythm and moods, and remembers what you did together recently.",
+  proactiveSwitchesTitle: 'Proactive companionship',
+  proactiveSwitchesDesc: "Coo decides whether to speak; a missed roll, quiet hours or sleep means no interruption.",
+  proactiveEnabledLabel: 'Speak up after quiet time',
+  proactiveEnabledDesc: "After a quiet stretch, wakes Coo for a screen glance and lets it decide whether to speak; consecutive silent rounds make it wait longer (backoff).",
+  proactiveScreenLabel: 'Glance at the screen',
+  proactiveScreenDesc: "Attaches a current screenshot when speaking up (requires 「See the screen」 in System).",
+  rhythmEnabledLabel: 'Daily rhythm',
+  rhythmEnabledDesc: "Sleeps, dreams and wakes on a schedule; no proactive talk while asleep, and a natural line after waking.",
+  emotionEnabledLabel: 'Moods',
+  emotionEnabledDesc: "Coo has its own twelve mood axes and energy that drift over time and shift with interactions, coloring its proactive tone.",
+  proactiveSettingsTitle: 'Frequency & hours',
+  proactiveSettingsDesc: "Only wakes after enough quiet time; roll chance, quiet hours and sleep hours are adjustable.",
+  proactiveIntervalLabel: 'Quiet time before speaking up',
+  proactiveProbabilityLabel: 'Roll chance',
+  proactiveQuietLabel: 'Quiet hours',
+  proactiveSleepLabel: 'Sleep hours',
+  proactivePromptLabel: 'Custom prompt (supports {time} / {quiet} / {round})',
+  proactivePromptPlaceholder: "Leave empty for the built-in prompt: decides on its own whether to say something after a quiet stretch…",
+  proactiveSave: 'Save',
+  proactiveSaved: 'Saved.',
+  proactiveStatusTitle: 'Current state',
+  proactiveMoodLabel: 'Mood',
+  proactiveBondLabel: 'Bond',
+  proactiveNextLabel: 'Next proactive talk',
+  proactiveTogetherLabel: 'Recently together',
+  proactiveScreenMemoryLabel: 'Recently seen',
+  proactiveDreamLabel: 'Latest dream',
+  proactiveSleepingText: 'Asleep',
+  proactiveWaitingText: 'Quiet, waiting for you',
+  proactiveNoneText: 'Nothing yet',
+  proactiveRangeError: 'Value out of range.',
 };
 
 const ICONS = {
@@ -2789,6 +2855,240 @@ function mountGame(ctx) {
   void load();
 }
 
+
+function mountProactive(ctx) {
+  const S = String(ctx.language ?? '').startsWith('zh') ? ZH : EN;
+  const { ui, root } = ctx;
+  root.classList.add('concierge-panel');
+
+  let state = { settings: {}, life: null };
+  const shell = node('div', 'concierge-shell concierge-system concierge-proactive-panel');
+  const hero = node('header', 'concierge-hero');
+  const heroTop = node('div', 'concierge-hero-top');
+  const brand = node('div', 'concierge-brand');
+  const mark = node('div', 'concierge-mark');
+  mark.append(makeIcon('spark'));
+  const brandText = node('div', 'concierge-brand-text');
+  brandText.append(
+    node('div', 'concierge-eyebrow', 'CONCIERGE · PROACTIVE'),
+    node('h2', 'concierge-heading', S.proactiveTitle),
+    node('p', 'concierge-sub', S.proactiveSub),
+  );
+  brand.append(mark, brandText);
+  heroTop.append(brand);
+  hero.append(heroTop);
+  const status = ui.msgline('');
+  shell.append(hero, status);
+
+  function setStatus(text, bad) {
+    status.textContent = text;
+    status.classList.toggle('bad', Boolean(bad));
+  }
+
+  // 开关
+  const switchesCard = node('section', 'concierge-card concierge-switch-card');
+  const swHead = node('div', 'concierge-card-head');
+  const swBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  swBadge.append(makeIcon('spark'));
+  const swHeading = node('div', 'concierge-card-heading');
+  swHeading.append(
+    node('h3', 'concierge-card-title', S.proactiveSwitchesTitle),
+    node('p', 'concierge-card-desc', S.proactiveSwitchesDesc),
+  );
+  swHead.append(swBadge, swHeading);
+  const swList = node('div', 'concierge-switch-list');
+  const rows = [
+    { key: 'proactiveEnabled', label: S.proactiveEnabledLabel, desc: S.proactiveEnabledDesc },
+    { key: 'proactiveScreen', label: S.proactiveScreenLabel, desc: S.proactiveScreenDesc },
+    { key: 'rhythmEnabled', label: S.rhythmEnabledLabel, desc: S.rhythmEnabledDesc },
+    { key: 'emotionEnabled', label: S.emotionEnabledLabel, desc: S.emotionEnabledDesc },
+  ];
+  const boxes = {};
+  for (const item of rows) {
+    const row = node('div', 'concierge-switch-row');
+    const box = ui.checkbox(item.label, {
+      checked: false,
+      onChange: (checked) => void saveSwitch(item.key, checked),
+    });
+    box.el.classList.add('concierge-check');
+    boxes[item.key] = box;
+    row.append(box.el, node('p', 'concierge-switch-desc', item.desc));
+    swList.append(row);
+  }
+  switchesCard.append(swHead, swList);
+  shell.append(switchesCard);
+
+  // 频率与时段
+  const settingsCard = node('section', 'concierge-card');
+  const setHead = node('div', 'concierge-card-head');
+  const setBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  setBadge.append(makeIcon('spark'));
+  const setHeading = node('div', 'concierge-card-heading');
+  setHeading.append(
+    node('h3', 'concierge-card-title', S.proactiveSettingsTitle),
+    node('p', 'concierge-card-desc', S.proactiveSettingsDesc),
+  );
+  setHead.append(setBadge, setHeading);
+  const setList = node('div', 'concierge-switch-list');
+
+  function numberRow(label, unit, min, max) {
+    const row = node('div', 'concierge-voice-picker-row concierge-pace-row');
+    row.append(node('label', 'concierge-voice-picker-label', label));
+    const input = node('input', 'concierge-live-weight-input');
+    input.type = 'number';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = '1';
+    input.setAttribute('aria-label', label);
+    row.append(input, node('span', 'concierge-pace-unit', unit));
+    setList.append(row);
+    return input;
+  }
+  const intervalInput = numberRow(S.proactiveIntervalLabel, '分钟', 1, 240);
+  const probabilityInput = numberRow(S.proactiveProbabilityLabel, '%', 0, 100);
+
+  function timeRow(label) {
+    const row = node('div', 'concierge-voice-picker-row concierge-pace-row');
+    row.append(node('label', 'concierge-voice-picker-label', label));
+    const from = node('input', 'concierge-live-weight-input');
+    from.type = 'time';
+    from.setAttribute('aria-label', label);
+    const to = node('input', 'concierge-live-weight-input');
+    to.type = 'time';
+    to.setAttribute('aria-label', label);
+    row.append(from, node('span', 'concierge-pace-unit', '–'), to);
+    setList.append(row);
+    return { from, to };
+  }
+  const quietRange = timeRow(S.proactiveQuietLabel);
+  const sleepRange = timeRow(S.proactiveSleepLabel);
+
+  const promptLabel = node('p', 'concierge-switch-desc', S.proactivePromptLabel);
+  const promptInput = node('textarea', 'concierge-proactive-prompt');
+  promptInput.rows = 3;
+  promptInput.placeholder = S.proactivePromptPlaceholder;
+  promptInput.setAttribute('aria-label', S.proactivePromptLabel);
+  const saveButton = ui.button(S.proactiveSave, { size: 'sm', onClick: () => void saveAll() });
+  const saveRow = node('div', 'concierge-voice-picker-row concierge-pace-row');
+  saveRow.append(saveButton);
+  setList.append(promptLabel, promptInput, saveRow);
+  settingsCard.append(setHead, setList);
+  shell.append(settingsCard);
+
+  // 现在的状态
+  const lifeCard = node('section', 'concierge-card');
+  const lifeHead = node('div', 'concierge-card-head');
+  const lifeBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  lifeBadge.append(makeIcon('spark'));
+  const lifeHeading = node('div', 'concierge-card-heading');
+  lifeHeading.append(node('h3', 'concierge-card-title', S.proactiveStatusTitle));
+  lifeHead.append(lifeBadge, lifeHeading);
+  const lifeBody = node('div', 'concierge-switch-list');
+  const moodLine = node('p', 'concierge-switch-desc', '');
+  const bondLine = node('p', 'concierge-switch-desc', '');
+  const nextLine = node('p', 'concierge-switch-desc', '');
+  const togetherLine = node('p', 'concierge-switch-desc', '');
+  const screenLine = node('p', 'concierge-switch-desc', '');
+  const dreamLine = node('p', 'concierge-switch-desc', '');
+  lifeBody.append(moodLine, bondLine, nextLine, togetherLine, screenLine, dreamLine);
+  lifeCard.append(lifeHead, lifeBody);
+  shell.append(lifeCard);
+  root.append(shell);
+
+  function clockOf(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  function listText(items) {
+    if (!Array.isArray(items) || items.length === 0) return S.proactiveNoneText;
+    return items.slice().reverse().map((item) => `${clockOf(item.at)} ${item.text}`).join('；');
+  }
+
+  function sync() {
+    const settings = state.settings ?? {};
+    for (const item of rows) boxes[item.key].setChecked(Boolean(settings[item.key]));
+    intervalInput.value = String(settings.proactiveIntervalMinutes ?? 15);
+    probabilityInput.value = String(settings.proactiveProbability ?? 60);
+    quietRange.from.value = settings.proactiveQuietStart ?? '23:00';
+    quietRange.to.value = settings.proactiveQuietEnd ?? '08:00';
+    sleepRange.from.value = settings.rhythmSleepStart ?? '23:00';
+    sleepRange.to.value = settings.rhythmSleepEnd ?? '07:00';
+    promptInput.value = settings.proactivePrompt ?? '';
+    const life = state.life;
+    if (!life) {
+      moodLine.textContent = '';
+      bondLine.textContent = '';
+      nextLine.textContent = '';
+      togetherLine.textContent = '';
+      screenLine.textContent = '';
+      dreamLine.textContent = '';
+      return;
+    }
+    moodLine.textContent = `${S.proactiveMoodLabel}：${life.moodText || S.proactiveNoneText}`;
+    bondLine.textContent = `${S.proactiveBondLabel}：${life.bondLevel}（${life.bond}）`;
+    const next = life.sleeping
+      ? S.proactiveSleepingText
+      : life.nextProactiveAt
+        ? `${clockOf(life.nextProactiveAt)}${life.backoffRound > 0 ? `（已退避 ${life.backoffRound} 次）` : ''}`
+        : S.proactiveWaitingText;
+    nextLine.textContent = `${S.proactiveNextLabel}：${next}`;
+    togetherLine.textContent = `${S.proactiveTogetherLabel}：${listText(life.sharedMoments)}`;
+    screenLine.textContent = `${S.proactiveScreenMemoryLabel}：${listText(life.screenMemory)}`;
+    dreamLine.textContent = `${S.proactiveDreamLabel}：${life.dream && life.dream.text ? life.dream.text : S.proactiveNoneText}`;
+  }
+
+  async function saveSwitch(key, checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ [key]: checked }]);
+      sync();
+      setStatus('');
+    } catch (error) {
+      sync();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveAll() {
+    const interval = Number(intervalInput.value);
+    const probability = Number(probabilityInput.value);
+    if (!Number.isFinite(interval) || interval < 1 || interval > 240 || !Number.isFinite(probability) || probability < 0 || probability > 100) {
+      setStatus(S.opError + S.proactiveRangeError, true);
+      return;
+    }
+    try {
+      state = await ctx.invoke('saveSettings', [{
+        proactiveIntervalMinutes: Math.round(interval),
+        proactiveProbability: Math.round(probability),
+        proactiveQuietStart: quietRange.from.value,
+        proactiveQuietEnd: quietRange.to.value,
+        rhythmSleepStart: sleepRange.from.value,
+        rhythmSleepEnd: sleepRange.to.value,
+        proactivePrompt: promptInput.value,
+      }]);
+      sync();
+      setStatus(S.proactiveSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function load() {
+    try {
+      state = await ctx.invoke('load');
+      sync();
+    } catch (error) {
+      setStatus(S.loadError + errorText(error), true);
+    }
+  }
+
+  // 不调用 pruneEmptyCopy：状态行要等 load 回来才有字，提前删掉就空了。
+  void load();
+  // 状态每 15 秒刷新一次（心情、下次时间、最近一起做的事）。
+  const timer = setInterval(() => void load(), 15_000);
+  if (ctx.signal) ctx.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+}
+
 export default {
   panels: {
     notebook: { mount: mountNotebook },
@@ -2796,5 +3096,6 @@ export default {
     media: { mount: mountMedia },
     voice: { mount: mountVoice },
     game: { mount: mountGame },
+    proactive: { mount: mountProactive },
   },
 };

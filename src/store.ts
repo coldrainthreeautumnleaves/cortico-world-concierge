@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LIVE_WEIGHT_DEFAULTS, normalizeLiveWeights, type LiveWeights } from './live-comments.ts';
+import { EMOTION_AXES, initialEmotion, normalizeClock, type EmotionAxis, type EmotionState } from './proactive.ts';
 
 export interface MemoryEntry {
   id: string;
@@ -151,6 +152,25 @@ export interface ConciergeSettings {
   awayGreeting: boolean;
   /** 戳一戳回应：用户戳、摸、扔或拎起桌宠时，Coo 用一两句话抱怨/撒娇/回应（不只做动作不说话）。默认开。 */
   touchReply: boolean;
+  /** 主动搭话（自主发言）：安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口。默认开。 */
+  proactiveEnabled: boolean;
+  /** 主动搭话的安静间隔（分钟，1–240）：安静够这么久才叫醒一次。默认 15。 */
+  proactiveIntervalMinutes: number;
+  /** 主动搭话的命中概率（%，0–100）：到点按这个概率叫醒，没命中就不打扰。默认 60。 */
+  proactiveProbability: number;
+  /** 主动搭话时顺手看一眼屏幕（附当前截图）。默认开。 */
+  proactiveScreen: boolean;
+  /** 主动搭话的自定义提示词（可用 {time} / {quiet} / {round} 占位符）；留空用内置提示。 */
+  proactivePrompt: string;
+  /** 勿扰时段起止（HH:MM）：这段时间不主动搭话。 */
+  proactiveQuietStart: string;
+  proactiveQuietEnd: string;
+  /** 作息：按睡觉时段睡觉、做梦、醒来；睡觉时不主动搭话。默认开。 */
+  rhythmEnabled: boolean;
+  rhythmSleepStart: string;
+  rhythmSleepEnd: string;
+  /** 情绪：自己的十二条情绪轴和精力，会随时间回落、随互动变化，并在提示词里告诉 Coo。默认开。 */
+  emotionEnabled: boolean;
   /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
   replyLanguage: ReplyLanguage;
   /**
@@ -224,6 +244,17 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   smartThinking: true,
   awayGreeting: true,
   touchReply: true,
+  proactiveEnabled: true,
+  proactiveIntervalMinutes: 15,
+  proactiveProbability: 60,
+  proactiveScreen: true,
+  proactivePrompt: '',
+  proactiveQuietStart: '23:00',
+  proactiveQuietEnd: '08:00',
+  rhythmEnabled: true,
+  rhythmSleepStart: '23:00',
+  rhythmSleepEnd: '07:00',
+  emotionEnabled: true,
   replyLanguage: 'zh',
   liveWindow: null,
   liveEnabled: true,
@@ -249,6 +280,38 @@ export interface PendingMemoryTurn {
   at: string;
 }
 
+/** 主动陪伴的持久状态：情绪、作息、主动搭话退避、最近一起做的事/看过的画面、交情。 */
+export interface LifeMoment {
+  at: number;
+  text: string;
+}
+
+export interface LifeState {
+  emotion: EmotionState;
+  /** 上次用户说话/触摸的时间。 */
+  lastInteractionAt: number;
+  /** 上次主动叫醒 Coo 的时间（无论它开没开口）。 */
+  lastProactiveAt: number;
+  /** 连续几次主动叫醒后 Coo 都选择不开口（用于退避）。 */
+  backoffRound: number;
+  /** 上次 Coo 真的开口的时间。 */
+  lastSpokeAt: number;
+  /** 最近一起做过的事（听歌/看视频/打游戏/被戳…），新的在后。 */
+  sharedMoments: LifeMoment[];
+  /** 最近看过的画面（窗口标题/媒体标题），新的在后。 */
+  screenMemory: LifeMoment[];
+  /** 最近一次做梦（睡觉时生成，醒来可提起）。 */
+  dream: { at: number; text: string } | null;
+  /** 是否在按作息睡觉。 */
+  sleeping: boolean;
+  /** 第一次见到用户的时间（交情起点）。 */
+  firstSeenAt: number;
+  /** 交情点数：用户说话/触摸、Coo 主动开口都会涨一点。 */
+  bond: number;
+  /** 已经扫描到哪条宿主事件（避免重复算互动）。 */
+  lastUserCursor: number;
+}
+
 export interface AutoMemoryState {
   /** 已完成的对话轮次，等静默到期后一起蒸馏。 */
   pendingTurns: PendingMemoryTurn[];
@@ -268,6 +331,7 @@ export class ConciergeStore {
   readonly settingsFile: string;
   readonly vectorsFile: string;
   readonly autoMemoryFile: string;
+  readonly lifeFile: string;
   readonly archiveDir: string;
 
   constructor(readonly dataDir: string) {
@@ -278,6 +342,7 @@ export class ConciergeStore {
     this.settingsFile = join(dataDir, 'concierge-settings.json');
     this.vectorsFile = join(dataDir, 'concierge-vectors.json');
     this.autoMemoryFile = join(dataDir, 'concierge-auto-memory.json');
+    this.lifeFile = join(dataDir, 'concierge-life.json');
     this.archiveDir = join(dataDir, 'concierge-archive');
     this.migrateLegacyKnowledge();
     this.migrateKnowledgeToMemories();
@@ -507,6 +572,73 @@ export class ConciergeStore {
     writeJson(this.autoMemoryFile, state);
   }
 
+  readLifeState(): LifeState {
+    const now = Date.now();
+    const fallback: LifeState = {
+      emotion: initialEmotion(now),
+      lastInteractionAt: 0,
+      lastProactiveAt: 0,
+      backoffRound: 0,
+      lastSpokeAt: 0,
+      sharedMoments: [],
+      screenMemory: [],
+      dream: null,
+      sleeping: false,
+      firstSeenAt: now,
+      bond: 0,
+      lastUserCursor: -1,
+    };
+    try {
+      const raw = JSON.parse(readFileSync(this.lifeFile, 'utf8')) as Partial<LifeState>;
+      const base = initialEmotion(now);
+      const axes = { ...base.axes };
+      for (const axis of EMOTION_AXES) {
+        const value = raw.emotion?.axes?.[axis as EmotionAxis];
+        if (typeof value === 'number' && Number.isFinite(value)) axes[axis] = Math.max(0, Math.min(100, value));
+      }
+      const moments = (value: unknown): LifeMoment[] =>
+        Array.isArray(value)
+          ? value
+              .filter((item): item is LifeMoment => Boolean(item && typeof item === 'object'))
+              .map((item) => ({ at: Number(item.at) || 0, text: typeof item.text === 'string' ? item.text : '' }))
+              .filter((item) => item.text.trim() !== '')
+              .slice(-20)
+          : [];
+      const num = (value: unknown, fallbackValue = 0): number =>
+        typeof value === 'number' && Number.isFinite(value) ? value : fallbackValue;
+      const dream =
+        raw.dream && typeof raw.dream === 'object' && typeof raw.dream.text === 'string' && raw.dream.text.trim()
+          ? { at: num(raw.dream.at), text: raw.dream.text }
+          : null;
+      return {
+        emotion: {
+          axes,
+          energy: typeof raw.emotion?.energy === 'number' && Number.isFinite(raw.emotion.energy)
+            ? Math.max(0, Math.min(100, raw.emotion.energy))
+            : base.energy,
+          updatedAt: num(raw.emotion?.updatedAt, now),
+        },
+        lastInteractionAt: num(raw.lastInteractionAt),
+        lastProactiveAt: num(raw.lastProactiveAt),
+        backoffRound: Math.max(0, Math.min(4, Math.round(num(raw.backoffRound)))),
+        lastSpokeAt: num(raw.lastSpokeAt),
+        sharedMoments: moments(raw.sharedMoments),
+        screenMemory: moments(raw.screenMemory),
+        dream,
+        sleeping: raw.sleeping === true,
+        firstSeenAt: num(raw.firstSeenAt, now) || now,
+        bond: Math.max(0, num(raw.bond)),
+        lastUserCursor: num(raw.lastUserCursor, -1),
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  writeLifeState(state: LifeState): void {
+    writeJson(this.lifeFile, state);
+  }
+
   appendAutoMemoryArchive(entry: { at: string; turns: number; transcript: string }): void {
     mkdirSync(this.archiveDir, { recursive: true });
     const day = new Date().toISOString().slice(0, 10);
@@ -553,6 +685,23 @@ export class ConciergeStore {
         smartThinking: parsed.smartThinking !== false,
         awayGreeting: parsed.awayGreeting !== false,
         touchReply: parsed.touchReply !== false,
+        proactiveEnabled: parsed.proactiveEnabled !== false,
+        proactiveIntervalMinutes:
+          typeof parsed.proactiveIntervalMinutes === 'number' && Number.isFinite(parsed.proactiveIntervalMinutes)
+            ? Math.max(1, Math.min(240, Math.round(parsed.proactiveIntervalMinutes)))
+            : 15,
+        proactiveProbability:
+          typeof parsed.proactiveProbability === 'number' && Number.isFinite(parsed.proactiveProbability)
+            ? Math.max(0, Math.min(100, Math.round(parsed.proactiveProbability)))
+            : 60,
+        proactiveScreen: parsed.proactiveScreen !== false,
+        proactivePrompt: typeof parsed.proactivePrompt === 'string' ? parsed.proactivePrompt : '',
+        proactiveQuietStart: normalizeClock(parsed.proactiveQuietStart, '23:00'),
+        proactiveQuietEnd: normalizeClock(parsed.proactiveQuietEnd, '08:00'),
+        rhythmEnabled: parsed.rhythmEnabled !== false,
+        rhythmSleepStart: normalizeClock(parsed.rhythmSleepStart, '23:00'),
+        rhythmSleepEnd: normalizeClock(parsed.rhythmSleepEnd, '07:00'),
+        emotionEnabled: parsed.emotionEnabled !== false,
         replyLanguage:
           parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
@@ -605,6 +754,29 @@ export class ConciergeStore {
       ...(typeof patch.smartThinking === 'boolean' ? { smartThinking: patch.smartThinking } : {}),
       ...(typeof patch.awayGreeting === 'boolean' ? { awayGreeting: patch.awayGreeting } : {}),
       ...(typeof patch.touchReply === 'boolean' ? { touchReply: patch.touchReply } : {}),
+      ...(typeof patch.proactiveEnabled === 'boolean' ? { proactiveEnabled: patch.proactiveEnabled } : {}),
+      ...(typeof patch.proactiveIntervalMinutes === 'number' && Number.isFinite(patch.proactiveIntervalMinutes)
+        ? { proactiveIntervalMinutes: Math.max(1, Math.min(240, Math.round(patch.proactiveIntervalMinutes))) }
+        : {}),
+      ...(typeof patch.proactiveProbability === 'number' && Number.isFinite(patch.proactiveProbability)
+        ? { proactiveProbability: Math.max(0, Math.min(100, Math.round(patch.proactiveProbability))) }
+        : {}),
+      ...(typeof patch.proactiveScreen === 'boolean' ? { proactiveScreen: patch.proactiveScreen } : {}),
+      ...(typeof patch.proactivePrompt === 'string' ? { proactivePrompt: patch.proactivePrompt } : {}),
+      ...(typeof patch.proactiveQuietStart === 'string'
+        ? { proactiveQuietStart: normalizeClock(patch.proactiveQuietStart, '23:00') }
+        : {}),
+      ...(typeof patch.proactiveQuietEnd === 'string'
+        ? { proactiveQuietEnd: normalizeClock(patch.proactiveQuietEnd, '08:00') }
+        : {}),
+      ...(typeof patch.rhythmEnabled === 'boolean' ? { rhythmEnabled: patch.rhythmEnabled } : {}),
+      ...(typeof patch.rhythmSleepStart === 'string'
+        ? { rhythmSleepStart: normalizeClock(patch.rhythmSleepStart, '23:00') }
+        : {}),
+      ...(typeof patch.rhythmSleepEnd === 'string'
+        ? { rhythmSleepEnd: normalizeClock(patch.rhythmSleepEnd, '07:00') }
+        : {}),
+      ...(typeof patch.emotionEnabled === 'boolean' ? { emotionEnabled: patch.emotionEnabled } : {}),
       ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
         ? { replyLanguage: patch.replyLanguage }
         : {}),

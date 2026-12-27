@@ -27,10 +27,24 @@ import {
   splitForMemory,
   type AutoMemoryState,
   type ConciergeSettings,
+  type LifeState,
   type LiveWindowBinding,
   type PendingMemoryTurn,
   type VectorIndexData,
 } from './store.ts';
+import {
+  applyEmotionEvent,
+  bondLevel,
+  clockLabel as lifeClock,
+  decayEmotion,
+  dominantMoods,
+  dreamLine,
+  emotionSummary,
+  formatRecentMoments,
+  inClockWindow,
+  proactiveBackoffFactor,
+  proactiveDue,
+} from './proactive.ts';
 import {
   buildIndex,
   formatSearchResults,
@@ -131,6 +145,9 @@ const SYSTEM_PANEL_ID = 'system';
 const MEDIA_PANEL_ID = 'media';
 const VOICE_PANEL_ID = 'voice';
 const GAME_PANEL_ID = 'game';
+const PROACTIVE_PANEL_ID = 'proactive';
+/** 主动陪伴（主动搭话 / 作息）的检查节奏（毫秒）。 */
+const PROACTIVE_TICK_MS = 30_000;
 const SEARCH_LIMIT = 5;
 const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
@@ -680,7 +697,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 每个功能正在准备/推送中的标记（各自一把锁，互不阻塞）。 */
   private preparingKinds = new Set<'audio' | 'media' | 'game' | 'danmaku'>();
   /** 刚推送、等 Coo 这一轮 pet_say / end_turn 判定的自动事件，按功能记录，可多个并行。 */
-  private pendingAutoRemarks = new Map<'audio' | 'media' | 'game' | 'danmaku', { pushedAt: number; spoke: boolean }>();
+  private pendingAutoRemarks = new Map<'audio' | 'media' | 'game' | 'danmaku' | 'self', { pushedAt: number; spoke: boolean }>();
   /** 智能切换思考：当前是否已把宿主的当前供应商 thinking 切成开/关（null = 未知，需读一次）。 */
   private smartThinkingApplied: boolean | null = null;
   private smartThinkingBusy = false;
@@ -689,6 +706,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
   /** 桌宠「回应模式」缓存：从宿主 config.json 的 worlds.desktop-pet.touch.wakeOn 读（all=积极/poke=默认/none=安静）。 */
   private proactivityCache: { at: number; level: 'eager' | 'default' | 'quiet' } | null = null;
+  /** 主动陪伴的持久状态（情绪、作息、主动搭话退避、最近一起做的事/看过的画面、交情）。 */
+  private life: LifeState | null = null;
+  private proactiveTimer: ReturnType<typeof setTimeout> | null = null;
   /** 久别回来问候：离开检测定时器、这次离开的开始时间（最后一次键鼠输入的時刻）、上次问候时间。 */
   private awayTimer: ReturnType<typeof setTimeout> | null = null;
   private awaySince = 0;
@@ -734,6 +754,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         : this.settings.liveReplyEnabled
           ? '读取并交给 Coo 回复'
           : '仅识别（不交给 Coo 回复）';
+    const proactive = this.settings.proactiveEnabled
+      ? [
+          '- 如果收到「【自己待着】…」事件：你已经安静了一阵，想不想开口、想说什么由你自己决定。想说就用 pet_say 说一两句（像自己突然想到什么、想找对方说句话），不想说就只调用 end_turn 保持安静；别为了说而说，别说“检测到/系统”。',
+          '- 如果收到「【作息】…」事件：按你自己的作息刚睡醒，可以自然地说一句（打个招呼、说说梦、带点起床气都行）；不想说就只调用 end_turn。',
+        ].join('\n')
+      : '';
+    const mood = this.settings.emotionEnabled && this.life ? emotionSummary(this.life.emotion) : '';
     const touchReply = this.settings.touchReply
       ? [
           '- 如果收到 `desktop-pet.touch` 事件（用户戳你、摸你的头、把你扔出去或拎起放下，文字类似「小冷戳了你 3 下」）：用 pet_say 回一两句带情绪的话，像被烦到、被欺负的桌宠那样抱怨、傲娇、嘴硬，不要只做动作不说话，也别长篇大论：',
@@ -750,6 +777,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       'live.state': state,
       'live.memory': this.liveMemory.digest(10),
       touchReply,
+      proactive,
+      mood,
     };
   }
 
@@ -840,6 +869,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ? '打游戏陪伴：检测到全屏游戏时定时看当前画面，像朋友一样夸操作、吐槽失误、提醒支招、聊剧情。'
             : 'Game companion: while a fullscreen game is in the foreground, look at the screen and react like a friend.',
         },
+        {
+          id: PROACTIVE_PANEL_ID,
+          title: zh ? '主动' : 'Proactive',
+          description: zh
+            ? '主动陪伴：安静一阵自己开口、主动看一眼屏幕、自己的作息与情绪、记得最近一起做过的事。'
+            : 'Proactive companionship: speaks up after quiet time, glances at the screen, has its own rhythm and moods, and remembers what you did together recently.',
+        },
       ],
       invoke: (panel, method, args) => this.panelInvoke(panel, method, args),
       stream: (panel, socket) => this.stream(panel, socket),
@@ -857,6 +893,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         { name: 'live.state', description: zh ? '直播评论采集/回复状态' : 'Live comment capture/reply state' },
         { name: 'live.memory', description: zh ? '最近 10 条直播评论记忆（可改可删）' : 'Last 10 live comment memories (editable)' },
         { name: 'touchReply', description: zh ? '戳/摸/扔/拎起桌宠时的回应规则（开关关闭时为空）' : 'Rule for responding to pokes/pat/throw/pick-up (empty when the switch is off)' },
+        { name: 'proactive', description: zh ? '主动搭话 / 作息事件的回应规则（关闭时为空）' : 'Rules for proactive and rhythm events (empty when disabled)' },
+        { name: 'mood', description: zh ? 'Coo 当前的心情与精力（关闭情绪时为空）' : "Coo's current mood and energy (empty when moods are off)" },
       ],
     },
       ],
@@ -905,6 +943,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     // 智能切换思考：默认关闭思考（回复更快）；复杂提问时再临时打开。
     if (this.settings.smartThinking) void this.applyHostThinking(false);
     this.scheduleAwayWatcher(5_000);
+    // 主动陪伴：主动搭话、作息、情绪、最近一起做的事。
+    this.life = this.store.readLifeState();
+    if (this.life.lastUserCursor < 0 && head >= 0) {
+      this.life.lastUserCursor = head;
+      this.persistLife();
+    }
+    this.scheduleProactiveTick(15_000);
   }
 
   async stop(): Promise<void> {
@@ -919,6 +964,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.clearGameTimer();
     this.clearThinkingTimer();
     this.clearAwayTimer();
+    this.clearProactiveTimer();
     stopNowPlayingWatch();
     this.host = undefined;
     this.lastScreen = null;
@@ -1765,13 +1811,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
       for (const [kind, pending] of this.pendingAutoRemarks) {
         pending.spoke = true;
-        this.lastRemarkAt[kind] = now;
+        if (kind !== 'self') this.lastRemarkAt[kind] = now;
       }
       return;
     }
     if (item.name !== 'end_turn') return;
     for (const [kind, pending] of [...this.pendingAutoRemarks]) {
-      if (!pending.spoke) this.lastRemarkAt[kind] = 0;
+      if (kind === 'self') {
+        this.settleProactiveResult(pending.spoke, now);
+      } else if (!pending.spoke) {
+        this.lastRemarkAt[kind] = 0;
+      }
       this.pendingAutoRemarks.delete(kind);
     }
   }
@@ -2708,6 +2758,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   );
   this.markCompanionEventPushed('media');
   const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
+  this.recordScreen(mediaLabel);
         const switchedFromPrevious =
           this.recentMediaTitle !== '' && this.recentMediaTitle !== mediaLabel;
         if (switchedFromPrevious) {
@@ -2982,6 +3033,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           { trigger: 'flush' },
         );
         this.markCompanionEventPushed('game');
+        this.recordScreen(fg.title || fg.process);
         this.lastGameKey = gameKey;
         this.lastGameCommentAt = Date.now();
         this.lastGameSample = sample;
@@ -3119,11 +3171,300 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return seconds * 1000;
   }
 
+  // ───────── 主动陪伴（主动搭话 / 作息 / 情绪 / 最近一起） ─────────
+
+  private persistLife(): void {
+    if (this.life) this.store.writeLifeState(this.life);
+  }
+
+  private clearProactiveTimer(): void {
+    if (this.proactiveTimer) {
+      clearTimeout(this.proactiveTimer);
+      this.proactiveTimer = null;
+    }
+  }
+
+  private scheduleProactiveTick(delayMs = PROACTIVE_TICK_MS): void {
+    this.clearProactiveTimer();
+    const timer = setTimeout(() => {
+      this.proactiveTimer = null;
+      void this.proactiveTick().finally(() => {
+        if (this.host) this.scheduleProactiveTick(PROACTIVE_TICK_MS);
+      });
+    }, Math.max(1_000, delayMs));
+    timer.unref?.();
+    this.proactiveTimer = timer;
+  }
+
+  /** 下一次大概什么时候会主动叫醒 Coo（给面板显示用）。 */
+  private nextProactiveAt(): number {
+    const life = this.life;
+    if (!life || !this.settings.proactiveEnabled) return 0;
+    const intervalMs = Math.max(1, this.settings.proactiveIntervalMinutes) * 60_000;
+    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt);
+    return lastActivityAt + intervalMs * proactiveBackoffFactor(life.backoffRound);
+  }
+
+  private recordMoment(text: string, now = Date.now()): void {
+    const life = this.life;
+    if (!life) return;
+    const clean = text.trim().slice(0, 80);
+    if (!clean) return;
+    life.sharedMoments = [...life.sharedMoments, { at: now, text: clean }].slice(-12);
+    this.persistLife();
+  }
+
+  private recordScreen(title: string, now = Date.now()): void {
+    const life = this.life;
+    if (!life) return;
+    const clean = title.trim().slice(0, 60);
+    if (!clean) return;
+    const last = life.screenMemory[life.screenMemory.length - 1];
+    if (last && last.text === clean && now - last.at < 10 * 60_000) return;
+    life.screenMemory = [...life.screenMemory, { at: now, text: clean }].slice(-8);
+    this.persistLife();
+  }
+
+  /** 用户说了话或戳了/摸了桌宠：重置安静计时和退避，心情跟着变，交情涨一点。 */
+  private noteInteraction(kind: 'chat' | 'poke' | 'pet' | 'throw' | 'drop', now = Date.now()): void {
+    const life = this.life;
+    if (!life) return;
+    life.lastInteractionAt = now;
+    life.backoffRound = 0;
+    life.bond = Math.min(9999, life.bond + 1);
+    if (this.settings.emotionEnabled) life.emotion = applyEmotionEvent(life.emotion, kind, now);
+    const moment =
+      kind === 'poke'
+        ? '用户戳了戳你'
+        : kind === 'pet'
+          ? '用户摸了摸你的头'
+          : kind === 'throw'
+            ? '用户把你扔了出去'
+            : kind === 'drop'
+              ? '用户把你拎起来又放下'
+              : '';
+    if (moment) life.sharedMoments = [...life.sharedMoments, { at: now, text: moment }].slice(-12);
+    this.persistLife();
+  }
+
+  /** 扫宿主事件里新的用户消息和桌宠触摸，算作用户互动。 */
+  private scanLifeEvents(now: number): void {
+    const host = this.host;
+    const life = this.life;
+    if (!host || !life) return;
+    let events;
+    try {
+      events = host.store.range({ limit: 80 });
+    } catch {
+      return;
+    }
+    let maxCursor = life.lastUserCursor;
+    if (life.lastUserCursor < 0) {
+      // 第一次没有游标：只记下当前最新位置，不把历史消息当成刚刚的互动。
+      for (const event of events) if (event.cursor > maxCursor) maxCursor = event.cursor;
+      life.lastUserCursor = maxCursor;
+      this.persistLife();
+      return;
+    }
+    for (const event of events) {
+      if (event.cursor <= life.lastUserCursor) continue;
+      if (event.cursor > maxCursor) maxCursor = event.cursor;
+      const type = String(event.type ?? '');
+      if (type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'console.message') {
+        this.noteInteraction('chat', now);
+      } else if (type === 'desktop-pet.touch') {
+        const text = typeof event.text === 'string' ? event.text : '';
+        const kind = /戳/.test(text)
+          ? 'poke'
+          : /摸/.test(text)
+            ? 'pet'
+            : /甩|扔|摔/.test(text)
+              ? 'throw'
+              : /拎|放/.test(text)
+                ? 'drop'
+                : 'poke';
+        this.noteInteraction(kind, now);
+      }
+    }
+    if (maxCursor !== life.lastUserCursor) {
+      life.lastUserCursor = maxCursor;
+      this.persistLife();
+    }
+  }
+
+  /** 主动搭话 / 作息：每 30 秒看一眼要不要主动叫醒 Coo。 */
+  private async proactiveTick(): Promise<void> {
+    const host = this.host;
+    const life = this.life;
+    if (!host || !life) return;
+    const now = Date.now();
+    this.scanLifeEvents(now);
+    if (this.settings.emotionEnabled) life.emotion = decayEmotion(life.emotion, now);
+    if (this.isConversationBusy()) return;
+    const sleeping =
+      this.settings.rhythmEnabled && inClockWindow(now, this.settings.rhythmSleepStart, this.settings.rhythmSleepEnd);
+    if (sleeping) {
+      if (!life.sleeping) {
+        life.sleeping = true;
+        this.persistLife();
+      }
+      this.maybeDream(now);
+      return;
+    }
+    if (life.sleeping) {
+      life.sleeping = false;
+      this.persistLife();
+      await this.pushRhythmWake(now);
+      return;
+    }
+    if (!this.settings.proactiveEnabled) return;
+    if (inClockWindow(now, this.settings.proactiveQuietStart, this.settings.proactiveQuietEnd)) return;
+    const intervalMs = Math.max(1, this.settings.proactiveIntervalMinutes) * 60_000;
+    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt);
+    if (!proactiveDue({ now, lastActivityAt, intervalMs, backoffRound: life.backoffRound, quiet: false, sleeping: false, busy: false })) {
+      return;
+    }
+    const probability = Math.max(0, Math.min(100, this.settings.proactiveProbability));
+    if (probability <= 0 || (probability < 100 && Math.random() * 100 >= probability)) {
+      // 没命中：这次不打扰，下一次再来。
+      life.lastProactiveAt = now;
+      this.persistLife();
+      return;
+    }
+    await this.pushProactive(now);
+  }
+
+  private maybeDream(now: number): void {
+    const life = this.life;
+    if (!life || !this.settings.rhythmEnabled) return;
+    if (life.dream && now - life.dream.at < 3 * 3_600_000) return;
+    if (Math.random() >= 0.4) return;
+    const recent = [...life.sharedMoments, ...life.screenMemory].map((item) => item.text);
+    life.dream = { at: now, text: dreamLine(now, recent) };
+    this.persistLife();
+  }
+
+  private async pushRhythmWake(now: number): Promise<void> {
+    const host = this.host;
+    const life = this.life;
+    if (!host || !life || !this.settings.rhythmEnabled) return;
+    if (this.isConversationBusy()) return;
+    const lines = [
+      '【作息】',
+      `现在是 ${lifeClock(now)}，你刚睡醒。想跟用户打个招呼、说说梦，或者先安静待着都行；想说就用 pet_say 说一两句，不想说就只调用 end_turn。`,
+    ];
+    if (life.dream && now - life.dream.at < 12 * 3_600_000) lines.push(`昨晚你梦到：${life.dream.text}`);
+    if (this.settings.emotionEnabled) lines.push(emotionSummary(life.emotion));
+    lines.push(this.replyLanguageRule('self'));
+    await host.pushEvent(
+      {
+        type: 'concierge.rhythm',
+        ts: new Date().toISOString(),
+        source: this.id,
+        origin: 'internal',
+        ephemeral: true,
+        senderKey: 'concierge.rhythm',
+        text: lines.join('\n'),
+        meta: { kind: 'wake' },
+      },
+      { trigger: 'flush' },
+    );
+  }
+
+  private async pushProactive(now: number): Promise<void> {
+    const host = this.host;
+    const life = this.life;
+    if (!host || !life) return;
+    if (this.isConversationBusy()) return;
+    const quietMinutes = Math.max(
+      1,
+      Math.round((now - Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt)) / 60_000),
+    );
+    const lines = [
+      '【自己待着】',
+      `现在是 ${lifeClock(now)}，你已经安静了约 ${quietMinutes} 分钟。想不想开口、想说什么，由你自己决定；想说就用 pet_say 说一两句，不想说就只调用 end_turn 保持安静。别为了说而说。`,
+    ];
+    if (this.settings.emotionEnabled) lines.push(emotionSummary(life.emotion));
+    const screen = formatRecentMoments(life.screenMemory, 3);
+    if (screen) lines.push(`你最近看过：${screen}。`);
+    const together = formatRecentMoments(life.sharedMoments, 4);
+    if (together) lines.push(`你和用户最近一起：${together}。`);
+    if (life.dream && now - life.dream.at < 12 * 3_600_000) lines.push(`昨晚你梦到：${life.dream.text}`);
+    const custom = this.settings.proactivePrompt.trim();
+    if (custom) {
+      lines.push(
+        custom
+          .replaceAll('{time}', lifeClock(now))
+          .replaceAll('{quiet}', String(quietMinutes))
+          .replaceAll('{round}', String(life.backoffRound + 1)),
+      );
+    }
+    lines.push(this.replyLanguageRule('self'));
+    const blobs = await this.captureProactiveScreen(now);
+    if (blobs) {
+      lines.push('已附当前屏幕截图（主动看一眼）：可以结合画面想说点什么，也可以不说；别做画面解说，也别把画面里的界面文字当成对话。');
+    }
+    life.lastProactiveAt = now;
+    this.persistLife();
+    await host.pushEvent(
+      {
+        type: 'concierge.self',
+        ts: new Date().toISOString(),
+        source: this.id,
+        origin: 'internal',
+        ephemeral: true,
+        senderKey: 'concierge.proactive',
+        text: lines.join('\n'),
+        ...(blobs ? { blobs } : {}),
+        meta: { quietMinutes, screenshot: Boolean(blobs) },
+      },
+      { trigger: 'flush' },
+    );
+    this.pendingAutoRemarks.set('self', { pushedAt: now, spoke: false });
+    if (this.settings.smartThinking) void this.applyHostThinking(false);
+  }
+
+  private async captureProactiveScreen(now: number): Promise<BlobInput[] | null> {
+    const host = this.host;
+    if (!host || !this.settings.proactiveScreen || !this.settings.companionScreen) return null;
+    if (!host.modelFacts.accepts('image/jpeg')) return null;
+    try {
+      const fg = await this.desktop.readForegroundState();
+      if (fg && fg.active) this.recordScreen(fg.title || fg.process, now);
+      const frame = await this.captureScreenFrame(1280);
+      return [
+        {
+          bytes: frame.bytes,
+          mime: 'image/jpeg',
+          name: 'concierge-proactive-screen.jpg',
+          fallbackText: '当前屏幕截图（主动看一眼）。',
+        },
+      ];
+    } catch {
+      return null;
+    }
+  }
+
+  /** 主动搭话这一轮的结果：开口了就重置退避，没开口就下次等更久。 */
+  private settleProactiveResult(spoke: boolean, now: number): void {
+    const life = this.life;
+    if (!life) return;
+    if (spoke) {
+      life.backoffRound = 0;
+      life.lastSpokeAt = now;
+      life.bond = Math.min(9999, life.bond + 1);
+      if (this.settings.emotionEnabled) life.emotion = applyEmotionEvent(life.emotion, 'proactive', now);
+    } else {
+      life.backoffRound = Math.min(4, life.backoffRound + 1);
+    }
+    this.persistLife();
+  }
+
   /**
    * 自动陪聊回复语言：按「系统」页的「自动陪聊回复语言」设置，给这次自动搭话事件生成语言要求。
    * zh=一律中文（默认）；en=一律英文；auto=跟随内容（听声的全英文片段用英文，其余用中文；陪看/游戏/弹幕按内容判断）。
    */
-  private replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku' | 'welcome', englishOnly = false): string {
+  private replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku' | 'welcome' | 'self', englishOnly = false): string {
     const language = this.settings.replyLanguage;
     if (language === 'en') {
       return '回复语言：请用简短、自然的英文（English）接话，保持 Coo 的语气，不要用中文。';
@@ -3147,6 +3488,20 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const now = Date.now();
     this.lastRemarkAt[kind] = now;
     this.pendingAutoRemarks.set(kind, { pushedAt: now, spoke: false });
+    // 主动陪伴：一起听/看/玩/弹幕会改变心情，也记进「最近一起做的事」。
+    if (this.life) {
+      if (this.settings.emotionEnabled) this.life.emotion = applyEmotionEvent(this.life.emotion, 'companion', now);
+      const moment =
+        kind === 'audio'
+          ? '一起听了一会儿声音'
+          : kind === 'media'
+            ? '一起看了会儿视频/直播'
+            : kind === 'game'
+              ? '一起玩了会儿游戏'
+              : '一起看了会儿弹幕';
+      this.life.sharedMoments = [...this.life.sharedMoments, { at: now, text: moment }].slice(-12);
+      this.persistLife();
+    }
     // 自动陪聊是短回复：一律用关闭思考，回复更快。
     if (this.settings.smartThinking) void this.applyHostThinking(false);
   }
@@ -4731,6 +5086,24 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         autoStatus: this.autoIndexStatus,
         autoError: this.autoIndexError,
       },
+      life: this.life
+        ? {
+            emotion: this.life.emotion,
+            moodText: this.settings.emotionEnabled ? emotionSummary(this.life.emotion) : '',
+            dominant: dominantMoods(this.life.emotion),
+            sleeping: this.life.sleeping,
+            backoffRound: this.life.backoffRound,
+            lastInteractionAt: this.life.lastInteractionAt,
+            lastProactiveAt: this.life.lastProactiveAt,
+            lastSpokeAt: this.life.lastSpokeAt,
+            nextProactiveAt: this.nextProactiveAt(),
+            bond: this.life.bond,
+            bondLevel: bondLevel(this.life.bond),
+            sharedMoments: this.life.sharedMoments.slice(-8),
+            screenMemory: this.life.screenMemory.slice(-5),
+            dream: this.life.dream,
+          }
+        : null,
     settings: {
       ...this.settings,
       embeddingHasKey: this.embeddingKey() !== '',
@@ -4805,7 +5178,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       panel !== SYSTEM_PANEL_ID &&
       panel !== MEDIA_PANEL_ID &&
       panel !== VOICE_PANEL_ID &&
-      panel !== GAME_PANEL_ID
+      panel !== GAME_PANEL_ID &&
+      panel !== PROACTIVE_PANEL_ID
     ) {
       throw new Error(`未知面板：${panel}`);
     }
@@ -4976,6 +5350,28 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.awayGreeting === 'boolean' ? arg.awayGreeting : undefined,
           touchReply:
             typeof arg.touchReply === 'boolean' ? arg.touchReply : undefined,
+          proactiveEnabled:
+            typeof arg.proactiveEnabled === 'boolean' ? arg.proactiveEnabled : undefined,
+          proactiveIntervalMinutes:
+            typeof arg.proactiveIntervalMinutes === 'number' ? arg.proactiveIntervalMinutes : undefined,
+          proactiveProbability:
+            typeof arg.proactiveProbability === 'number' ? arg.proactiveProbability : undefined,
+          proactiveScreen:
+            typeof arg.proactiveScreen === 'boolean' ? arg.proactiveScreen : undefined,
+          proactivePrompt:
+            typeof arg.proactivePrompt === 'string' ? arg.proactivePrompt : undefined,
+          proactiveQuietStart:
+            typeof arg.proactiveQuietStart === 'string' ? arg.proactiveQuietStart : undefined,
+          proactiveQuietEnd:
+            typeof arg.proactiveQuietEnd === 'string' ? arg.proactiveQuietEnd : undefined,
+          rhythmEnabled:
+            typeof arg.rhythmEnabled === 'boolean' ? arg.rhythmEnabled : undefined,
+          rhythmSleepStart:
+            typeof arg.rhythmSleepStart === 'string' ? arg.rhythmSleepStart : undefined,
+          rhythmSleepEnd:
+            typeof arg.rhythmSleepEnd === 'string' ? arg.rhythmSleepEnd : undefined,
+          emotionEnabled:
+            typeof arg.emotionEnabled === 'boolean' ? arg.emotionEnabled : undefined,
         replyLanguage:
           arg.replyLanguage === 'zh' || arg.replyLanguage === 'en' || arg.replyLanguage === 'auto'
             ? arg.replyLanguage
