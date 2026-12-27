@@ -2905,8 +2905,6 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         return;
       }
       const trigger = change.changed ? 'visual-change' : 'fallback';
-      // 抖音/B站切到新视频时画面明显变化：旧视频还在缓冲/转写的音频立刻作废。
-      if (change.changed) this.dropAudioForContentSwitch();
       const appLabel = title || fg.process || '前台窗口';
       const lines = [
         `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的当前屏幕画面。`,
