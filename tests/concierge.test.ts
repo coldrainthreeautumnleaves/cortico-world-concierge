@@ -19,11 +19,17 @@ import { parseBaiduResults } from '../src/web-search.ts';
 import { cleanOcrText, danmakuAuthorNames, formatOcrForPrompt, likelyDanmakuLine } from '../src/ocr.ts';
 import {
   LiveCommentTracker,
+  LIVE_WEIGHT_DEFAULTS,
+  byLiveWeight,
   classifyLiveComment,
+  detectLiveEndedPage,
   feedableLiveComments,
   formatLiveCommentLine,
+  normalizeLiveWeights,
   parseLiveComments,
+  weightOfLiveComment,
 } from '../src/live-comments.ts';
+import { LiveCommentMemory } from '../src/live-memory.ts';
 import { normalizeLiveWindowBinding } from '../src/store.ts';
 import { FakeHost } from './helpers/fake-host.ts';
 
@@ -72,7 +78,10 @@ describe('Concierge World', () => {
       'concierge_review',
       'concierge_web_search',
     ]);
-    expect(world.envPromptVars()).toEqual({});
+    const promptVars = world.envPromptVars();
+    expect(promptVars['live.window']).toBe('未选择');
+    expect(promptVars['live.state']).toBe('未绑定直播窗口');
+    expect(promptVars['live.memory']).toContain('还没有记住');
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');
@@ -1372,6 +1381,51 @@ describe('Concierge World', () => {
     expect(normalized?.crop.width).toBeCloseTo(0.05);
     expect(normalized?.crop.height).toBe(1);
     expect(normalizeLiveWindowBinding({ hwnd: '', pid: 1 })).toBeNull();
+  });
+
+  it('直播回复权重：礼物先于关注先于聊天，权重 0 只看不投喂，取值收拢到 0–10', () => {
+    const weights = normalizeLiveWeights({ chat: 1, gift: 12, follow: -3, enter: 0.34 });
+    expect(weights).toEqual({ chat: 1, gift: 10, follow: 0, enter: 0.3 });
+    expect(weightOfLiveComment(LIVE_WEIGHT_DEFAULTS, 'gift')).toBe(3);
+    const rows = [
+      { kind: 'enter' as const, at: 1 },
+      { kind: 'chat' as const, at: 2 },
+      { kind: 'gift' as const, at: 3 },
+      { kind: 'follow' as const, at: 4 },
+    ];
+    expect(byLiveWeight(LIVE_WEIGHT_DEFAULTS, rows).map((row) => row.kind)).toEqual(['gift', 'follow', 'chat']);
+  });
+
+  it('直播复盘/结束页识别：带「直播已结束」和复盘栏目名才算，普通聊天不算', () => {
+    expect(detectLiveEndedPage([{ text: '直播已结束' }, { text: '直播复盘' }])).toBe(true);
+    expect(detectLiveEndedPage([{ text: '直播已结束' }, { text: '数据汇总' }])).toBe(true);
+    expect(detectLiveEndedPage([{ text: '直播已结束' }])).toBe(false);
+    expect(detectLiveEndedPage([{ text: '南筏：今天打本吗？' }, { text: '直播复盘是什么意思' }])).toBe(false);
+  });
+
+  it('弹幕记忆：同人同句 10 分钟内去重、可改文字/备注/删除/清空，最近 10 条摘要', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'concierge-live-mem-'));
+    try {
+      const memory = new LiveCommentMemory({ dir });
+      const first = memory.add({ sender: '南筏', text: '今天打本吗？', kind: 'chat', at: 1_000 });
+      expect(first).toBeTruthy();
+      memory.add({ sender: '南筏', text: '今天打本吗？', kind: 'chat', at: 2_000 });
+      expect(memory.size).toBe(1);
+      memory.add({ sender: '南筏', text: '今天打本吗？', kind: 'chat', at: 11 * 60 * 1000 });
+      expect(memory.size).toBe(2);
+      memory.update(first!.id, { text: '今天打本吗', note: '常客' });
+      memory.attachReply({ id: first!.id }, '打呀');
+      const digest = memory.digest(10);
+      expect(digest).toContain('南筏（弹幕）：今天打本吗（备注：常客） → 你回过：打呀');
+      expect(memory.remove(first!.id).removed).toBe(1);
+      expect(memory.size).toBe(1);
+      const reloaded = new LiveCommentMemory({ dir });
+      expect(reloaded.size).toBe(1);
+      expect(reloaded.clear().removed).toBe(1);
+      expect(new LiveCommentMemory({ dir }).size).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

@@ -183,6 +183,39 @@ const ZH = {
   liveCropSaved: '评论区已保存。',
   liveUnbound: '已解绑直播窗口。',
   liveLoading: '正在读取…',
+  liveEnabledLabel: '开始采集（抓直播窗口评论区）',
+  liveEnabledDesc: '关掉只暂停抓这个窗口，不删除绑定和评论区；整屏弹幕也不会接管这个窗口。',
+  liveReplyLabel: '交给 Coo 回复（自己从新评论里挑着说）',
+  liveReplyDesc: '关掉后仍会抓评论并记进弹幕记忆，但不会自动让 Coo 开口。',
+  liveSelfNamesLabel: '自己的昵称（逗号分隔）：识别到这些人的发言不接、不记记忆',
+  liveSelfNamesPlaceholder: '例如：我的抖音昵称',
+  liveSaveNames: '保存昵称',
+  liveNamesSaved: '昵称已保存。',
+  liveWeightsTitle: '回复权重（0–10，数字大的先交给 Coo；0 只看不投喂）',
+  liveWeightChat: '聊天',
+  liveWeightGift: '礼物',
+  liveWeightFollow: '关注',
+  liveWeightEnter: '进场',
+  liveWeightsSave: '保存权重',
+  liveWeightsSaved: '回复权重已保存。',
+  liveRowsTitle: '最近识别到的评论（可手动交给 Coo 回复；不会发进直播间）',
+  liveRowsEmpty: '还没有识别到评论。',
+  liveDeliver: '交给 Coo 回复',
+  liveDelivered: '已交给 Coo',
+  liveDeliverRequested: '已交给 Coo。',
+  liveMemoryTitle: '弹幕记忆（只存在这台电脑；最近 10 条进 Coo 上下文）',
+  liveMemoryEmpty: '还没有弹幕记忆。',
+  liveMemorySave: '保存',
+  liveMemoryDelete: '删除',
+  liveMemoryNotePlaceholder: '备注（可选）',
+  liveMemoryClear: '清空全部',
+  liveMemoryClearConfirm: '确定清空全部弹幕记忆？',
+  liveMemorySaved: '弹幕记忆已更新。',
+  liveBaseline: '首帧基线（只当历史）',
+  liveNoText: '评论区没有文字',
+  liveFiltered: '只有界面字/没有评论',
+  liveEnded: '直播已结束/复盘页，已暂停',
+  liveEndedWarn: '当前是直播复盘/结束页，没有实时评论；请切回直播画面后再预览并框选评论区。',
   voiceTitle: '朗读',
   voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音失败时自动回退本机中文语音。',
   voiceSwitchesTitle: '开关',
@@ -400,6 +433,39 @@ const EN = {
   liveCropSaved: 'Comments area saved.',
   liveUnbound: 'Live window unbound.',
   liveLoading: 'Reading…',
+  liveEnabledLabel: 'Capture (read the live window comments)',
+  liveEnabledDesc: 'Turning this off only pauses capture of this window; the bound window and comments area stay saved, and the screen danmaku watcher does not take over this window.',
+  liveReplyLabel: 'Hand to Coo to reply (pick from fresh comments by itself)',
+  liveReplyDesc: 'When off, comments are still captured and written to comment memory, but Coo is not asked to speak automatically.',
+  liveSelfNamesLabel: 'Your own nicknames (comma separated): their lines are not fed or remembered',
+  liveSelfNamesPlaceholder: 'e.g. my Douyin nickname',
+  liveSaveNames: 'Save nicknames',
+  liveNamesSaved: 'Nicknames saved.',
+  liveWeightsTitle: 'Reply weights (0–10, higher goes to Coo first; 0 = show only, do not feed)',
+  liveWeightChat: 'Chat',
+  liveWeightGift: 'Gift',
+  liveWeightFollow: 'Follow',
+  liveWeightEnter: 'Enter',
+  liveWeightsSave: 'Save weights',
+  liveWeightsSaved: 'Reply weights saved.',
+  liveRowsTitle: 'Recently recognised comments (hand one to Coo manually; it is never sent into the live room)',
+  liveRowsEmpty: 'No comments recognised yet.',
+  liveDeliver: 'Hand to Coo',
+  liveDelivered: 'Handed to Coo',
+  liveDeliverRequested: 'Handed to Coo.',
+  liveMemoryTitle: 'Comment memory (stored only on this computer; last 10 entries go into Coo context)',
+  liveMemoryEmpty: 'No comment memory yet.',
+  liveMemorySave: 'Save',
+  liveMemoryDelete: 'Delete',
+  liveMemoryNotePlaceholder: 'Note (optional)',
+  liveMemoryClear: 'Clear all',
+  liveMemoryClearConfirm: 'Clear all comment memory?',
+  liveMemorySaved: 'Comment memory updated.',
+  liveBaseline: 'first-frame baseline (history only)',
+  liveNoText: 'no text in the comments area',
+  liveFiltered: 'only UI text / no comments',
+  liveEnded: 'live ended / recap page — paused',
+  liveEndedWarn: 'This is the post-live recap page with no live comments; switch back to the live picture, then preview and select the comments area again.',
   voiceTitle: 'Voice',
   voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails it falls back to the local Chinese SAPI voice.',
   voiceSwitchesTitle: 'Switches',
@@ -1818,7 +1884,76 @@ function mountMedia(ctx) {
   livePreviewWrap.append(livePreviewImg, liveCropBox);
   const liveResult = node('pre', 'concierge-live-result');
   liveResult.hidden = true;
-  liveCard.append(liveHead, liveStatus, liveControls, liveActions, liveTip, livePreviewWrap, liveResult);
+  const liveSwitchList = node('div', 'concierge-switch-list concierge-live-switches');
+  const liveSwitchBoxes = {};
+  for (const item of [
+    { key: 'liveEnabled', label: S.liveEnabledLabel, desc: S.liveEnabledDesc },
+    { key: 'liveReplyEnabled', label: S.liveReplyLabel, desc: S.liveReplyDesc },
+  ]) {
+    const itemRow = node('div', 'concierge-switch-row');
+    const box = ui.checkbox(item.label, {
+      checked: true,
+      onChange: (checked) => void saveLiveSwitch(item.key, checked),
+    });
+    box.el.classList.add('concierge-check');
+    liveSwitchBoxes[item.key] = box;
+    itemRow.append(box.el, node('p', 'concierge-switch-desc', item.desc));
+    liveSwitchList.append(itemRow);
+  }
+  const liveWeightsWrap = node('div', 'concierge-live-weights');
+  const liveWeightsTitle = node('h4', 'concierge-live-subtitle', S.liveWeightsTitle);
+  const liveWeightsRow = node('div', 'concierge-live-weight-row');
+  const liveWeightInputs = {};
+  for (const [kind, label] of [
+    ['chat', S.liveWeightChat],
+    ['gift', S.liveWeightGift],
+    ['follow', S.liveWeightFollow],
+    ['enter', S.liveWeightEnter],
+  ]) {
+    const input = node('input', 'concierge-live-weight-input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '10';
+    input.step = '0.1';
+    input.setAttribute('aria-label', label);
+    liveWeightInputs[kind] = input;
+    const field = node('label', 'concierge-live-weight-field');
+    field.append(node('span', '', label), input);
+    liveWeightsRow.append(field);
+  }
+  const liveSaveWeightsButton = ui.button(S.liveWeightsSave, { size: 'sm', onClick: () => void saveLiveWeights() });
+  liveWeightsRow.append(liveSaveWeightsButton);
+  liveWeightsWrap.append(liveWeightsTitle, liveWeightsRow);
+  const liveNamesRow = node('div', 'concierge-live-names');
+  const liveNamesLabel = node('label', 'concierge-live-subtitle', S.liveSelfNamesLabel);
+  const liveNamesInput = ui.input({ placeholder: S.liveSelfNamesPlaceholder });
+  liveNamesInput.classList.add('concierge-embed-input');
+  const liveNamesSave = ui.button(S.liveSaveNames, { size: 'sm', onClick: () => void saveLiveNames() });
+  liveNamesRow.append(liveNamesLabel, liveNamesInput, liveNamesSave);
+  const liveRowsWrap = node('div', 'concierge-live-rows');
+  const liveRowsTitle = node('h4', 'concierge-live-subtitle', S.liveRowsTitle);
+  const liveRowsList = node('div', 'concierge-live-row-list');
+  liveRowsWrap.append(liveRowsTitle, liveRowsList);
+  const liveMemoryWrap = node('div', 'concierge-live-memory');
+  const liveMemoryTitle = node('h4', 'concierge-live-subtitle', S.liveMemoryTitle);
+  const liveMemoryList = node('div', 'concierge-live-memory-list');
+  const liveMemoryClearButton = ui.button(S.liveMemoryClear, { size: 'sm', onClick: () => void clearLiveMemory() });
+  liveMemoryClearButton.classList.add('concierge-ghost');
+  liveMemoryWrap.append(liveMemoryTitle, liveMemoryList, liveMemoryClearButton);
+  liveCard.append(
+    liveHead,
+    liveStatus,
+    liveSwitchList,
+    liveControls,
+    liveActions,
+    liveTip,
+    livePreviewWrap,
+    liveResult,
+    liveWeightsWrap,
+    liveNamesRow,
+    liveRowsWrap,
+    liveMemoryWrap,
+  );
   shell.append(hero, status, card, asrCard, liveCard);
   root.append(shell);
 
@@ -1927,6 +2062,10 @@ function mountMedia(ctx) {
       const crop = win.crop || {};
       const statusMap = {
         watching: S.liveWatching,
+        baseline: S.liveBaseline,
+        noText: S.liveNoText,
+        filtered: S.liveFiltered,
+        ended: S.liveEnded,
         paused: S.livePaused,
         error: S.liveError,
         idle: S.liveIdle,
@@ -1934,7 +2073,7 @@ function mountMedia(ctx) {
       const at = live.lastAt ? new Date(live.lastAt).toLocaleTimeString() : '';
       let text = `${S.liveBoundPrefix}${win.title || win.processName}（${win.processName}） · ${statusMap[live.status] || S.liveIdle}${at ? ' ' + at : ''} · ${S.liveRegionPrefix}${Math.round((crop.x || 0) * 100)}%, ${Math.round((crop.y || 0) * 100)}%, ${Math.round((crop.width || 0) * 100)}% × ${Math.round((crop.height || 0) * 100)}%`;
       if (live.error) text += ` · ${live.error}`;
-      setLiveStatus(text, live.status === 'error');
+      setLiveStatus(text, live.status === 'error' || live.status === 'ended');
       if (liveSelection == null) liveSelection = crop;
     } else {
       setLiveStatus(S.liveNotBound, false);
@@ -1945,6 +2084,181 @@ function mountMedia(ctx) {
     liveInspectButton.disabled = !win;
     liveUnbindButton.disabled = !win;
     drawLiveCropBox();
+    renderLiveSwitches();
+    syncLiveInputs();
+    renderLiveRows();
+    renderLiveMemory();
+  }
+
+  function renderLiveSwitches() {
+    liveSwitchBoxes.liveEnabled.setChecked(state.settings?.liveEnabled !== false);
+    liveSwitchBoxes.liveReplyEnabled.setChecked(state.settings?.liveReplyEnabled !== false);
+  }
+
+  function syncLiveInputs() {
+    const weights = state.settings?.liveWeights || { chat: 1, gift: 3, follow: 1.5, enter: 0 };
+    for (const kind of ['chat', 'gift', 'follow', 'enter']) {
+      const input = liveWeightInputs[kind];
+      if (input && document.activeElement !== input) input.value = String(weights[kind] ?? '');
+    }
+    if (liveNamesInput && document.activeElement !== liveNamesInput) {
+      liveNamesInput.value = state.settings?.liveSelfNames ?? '';
+    }
+  }
+
+  async function saveLiveSwitch(key, checked) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ [key]: checked }]);
+      renderLiveSwitches();
+      renderLiveState();
+      setStatus('');
+    } catch (error) {
+      renderLiveSwitches();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveLiveWeights() {
+    const next = {};
+    for (const kind of ['chat', 'gift', 'follow', 'enter']) {
+      const value = Number(liveWeightInputs[kind].value);
+      if (!Number.isFinite(value) || value < 0 || value > 10) {
+        setStatus(S.opError + S.liveWeightsTitle, true);
+        return;
+      }
+      next[kind] = value;
+    }
+    try {
+      state = await ctx.invoke('saveSettings', [{ liveWeights: next }]);
+      syncLiveInputs();
+      setStatus(S.liveWeightsSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveLiveNames() {
+    try {
+      state = await ctx.invoke('saveSettings', [{ liveSelfNames: liveNamesInput.value }]);
+      syncLiveInputs();
+      setStatus(S.liveNamesSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  const liveKindText = (kind) =>
+    kind === 'gift'
+      ? S.liveWeightGift
+      : kind === 'follow'
+        ? S.liveWeightFollow
+        : kind === 'enter'
+          ? S.liveWeightEnter
+          : S.liveWeightChat;
+
+  function renderLiveRows() {
+    liveRowsList.innerHTML = '';
+    const rows = Array.isArray(state.live?.rows) ? state.live.rows : [];
+    if (rows.length === 0) {
+      liveRowsList.append(node('p', 'concierge-live-empty', S.liveRowsEmpty));
+      return;
+    }
+    for (const row of [...rows].reverse().slice(0, 14)) {
+      const item = node('div', 'concierge-live-row');
+      const label = node(
+        'span',
+        'concierge-live-row-text',
+        `${row.sender}：${row.text}（${liveKindText(row.kind)}，${Math.round((row.weight ?? 0) * 10) / 10}）`,
+      );
+      const button = ui.button(row.delivered ? S.liveDelivered : S.liveDeliver, {
+        size: 'sm',
+        onClick: () => void deliverLiveRow(row.id),
+      });
+      button.disabled = row.delivered === true;
+      item.append(label, button);
+      liveRowsList.append(item);
+    }
+  }
+
+  async function deliverLiveRow(id) {
+    try {
+      state = await ctx.invoke('liveDeliver', [{ id }]);
+      renderLiveState();
+      setStatus(S.liveDeliverRequested);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  function renderLiveMemory() {
+    const memory = state.live?.memory || { items: [], size: 0 };
+    const items = Array.isArray(memory.items) ? memory.items : [];
+    liveMemoryTitle.textContent = `${S.liveMemoryTitle}（${memory.size ?? items.length}）`;
+    liveMemoryList.innerHTML = '';
+    if (items.length === 0) {
+      liveMemoryList.append(node('p', 'concierge-live-empty', S.liveMemoryEmpty));
+      return;
+    }
+    for (const entry of [...items].reverse()) {
+      const row = node('div', 'concierge-live-memory-row');
+      const head = node(
+        'div',
+        'concierge-live-memory-head',
+        `${entry.sender}（${liveKindText(entry.kind)}）${entry.reply ? ` · 你回过：${entry.reply}` : ''}`,
+      );
+      const textInput = ui.input({});
+      textInput.value = entry.text || '';
+      textInput.classList.add('concierge-embed-input');
+      const noteInput = ui.input({ placeholder: S.liveMemoryNotePlaceholder || '' });
+      noteInput.value = entry.note || '';
+      noteInput.classList.add('concierge-embed-input');
+      const saveButton = ui.button(S.liveMemorySave, {
+        size: 'sm',
+        onClick: () => void updateLiveMemory(entry.id, textInput.value, noteInput.value),
+      });
+      const deleteButton = ui.button(S.liveMemoryDelete, {
+        size: 'sm',
+        onClick: () => void removeLiveMemory(entry.id),
+      });
+      const fields = node('div', 'concierge-live-memory-fields');
+      fields.append(textInput, noteInput, saveButton, deleteButton);
+      row.append(head, fields);
+      liveMemoryList.append(row);
+    }
+  }
+
+  async function updateLiveMemory(id, text, note) {
+    try {
+      const result = await ctx.invoke('liveMemoryUpdate', [{ id, text, note }]);
+      state = { ...state, live: { ...(state.live || {}), memory: result.memory } };
+      renderLiveMemory();
+      setStatus(S.liveMemorySaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function removeLiveMemory(id) {
+    try {
+      const result = await ctx.invoke('liveMemoryRemove', [{ id }]);
+      state = { ...state, live: { ...(state.live || {}), memory: result.memory } };
+      renderLiveMemory();
+      setStatus(S.liveMemorySaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function clearLiveMemory() {
+    if (!window.confirm(S.liveMemoryClearConfirm)) return;
+    try {
+      const result = await ctx.invoke('liveMemoryClear', [{ confirm: true }]);
+      state = { ...state, live: { ...(state.live || {}), memory: result.memory } };
+      renderLiveMemory();
+      setStatus(S.liveMemorySaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
   }
 
   async function refreshLiveWindows() {
@@ -2001,7 +2315,11 @@ function mountMedia(ctx) {
       liveTip.hidden = false;
       liveSelection = state.live?.window?.crop || null;
       drawLiveCropBox();
-      setStatus('');
+      if (result.page === 'ended') {
+        setLiveStatus(result.warning || S.liveEndedWarn, true);
+      } else {
+        setStatus('');
+      }
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }

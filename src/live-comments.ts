@@ -253,3 +253,44 @@ export function formatLiveCommentLine(comment: LiveComment): string {
 export function feedableLiveComments(comments: LiveComment[]): LiveComment[] {
   return comments.filter((comment) => comment.kind !== 'enter');
 }
+
+export type LiveWeights = Record<LiveCommentKind, number>;
+
+/** 默认回复权重：礼物最优先、关注其次、聊天 1、进场只看不投喂（0）。 */
+export const LIVE_WEIGHT_DEFAULTS: LiveWeights = { chat: 1, gift: 3, follow: 1.5, enter: 0 };
+
+/** 权重统一收拢到 0–10、保留一位小数；缺省/非法值回退默认。 */
+export function normalizeLiveWeights(input: unknown): LiveWeights {
+  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const one = (kind: LiveCommentKind) => {
+    const value = raw[kind];
+    if (typeof value !== 'number' || !Number.isFinite(value)) return LIVE_WEIGHT_DEFAULTS[kind];
+    return Math.round(Math.max(0, Math.min(10, value)) * 10) / 10;
+  };
+  return { chat: one('chat'), gift: one('gift'), follow: one('follow'), enter: one('enter') };
+}
+
+export function weightOfLiveComment(weights: LiveWeights, kind: LiveCommentKind): number {
+  const value = weights[kind];
+  return Number.isFinite(value) ? Math.max(0, Math.min(10, value)) : LIVE_WEIGHT_DEFAULTS[kind];
+}
+
+/** 投喂顺序：权重大的先答，权重 0 的直接排除（只显示/只记记忆，不交给 Coo）。 */
+export function byLiveWeight<T extends { kind: LiveCommentKind; at?: number }>(weights: LiveWeights, rows: T[]): T[] {
+  return rows
+    .map((row) => ({ row, weight: weightOfLiveComment(weights, row.kind) }))
+    .filter((entry) => entry.weight > 0)
+    .sort((a, b) => b.weight - a.weight || (a.row.at ?? 0) - (b.row.at ?? 0))
+    .map((entry) => entry.row);
+}
+
+export function liveKindLabel(kind: LiveCommentKind): string {
+  return kind === 'gift' ? '礼物' : kind === 'follow' ? '关注' : kind === 'enter' ? '进场' : '聊天';
+}
+
+/** 直播复盘/结束页：有「直播已结束」且带「直播复盘 / 数据汇总 / 直播回放分析 / 本场榜」等复盘栏目名。 */
+export function detectLiveEndedPage(lines: Array<{ text: string }>): boolean {
+  const labels = lines.map((line) => normalizeLiveText(line.text).replace(/\s/g, ''));
+  const joined = labels.join('\n');
+  return /直播已结束/.test(joined) && /直播复盘|数据汇总|直播回放分析|本场榜/.test(joined);
+}

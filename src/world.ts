@@ -99,11 +99,16 @@ import {
 } from './live-capture.ts';
 import {
   LiveCommentTracker,
-  feedableLiveComments,
+  detectLiveEndedPage,
   formatLiveCommentLine,
+  liveKindLabel,
   normalizeLiveText,
   parseLiveComments,
+  weightOfLiveComment,
+  type LiveCommentKind,
+  type LiveWeights,
 } from './live-comments.ts';
+import { LiveCommentMemory } from './live-memory.ts';
 
 const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const PANEL_ID = 'notebook';
@@ -499,7 +504,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private readonly danmakuSeen = new Map<string, number>();
   /** 同一帧里认出的作者水印名；OCR 不一定每帧都读到 @ 行，记住约 3 分钟，含这个名字的水印/标题行都不是弹幕。 */
   private readonly recentDanmakuAuthors = new Map<string, number>();
-  private pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number; source?: 'screen' | 'window' }> = [];
+  private pendingDanmaku: Array<{
+    text: string;
+    zone: string;
+    lastSeen: number;
+    source?: 'screen' | 'window';
+    weight?: number;
+    kind?: LiveCommentKind;
+    id?: string;
+    sender?: string;
+    body?: string;
+    at?: number;
+  }> = [];
   /** 最近 Coo 自己说过的气泡内容；屏幕 OCR 会把这些字再读回来，不能当成弹幕递回给自己。 */
   private readonly recentSelfSpeech: Array<{ key: string; at: number }> = [];
   /** 绑定的直播窗口（WGC 抓窗口 + 评论区 OCR）；窗口被遮挡也能读，不要求在前台。 */
@@ -507,11 +523,27 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private liveCommentTracker = new LiveCommentTracker();
   private liveWindowTimer: ReturnType<typeof setTimeout> | null = null;
   private liveWindowPolling = false;
-  private liveWindowStatus: 'idle' | 'watching' | 'paused' | 'error' = 'idle';
+  private liveWindowStatus: 'idle' | 'baseline' | 'watching' | 'noText' | 'filtered' | 'ended' | 'paused' | 'error' = 'idle';
   private liveWindowError = '';
   private liveWindowLastAt = 0;
   private liveWindowLastVisible: string[] = [];
   private liveWindowRawLines: string[] = [];
+  /** 直播评论记忆（本机 JSON，可改可删；最近 10 条进 Coo 上下文）。 */
+  private readonly liveMemory: LiveCommentMemory;
+  /** 本次直播里识别到的新评论（面板用，含权重和是否已交给 Coo）。 */
+  private liveRows: Array<{
+    id: string;
+    sender: string;
+    text: string;
+    kind: LiveCommentKind;
+    at: number;
+    weight: number;
+    delivered?: boolean;
+  }> = [];
+  /** 刚交给 Coo 回复的评论：等 Coo 下一次 pet_say 后把它写回记忆里的「你回过」。 */
+  private liveReplyTargets: Array<{ id?: string; sender: string; text: string; at: number }> = [];
+  private liveEmptyPolls = 0;
+  private liveEnded = false;
   private lastMediaKey = '';
   private lastMediaWasVideo = false;
   private lastMediaCommentAt = 0;
@@ -595,13 +627,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   constructor(options: ConciergeWorldOptions) {
     this.opts = options;
     this.store = new ConciergeStore(options.dataDir);
+    this.liveMemory = new LiveCommentMemory({ dir: options.dataDir });
     this.settings = this.store.readSettings();
     this.autoMemoryState = this.store.readAutoMemoryState();
   }
 
-  /** 环境模板没有占位符，返回空对象表示使用模板原文。 */
+  /** 环境提示词里的直播占位符：当前绑定窗口、采集/回复状态、最近 10 条弹幕记忆。 */
   envPromptVars(): Record<string, string> {
-    return {};
+    const binding = this.settings.liveWindow;
+    const state = !binding
+      ? '未绑定直播窗口'
+      : !this.settings.liveEnabled
+        ? '已暂停采集'
+        : this.settings.liveReplyEnabled
+          ? '读取并交给 Coo 回复'
+          : '仅识别（不交给 Coo 回复）';
+    return {
+      'live.window': binding ? `${binding.title || binding.processName}（${binding.processName}）` : '未选择',
+      'live.state': state,
+      'live.memory': this.liveMemory.digest(10),
+    };
   }
 
   tools(): ToolDef[] {
@@ -701,9 +746,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           description: zh
             ? '告诉 Coo 什么时候查、记，以及怎么陪看、陪听陪看和有情绪地回应。'
             : 'Tells Coo when to search and remember, and how to watch, listen and react with feeling.',
-          path: ENV_PROMPT_FILE,
-          role: 'envPrompt',
-        },
+      path: ENV_PROMPT_FILE,
+      role: 'envPrompt',
+      vars: [
+        { name: 'live.window', description: zh ? '绑定的直播窗口' : 'Bound live window' },
+        { name: 'live.state', description: zh ? '直播评论采集/回复状态' : 'Live comment capture/reply state' },
+        { name: 'live.memory', description: zh ? '最近 10 条直播评论记忆（可改可删）' : 'Last 10 live comment memories (editable)' },
+      ],
+    },
       ],
       storage: [
         {
@@ -1538,6 +1588,17 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (key.length < 4) return;
     this.recentSelfSpeech.push({ key, at: Date.now() });
     while (this.recentSelfSpeech.length > 14) this.recentSelfSpeech.shift();
+    // Coo 刚回完直播间评论：把这句话写回对应弹幕记忆的「你回过」。
+    const replyNow = Date.now();
+    this.liveReplyTargets = this.liveReplyTargets.filter((entry) => replyNow - entry.at < 120_000);
+    if (this.liveReplyTargets.length > 0 && cleaned) {
+      for (const target of this.liveReplyTargets) {
+        if (target.id) {
+          this.liveMemory.attachReply({ id: target.id, sender: target.sender, text: target.text }, cleaned);
+        }
+      }
+      this.liveReplyTargets = [];
+    }
   }
 
   private isSelfSpeechFragment(key: string): boolean {
@@ -1677,10 +1738,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     ) {
       return;
     }
-    const picks = this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
-    if (picks.length === 0) return;
-    this.pendingDanmaku = [];
     const windowMode = source === 'window';
+    // 窗口评论按权重大的先答、同权先出现的先说；屏幕弹幕保持原来的最新几条。
+    const picks = windowMode
+      ? [...this.pendingDanmaku]
+          .sort((a, b) => (b.weight ?? 1) - (a.weight ?? 1) || a.lastSeen - b.lastSeen)
+          .slice(0, DANMAKU_PUSH_MAX)
+      : this.pendingDanmaku.slice(-DANMAKU_PUSH_MAX);
+    if (picks.length === 0) return;
+    const picked = new Set(picks);
+    this.pendingDanmaku = this.pendingDanmaku.filter((item) => !picked.has(item));
     this.companionPreparing = true;
     try {
       await this.host.pushEvent(
@@ -1694,19 +1761,49 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           text: [
             windowMode ? '【陪看 · 直播间评论】' : '【陪看 · 屏幕弹幕（OCR）】',
             windowMode
-              ? '刚刚直播间评论区新出现的评论（从绑定的直播窗口读取，本机 OCR，可能有错字）：'
+              ? '刚刚直播间评论区新出现的评论（从绑定的直播窗口读取，本机 OCR，可能有错字；括号里是类型和回复权重，权重大的先说，权重 0 的已过滤）：'
               : '刚刚还在屏幕上的新弹幕候选（本机 OCR，可能有错，也可能混有界面文字/字幕）：',
-            ...picks.map((item) => `- ${item.text}（${item.zone}）`),
+            ...picks.map(
+              (item) =>
+                `- ${item.text}（${item.zone}${windowMode && item.weight !== undefined ? `，权重 ${item.weight}` : ''}）`,
+            ),
             windowMode
               ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
               : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
           ].join('\n'),
-          meta: { lines: picks.map((item) => item.text), source },
+          meta: {
+            lines: picks.map((item) => item.text),
+            source,
+            ...(windowMode
+              ? {
+                  items: picks.map((item) => ({
+                    id: item.id,
+                    sender: item.sender,
+                    text: item.body,
+                    kind: item.kind,
+                    weight: item.weight,
+                  })),
+                }
+              : {}),
+          },
         },
         { trigger: 'flush' },
       );
       this.lastCompanionAt = Date.now();
       this.lastCompanionKind = 'danmaku';
+      if (windowMode) {
+        const now = Date.now();
+        for (const item of picks) {
+          if (item.id && item.sender) {
+            this.liveReplyTargets.push({ id: item.id, sender: item.sender, text: item.body ?? '', at: now });
+          }
+          if (item.id) {
+            const row = this.liveRows.find((entry) => entry.id === item.id);
+            if (row) row.delivered = true;
+          }
+        }
+        this.liveReplyTargets = this.liveReplyTargets.filter((entry) => now - entry.at < 120_000).slice(-12);
+      }
     } finally {
       this.companionPreparing = false;
     }
@@ -1715,6 +1812,19 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private ensureLiveWorker(): LiveWindowWorker {
     if (!this.liveWorker) this.liveWorker = new LiveWindowWorker();
     return this.liveWorker;
+  }
+
+  /** 绑定窗口/改评论区/解绑时清掉旧的抓取状态（评论跟踪基线、待发评论、结束页标记）。 */
+  private resetLiveCaptureState(): void {
+    this.liveCommentTracker.reset();
+    this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+    this.liveWindowError = '';
+    this.liveWindowLastVisible = [];
+    this.liveWindowRawLines = [];
+    this.liveEmptyPolls = 0;
+    this.liveEnded = false;
+    this.liveReplyTargets = [];
+    this.liveRows = [];
   }
 
   private clearLiveWindowTimer(): void {
@@ -1739,7 +1849,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private liveWindowNextDelayMs(): number {
     if (!this.settings.liveWindow) return 5_000;
-    if (this.liveWindowStatus === 'error' || this.liveWindowStatus === 'paused') return 5_000;
+    if (
+      this.liveWindowStatus === 'error' ||
+      this.liveWindowStatus === 'paused' ||
+      this.liveWindowStatus === 'ended' ||
+      this.liveWindowStatus === 'idle'
+    ) {
+      return 5_000;
+    }
     return 1_500;
   }
 
@@ -1768,7 +1885,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.liveWindowStatus = 'idle';
       return;
     }
-    if (!this.settings.companionScreen || !this.settings.mediaEnabled || !this.settings.mediaCompanion) {
+    if (
+      !this.settings.companionScreen ||
+      !this.settings.mediaEnabled ||
+      !this.settings.mediaCompanion ||
+      !this.settings.liveEnabled
+    ) {
       this.liveWindowStatus = 'paused';
       return;
     }
@@ -1789,25 +1911,86 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const now = Date.now();
       const ocrLines = shot.ocr?.lines ?? [];
       const tracked = this.liveCommentTracker.ingest(ocrLines, now);
-      this.liveWindowStatus = 'watching';
       this.liveWindowError = '';
       this.liveWindowLastAt = now;
       this.liveWindowLastVisible = tracked.visible.map(formatLiveCommentLine).slice(-14);
       this.liveWindowRawLines = ocrLines.map((line) => normalizeLiveText(line.text)).slice(0, 40);
+
+      // 评论区没有文字/只有界面字时连续两次后做一次整窗 OCR：若是直播结束后的复盘页就暂停并标成 ended。
+      const rawEmpty = ocrLines.length === 0;
+      const looksEnded = detectLiveEndedPage(ocrLines);
+      if (!rawEmpty && !looksEnded) {
+        this.liveEmptyPolls = 0;
+        this.liveEnded = false;
+      } else {
+        this.liveEmptyPolls += 1;
+        if (looksEnded) this.liveEnded = true;
+        if (this.liveEmptyPolls >= 2 && !this.liveEnded) {
+          this.liveEmptyPolls = 0;
+          try {
+            const full = await this.ensureLiveWorker().capture(target, binding.crop, { full: true, ocr: true });
+            if (detectLiveEndedPage(full.ocr?.lines ?? [])) this.liveEnded = true;
+          } catch {
+            // 整窗检查只是辅助判断，失败不影响评论区本身的读取。
+          }
+        }
+      }
+      if (this.liveEnded) {
+        this.liveWindowStatus = 'ended';
+        this.liveCommentTracker.reset();
+        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        return;
+      }
+      if (tracked.baseline) this.liveWindowStatus = 'baseline';
+      else if (rawEmpty) this.liveWindowStatus = 'noText';
+      else if (tracked.visible.length === 0) this.liveWindowStatus = 'filtered';
+      else this.liveWindowStatus = 'watching';
+
       this.pendingDanmaku = this.pendingDanmaku.filter(
         (item) =>
           now - item.lastSeen <= (item.source === 'window' ? LIVE_WINDOW_PENDING_FRESH_MS : DANMAKU_FRESH_MS) &&
           !(item.source !== 'window' && this.isSelfSpeechFragment(item.text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase())),
       );
-      for (const comment of feedableLiveComments(tracked.fresh)) {
-        const label = comment.kind === 'gift' ? '礼物' : comment.kind === 'follow' ? '关注' : '聊天';
+      const selfNames = this.settings.liveSelfNames
+        .split(/[,，\n]/)
+        .map((name) => name.trim())
+        .filter(Boolean);
+      const weights = this.settings.liveWeights;
+      for (const comment of tracked.fresh) {
+        // 自己的直播间昵称（开播时自己发的评论）不投喂、不记记忆，避免接自己的话。
+        if (selfNames.some((name) => name === comment.sender)) continue;
+        const weight = weightOfLiveComment(weights, comment.kind);
+        const row = {
+          id: comment.id ?? `lc-${now}-${this.liveRows.length}`,
+          sender: comment.sender,
+          text: comment.text,
+          kind: comment.kind,
+          at: now,
+          weight,
+        };
+        this.liveMemory.add({ id: row.id, sender: row.sender, text: row.text, kind: row.kind, at: now });
+        this.liveRows.push(row);
+        // 权重 0 的类型（默认是进场）只显示、只记记忆，不交给 Coo。
+        if (weight <= 0) continue;
         const text = `${comment.sender}：${comment.text}`;
-        if (!this.pendingDanmaku.some((item) => item.text === text)) {
-          this.pendingDanmaku.push({ text, zone: label, lastSeen: now, source: 'window' });
+        if (!this.pendingDanmaku.some((item) => item.source === 'window' && item.id === row.id)) {
+          this.pendingDanmaku.push({
+            text,
+            zone: liveKindLabel(comment.kind),
+            lastSeen: now,
+            source: 'window',
+            weight,
+            kind: comment.kind,
+            id: row.id,
+            sender: comment.sender,
+            body: comment.text,
+            at: now,
+          });
         }
       }
+      if (this.liveRows.length > 100) this.liveRows = this.liveRows.slice(-100);
       while (this.pendingDanmaku.length > DANMAKU_PENDING_MAX) this.pendingDanmaku.shift();
-      await this.deliverPendingDanmaku('window');
+      if (this.settings.liveReplyEnabled) await this.deliverPendingDanmaku('window');
     } catch (error) {
       this.liveWindowStatus = 'error';
       this.liveWindowError = error instanceof Error ? error.message : String(error);
@@ -3560,6 +3743,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         lastAt: this.liveWindowLastAt,
         visible: this.liveWindowLastVisible,
         rawLines: this.liveWindowRawLines,
+        rows: this.liveRows.slice(-30).map((row) => ({ ...row })),
+        memory: this.liveMemory.snapshot(30),
       },
       index: {
         chunks: index.chunks.length,
@@ -3804,6 +3989,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.audioListening === 'boolean' ? arg.audioListening : undefined,
           gameCompanion:
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
+          liveEnabled:
+            typeof arg.liveEnabled === 'boolean' ? arg.liveEnabled : undefined,
+          liveReplyEnabled:
+            typeof arg.liveReplyEnabled === 'boolean' ? arg.liveReplyEnabled : undefined,
+          liveSelfNames:
+            typeof arg.liveSelfNames === 'string' ? arg.liveSelfNames : undefined,
+          liveWeights:
+            arg.liveWeights && typeof arg.liveWeights === 'object' ? (arg.liveWeights as LiveWeights) : undefined,
         });
         if (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '') {
           try {
@@ -3878,12 +4071,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             crop: sanitizeLiveCrop(arg.crop),
           },
         });
-        this.liveCommentTracker.reset();
-        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.resetLiveCaptureState();
         this.liveWindowStatus = 'paused';
-        this.liveWindowError = '';
-        this.liveWindowLastVisible = [];
-        this.liveWindowRawLines = [];
         this.scheduleLiveWindowWatcher(300);
         return this.panelStateAndBroadcast();
       }
@@ -3893,8 +4082,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.settings = this.store.writeSettings({
           liveWindow: { ...binding, crop: sanitizeLiveCrop(arg.crop) },
         });
-        this.liveCommentTracker.reset();
-        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.resetLiveCaptureState();
         this.liveWindowStatus = 'paused';
         this.scheduleLiveWindowWatcher(300);
         return this.panelStateAndBroadcast();
@@ -3902,13 +4090,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       case 'livePreview': {
         const binding = this.settings.liveWindow;
         if (!binding) throw new Error('先绑定直播窗口，再预览。');
-        const shot = await this.ensureLiveWorker().capture(binding, binding.crop, { full: true, preview: true });
+        const shot = await this.ensureLiveWorker().capture(binding, binding.crop, { full: true, preview: true, ocr: true });
         if (!shot.data) throw new Error('没有拿到窗口预览。');
+        const page = detectLiveEndedPage(shot.ocr?.lines ?? []) ? 'ended' : 'comments';
         return {
           dataUrl: `data:${shot.mime};base64,${shot.data}`,
           width: shot.width,
           height: shot.height,
           window: binding,
+          page,
+          warning: page === 'ended' ? '当前是直播复盘/结束页，没有实时评论；请切回直播画面后再预览并框选评论区。' : '',
         };
       }
       case 'liveInspect': {
@@ -3926,12 +4117,70 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       case 'liveClear': {
         this.settings = this.store.writeSettings({ liveWindow: null });
-        this.liveCommentTracker.reset();
-        this.pendingDanmaku = this.pendingDanmaku.filter((item) => item.source !== 'window');
+        this.resetLiveCaptureState();
+        this.liveRows = [];
         this.liveWindowStatus = 'idle';
-        this.liveWindowError = '';
-        this.liveWindowLastVisible = [];
-        this.liveWindowRawLines = [];
+        return this.panelStateAndBroadcast();
+      }
+      case 'liveMemory': {
+        return { memory: this.liveMemory.snapshot(60) };
+      }
+      case 'liveMemoryUpdate': {
+        const id = String(arg.id ?? '');
+        this.liveMemory.update(id, {
+          ...(typeof arg.text === 'string' ? { text: arg.text } : {}),
+          ...(typeof arg.note === 'string' ? { note: arg.note } : {}),
+        });
+        return { memory: this.liveMemory.snapshot(60) };
+      }
+      case 'liveMemoryRemove': {
+        this.liveMemory.remove(String(arg.id ?? ''));
+        return { memory: this.liveMemory.snapshot(60) };
+      }
+      case 'liveMemoryClear': {
+        if (arg.confirm !== true) throw new Error('清空弹幕记忆需要再次确认。');
+        const removed = this.liveMemory.clear().removed;
+        return { removed, memory: this.liveMemory.snapshot(60) };
+      }
+      case 'liveDeliver': {
+        const row = this.liveRows.find((entry) => entry.id === String(arg.id ?? ''));
+        if (!row) throw new Error('这条评论已经过期，请刷新后再选。');
+        if (!this.host || !this.settings.liveWindow) throw new Error('先绑定直播窗口。');
+        if (!this.settings.liveEnabled) throw new Error('直播评论采集已暂停，先开始采集。');
+        if (this.isConversationBusy() || this.companionPreparing) throw new Error('Coo 正忙，等这一轮结束再交给它。');
+        const now = Date.now();
+        this.companionPreparing = true;
+        try {
+          await this.host.pushEvent(
+            {
+              type: 'concierge.danmaku',
+              ts: new Date().toISOString(),
+              source: this.id,
+              origin: 'internal',
+              ephemeral: true,
+              senderKey: 'concierge.danmaku-watch',
+              text: [
+                '【陪看 · 直播间评论（手动挑的这一条）】',
+                '这是用户从识别到的直播评论里手动挑出来交给你回的一条（本机 OCR，可能有错字）：',
+                `- ${row.sender}：${row.text}（${liveKindLabel(row.kind)}，权重 ${row.weight}）`,
+                '就回这一条：用一两句自然接一句、吐槽或回一下；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
+              ].join('\n'),
+              meta: {
+                lines: [`${row.sender}：${row.text}`],
+                source: 'window',
+                operatorSelected: true,
+              },
+            },
+            { trigger: 'flush' },
+          );
+          row.delivered = true;
+          this.lastCompanionAt = now;
+          this.lastCompanionKind = 'danmaku';
+          this.liveReplyTargets.push({ id: row.id, sender: row.sender, text: row.text, at: now });
+          this.liveReplyTargets = this.liveReplyTargets.filter((entry) => now - entry.at < 120_000).slice(-12);
+        } finally {
+          this.companionPreparing = false;
+        }
         return this.panelStateAndBroadcast();
       }
       case 'embeddingTest': {

@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { LIVE_WEIGHT_DEFAULTS, normalizeLiveWeights, type LiveWeights } from './live-comments.ts';
 
 export interface MemoryEntry {
   id: string;
@@ -144,6 +145,14 @@ export interface ConciergeSettings {
    * 没绑定时自动弹幕观察仍走前台抖音整屏截图。
    */
   liveWindow: LiveWindowBinding | null;
+  /** 绑定窗口的直播评论采集开关（关掉只暂停抓窗口，不影响整屏弹幕）。 */
+  liveEnabled: boolean;
+  /** 是否把抓到的新评论交给 Coo 自己挑着回复（关掉只记记忆，不让 Coo 开口）。 */
+  liveReplyEnabled: boolean;
+  /** 自己的直播间昵称（逗号分隔）：识别到这些人的发言不投喂、不记记忆（避免接自己的话）。 */
+  liveSelfNames: string;
+  /** 按评论类型设置的回复权重：0–10，0 表示只看不投喂。 */
+  liveWeights: LiveWeights;
 }
 
 export interface LiveWindowBinding {
@@ -197,6 +206,10 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   audioListening: false,
   gameCompanion: false,
   liveWindow: null,
+  liveEnabled: true,
+  liveReplyEnabled: true,
+  liveSelfNames: '',
+  liveWeights: { ...LIVE_WEIGHT_DEFAULTS },
 };
 
 export interface VectorIndexData {
@@ -513,6 +526,10 @@ export class ConciergeStore {
         audioListening: parsed.audioListening === true,
         gameCompanion: parsed.gameCompanion === true,
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
+        liveEnabled: parsed.liveEnabled !== false,
+        liveReplyEnabled: parsed.liveReplyEnabled !== false,
+        liveSelfNames: typeof parsed.liveSelfNames === 'string' ? parsed.liveSelfNames.trim() : '',
+        liveWeights: normalizeLiveWeights(parsed.liveWeights),
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -554,6 +571,10 @@ export class ConciergeStore {
       ...('liveWindow' in patch
         ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
         : {}),
+      ...(typeof patch.liveEnabled === 'boolean' ? { liveEnabled: patch.liveEnabled } : {}),
+      ...(typeof patch.liveReplyEnabled === 'boolean' ? { liveReplyEnabled: patch.liveReplyEnabled } : {}),
+      ...(typeof patch.liveSelfNames === 'string' ? { liveSelfNames: patch.liveSelfNames.trim() } : {}),
+      ...(patch.liveWeights !== undefined ? { liveWeights: normalizeLiveWeights(patch.liveWeights) } : {}),
     };
     writeJson(this.settingsFile, next);
     return next;
