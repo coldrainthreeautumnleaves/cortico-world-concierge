@@ -296,6 +296,10 @@ const ZH = {
   proactiveSave: '保存',
   proactiveSaved: '已保存。',
   proactiveStatusTitle: '现在的状态',
+  proactiveStatusDesc: '心情、精力、交情、下次主动搭话，以及最近一起做过的事。',
+  proactiveEnergyLabel: '精力',
+  proactiveCalmText: '挺平静的',
+  proactiveBackoffText: '已退避',
   proactiveMoodLabel: '心情',
   proactiveBondLabel: '交情',
   proactiveNextLabel: '下次主动搭话',
@@ -601,6 +605,10 @@ const EN = {
   proactiveSave: 'Save',
   proactiveSaved: 'Saved.',
   proactiveStatusTitle: 'Current state',
+  proactiveStatusDesc: 'Mood, energy, bond, the next proactive talk, and what you did together recently.',
+  proactiveEnergyLabel: 'Energy',
+  proactiveCalmText: 'Calm',
+  proactiveBackoffText: 'backed off',
   proactiveMoodLabel: 'Mood',
   proactiveBondLabel: 'Bond',
   proactiveNextLabel: 'Next proactive talk',
@@ -2976,22 +2984,45 @@ function mountProactive(ctx) {
   shell.append(settingsCard);
 
   // 现在的状态
-  const lifeCard = node('section', 'concierge-card');
+  const lifeCard = node('section', 'concierge-card concierge-life-card');
   const lifeHead = node('div', 'concierge-card-head');
   const lifeBadge = node('div', 'concierge-card-icon concierge-tone-memory');
   lifeBadge.append(makeIcon('spark'));
   const lifeHeading = node('div', 'concierge-card-heading');
-  lifeHeading.append(node('h3', 'concierge-card-title', S.proactiveStatusTitle));
+  lifeHeading.append(
+    node('h3', 'concierge-card-title', S.proactiveStatusTitle),
+    node('p', 'concierge-card-desc', S.proactiveStatusDesc),
+  );
   lifeHead.append(lifeBadge, lifeHeading);
-  const lifeBody = node('div', 'concierge-switch-list');
-  const moodLine = node('p', 'concierge-switch-desc', '');
-  const bondLine = node('p', 'concierge-switch-desc', '');
-  const nextLine = node('p', 'concierge-switch-desc', '');
-  const togetherLine = node('p', 'concierge-switch-desc', '');
-  const screenLine = node('p', 'concierge-switch-desc', '');
-  const dreamLine = node('p', 'concierge-switch-desc', '');
-  lifeBody.append(moodLine, bondLine, nextLine, togetherLine, screenLine, dreamLine);
-  lifeCard.append(lifeHead, lifeBody);
+
+  const lifeStats = node('div', 'concierge-life-stats');
+  function statTile(label) {
+    const tile = node('div', 'concierge-life-stat');
+    const labelEl = node('span', 'concierge-life-stat-label', label);
+    const valueEl = node('span', 'concierge-life-stat-value', '—');
+    tile.append(labelEl, valueEl);
+    lifeStats.append(tile);
+    return valueEl;
+  }
+  const moodValue = statTile(S.proactiveMoodLabel);
+  const energyValue = statTile(S.proactiveEnergyLabel);
+  const bondValue = statTile(S.proactiveBondLabel);
+  const nextValue = statTile(S.proactiveNextLabel);
+
+  const lifeRows = node('div', 'concierge-life-rows');
+  function lifeRow(label) {
+    const row = node('div', 'concierge-life-row');
+    const labelEl = node('span', 'concierge-life-row-label', label);
+    const valueEl = node('span', 'concierge-life-row-value', '—');
+    row.append(labelEl, valueEl);
+    lifeRows.append(row);
+    return valueEl;
+  }
+  const togetherValue = lifeRow(S.proactiveTogetherLabel);
+  const screenValue = lifeRow(S.proactiveScreenMemoryLabel);
+  const dreamValue = lifeRow(S.proactiveDreamLabel);
+
+  lifeCard.append(lifeHead, lifeStats, lifeRows);
   shell.append(lifeCard);
   root.append(shell);
 
@@ -3016,26 +3047,27 @@ function mountProactive(ctx) {
     sleepRange.to.value = settings.rhythmSleepEnd ?? '07:00';
     promptInput.value = settings.proactivePrompt ?? '';
     const life = state.life;
+    const statEls = [moodValue, energyValue, bondValue, nextValue];
+    const rowEls = [togetherValue, screenValue, dreamValue];
     if (!life) {
-      moodLine.textContent = '';
-      bondLine.textContent = '';
-      nextLine.textContent = '';
-      togetherLine.textContent = '';
-      screenLine.textContent = '';
-      dreamLine.textContent = '';
+      for (const el of [...statEls, ...rowEls]) el.textContent = '—';
       return;
     }
-    moodLine.textContent = `${S.proactiveMoodLabel}：${life.moodText || S.proactiveNoneText}`;
-    bondLine.textContent = `${S.proactiveBondLabel}：${life.bondLevel}（${life.bond}）`;
-    const next = life.sleeping
+    const dominant =
+      Array.isArray(life.dominant) && life.dominant.length > 0
+        ? life.dominant.map((item) => `${item.label} ${Math.round(item.value)}`).join(' · ')
+        : S.proactiveCalmText;
+    moodValue.textContent = dominant;
+    energyValue.textContent = `${Math.round(life.emotion?.energy ?? 0)}/100`;
+    bondValue.textContent = `${life.bondLevel} · ${life.bond}`;
+    nextValue.textContent = life.sleeping
       ? S.proactiveSleepingText
       : life.nextProactiveAt
-        ? `${clockOf(life.nextProactiveAt)}${life.backoffRound > 0 ? `（已退避 ${life.backoffRound} 次）` : ''}`
+        ? `${clockOf(life.nextProactiveAt)}${life.backoffRound > 0 ? ` · ${S.proactiveBackoffText} ${life.backoffRound}` : ''}`
         : S.proactiveWaitingText;
-    nextLine.textContent = `${S.proactiveNextLabel}：${next}`;
-    togetherLine.textContent = `${S.proactiveTogetherLabel}：${listText(life.sharedMoments)}`;
-    screenLine.textContent = `${S.proactiveScreenMemoryLabel}：${listText(life.screenMemory)}`;
-    dreamLine.textContent = `${S.proactiveDreamLabel}：${life.dream && life.dream.text ? life.dream.text : S.proactiveNoneText}`;
+    togetherValue.textContent = listText(life.sharedMoments);
+    screenValue.textContent = listText(life.screenMemory);
+    dreamValue.textContent = life.dream && life.dream.text ? life.dream.text : S.proactiveNoneText;
   }
 
   async function saveSwitch(key, checked) {
