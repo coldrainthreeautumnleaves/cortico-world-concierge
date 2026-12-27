@@ -7,10 +7,17 @@ Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class ConciergeNative {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
   [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -101,6 +108,62 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $outBmp.Save([string]$req.out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
         $outBmp.Dispose()
         Write-Reply @{ id = $id; ok = $true; originX = $bounds.X; originY = $bounds.Y; screenWidth = $bounds.Width; screenHeight = $bounds.Height; width = $outW; height = $outH }
+      }
+      'sample' {
+        $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+        $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+        $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bmp.Size)
+        $graphics.Dispose()
+        $sw = [int]$req.sampleWidth
+        if ($sw -le 0) { $sw = 32 }
+        $sw = [Math]::Min($sw, [Math]::Max(1, $bounds.Width))
+        $sh = [int][Math]::Max(1, [Math]::Round($bounds.Height * ($sw / [double]$bounds.Width)))
+        $small = New-Object System.Drawing.Bitmap $sw, $sh
+        $g2 = [System.Drawing.Graphics]::FromImage($small)
+        $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g2.DrawImage($bmp, 0, 0, $sw, $sh)
+        $g2.Dispose()
+        $bmp.Dispose()
+        $gray = [int[]]::new($sw * $sh)
+        $i = 0
+        for ($y = 0; $y -lt $sh; $y++) {
+          for ($x = 0; $x -lt $sw; $x++) {
+            $c = $small.GetPixel($x, $y)
+            $gray[$i] = [int][Math]::Round(0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)
+            $i++
+          }
+        }
+        $small.Dispose()
+        Write-Reply @{ id = $id; ok = $true; width = $sw; height = $sh; gray = $gray }
+      }
+      'gameState' {
+        $hwnd = [ConciergeNative]::GetForegroundWindow()
+        if ($hwnd -eq [IntPtr]::Zero) {
+          Write-Reply @{ id = $id; ok = $true; active = $false }
+        } else {
+          $procId = [uint32]0
+          [void][ConciergeNative]::GetWindowThreadProcessId($hwnd, [ref]$procId)
+          $titleBuilder = New-Object System.Text.StringBuilder 512
+          [void][ConciergeNative]::GetWindowText($hwnd, $titleBuilder, 512)
+          $rect = New-Object ConciergeNative+RECT
+          [void][ConciergeNative]::GetWindowRect($hwnd, [ref]$rect)
+          $notifyState = 0
+          [void][ConciergeNative]::SHQueryUserNotificationState([ref]$notifyState)
+          $procName = ''
+          try { $procName = [string](Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch { }
+          $width = $rect.Right - $rect.Left
+          $height = $rect.Bottom - $rect.Top
+          $fullscreen = $false
+          try {
+            $screen = [System.Windows.Forms.Screen]::FromHandle($hwnd)
+            if ($screen) {
+              $b = $screen.Bounds
+              $fullscreen = ([Math]::Abs($rect.Left - $b.Left) -le 4) -and ([Math]::Abs($rect.Top - $b.Top) -le 4) -and ($width -ge $b.Width - 4) -and ($height -ge $b.Height - 4)
+            }
+          } catch { }
+          Write-Reply @{ id = $id; ok = $true; active = $true; process = $procName; title = $titleBuilder.ToString(); fullscreen = $fullscreen; state = $notifyState; width = $width; height = $height }
+        }
       }
       'move' {
         $ok = [ConciergeNative]::SetCursorPos([int]$req.x, [int]$req.y)

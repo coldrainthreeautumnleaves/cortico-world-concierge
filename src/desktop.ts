@@ -5,6 +5,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ForegroundState, ScreenSample } from './game.ts';
 
 const WORKER_FILE = fileURLToPath(new URL('./desktop-worker.ps1', import.meta.url));
 
@@ -154,6 +155,45 @@ export class DesktopController {
     } finally {
       await unlink(out).catch(() => {});
     }
+  }
+
+  /** 抓一帧低分辨率灰度采样，用来判断画面有没有明显变化（不写图片文件）。 */
+  async captureSample(sampleWidth = 32): Promise<ScreenSample> {
+    const reply = await this.request<{ width?: unknown; height?: unknown; gray?: unknown }>(
+      { action: 'sample', sampleWidth },
+      15_000,
+    );
+    const gray = Array.isArray(reply.gray)
+      ? reply.gray.map((value) => Number(value)).filter((value) => Number.isFinite(value))
+      : [];
+    return {
+      width: Number(reply.width ?? 0),
+      height: Number(reply.height ?? 0),
+      gray,
+    };
+  }
+
+  /** 通过常驻桌面桥读当前前台窗口，避免每次轮询都新起一个 PowerShell。 */
+  async readForegroundState(): Promise<ForegroundState | null> {
+    const reply = await this.request<{
+      active?: unknown;
+      process?: unknown;
+      title?: unknown;
+      fullscreen?: unknown;
+      state?: unknown;
+      width?: unknown;
+      height?: unknown;
+    }>({ action: 'gameState' }, 8_000);
+    if (reply.active !== true) return null;
+    return {
+      active: true,
+      process: typeof reply.process === 'string' ? reply.process : '',
+      title: typeof reply.title === 'string' ? reply.title : '',
+      fullscreen: reply.fullscreen === true,
+      state: typeof reply.state === 'number' ? reply.state : 0,
+      width: Number(reply.width ?? 0),
+      height: Number(reply.height ?? 0),
+    };
   }
 
   moveMouse(x: number, y: number): Promise<void> {

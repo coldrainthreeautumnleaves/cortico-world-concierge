@@ -16,6 +16,53 @@ export interface ForegroundState {
   height: number;
 }
 
+/** 低分辨率灰度画面采样：用来快速判断游戏画面有没有明显变化。 */
+export interface ScreenSample {
+  width: number;
+  height: number;
+  /** 按行排列的灰度值（0–255），长度 = width * height。 */
+  gray: number[];
+}
+
+export interface SceneChangeResult {
+  changed: boolean;
+  /** 全部采样格的平均绝对灰度差（0–255）。 */
+  score: number;
+  /** 灰度差达到 24 的采样格占比。 */
+  changedRatio: number;
+}
+
+/** 画面明显变化的判定：平均差达到 5，或至少 8% 的采样格发生了明显变化。 */
+export const SCENE_CHANGE_MEAN = 5;
+export const SCENE_CHANGE_RATIO = 0.08;
+
+/**
+ * 比较前后两帧低分辨率灰度采样。首次没有基准、尺寸变了、或画面变化达到阈值时算“变了”。
+ * 空采样（截图失败）不算变化，避免把没画面当成新画面。
+ */
+export function compareScreenSamples(previous: ScreenSample | null, next: ScreenSample): SceneChangeResult {
+  const total = next.gray.length;
+  if (total === 0) return { changed: false, score: 0, changedRatio: 0 };
+  if (
+    !previous ||
+    previous.width !== next.width ||
+    previous.height !== next.height ||
+    previous.gray.length !== total
+  ) {
+    return { changed: true, score: 255, changedRatio: 1 };
+  }
+  let sum = 0;
+  let changedCells = 0;
+  for (let i = 0; i < total; i += 1) {
+    const diff = Math.abs((previous.gray[i] ?? 0) - (next.gray[i] ?? 0));
+    sum += diff;
+    if (diff >= 24) changedCells += 1;
+  }
+  const score = sum / total;
+  const changedRatio = changedCells / total;
+  return { changed: score >= SCENE_CHANGE_MEAN || changedRatio >= SCENE_CHANGE_RATIO, score, changedRatio };
+}
+
 const NOT_GAMES = new Set([
   'explorer',
   'code',

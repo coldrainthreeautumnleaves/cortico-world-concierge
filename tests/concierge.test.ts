@@ -13,7 +13,7 @@ import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../sr
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript } from '../src/audio.ts';
-import { isGameForeground } from '../src/game.ts';
+import { compareScreenSamples, isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
 import {
@@ -1722,7 +1722,258 @@ describe('Concierge World', () => {
     expect(source).not.toContain('companionTurnGamePreferred');
     expect(source).toContain('MEDIA_SCREENSHOT_INTERVAL_MS = 60_000');
     expect(source).toContain('GAME_SCREENSHOT_INTERVAL_MS = 60_000');
+    expect(source).toContain('GAME_ACTIVE_POLL_INTERVAL_MS = 1_200');
+    expect(source).toContain('VISION_MIN_PUSH_GAP_MS = 10_000');
+    expect(source).toContain('VISION_SAMPLE_INTERVAL_MS = 1_200');
     expect(source).toContain('DEFAULT_COMPANION_INTERVAL_SECONDS = 0');
+  });
+
+  it('实时画面分析：低分辨率灰度采样能判断画面有没有明显变化', () => {
+    const sample = (width: number, height: number, value: number | number[]) => ({
+      width,
+      height,
+      gray: Array.isArray(value) ? value : Array(width * height).fill(value),
+    });
+    const base = sample(4, 3, 80);
+    expect(compareScreenSamples(null, base).changed).toBe(true);
+    expect(compareScreenSamples(base, sample(4, 3, 80)).changed).toBe(false);
+    // 整体只差 3 个灰度级：不算变化
+    expect(compareScreenSamples(base, sample(4, 3, 83)).changed).toBe(false);
+    // 整体差 10 个灰度级：算变化
+    expect(compareScreenSamples(base, sample(4, 3, 90)).changed).toBe(true);
+    // 只有约 8% 的采样格大幅变化：也能触发（弹窗/新敌人/对话切换）
+    const oneCell = Array(12).fill(80);
+    oneCell[0] = 160;
+    const oneCellResult = compareScreenSamples(base, sample(4, 3, oneCell));
+    expect(oneCellResult.changed).toBe(true);
+    expect(oneCellResult.changedRatio).toBeGreaterThanOrEqual(0.08);
+    // 尺寸变化或空采样
+    expect(compareScreenSamples(base, sample(3, 4, 80)).changed).toBe(true);
+    expect(compareScreenSamples(base, sample(4, 3, [])).changed).toBe(false);
+  });
+
+  it('实时画面分析陪玩：画面变化才抓图递事件，画面不变不重复看，静帧约每分钟兜底', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.modelFacts as unknown as { accepts: (mime: string) => boolean }).accepts = (mime) =>
+      mime === 'image/jpeg';
+    const internals = world as unknown as {
+      host: FakeHost;
+      settings: {
+        gameCompanion: boolean;
+        companionScreen: boolean;
+        audioListening: boolean;
+        companionIntervalSeconds: number;
+      };
+      desktop: {
+        readForegroundState(): Promise<{
+          active: boolean;
+          process: string;
+          title: string;
+          fullscreen: boolean;
+          state: number;
+          width: number;
+          height: number;
+        }>;
+        captureSample(width?: number): Promise<{ width: number; height: number; gray: number[] }>;
+        captureScreen(maxWidth?: number): Promise<{
+          bytes: Buffer;
+          width: number;
+          height: number;
+          screenWidth: number;
+          screenHeight: number;
+          originX: number;
+          originY: number;
+        }>;
+      };
+      lastGameScreenshotAt: number;
+      lastCompanionAt: number;
+      pollGameCompanion(): Promise<void>;
+      clearGameTimer(): void;
+    };
+    internals.host = host;
+    internals.settings.gameCompanion = true;
+    internals.settings.companionScreen = true;
+    internals.settings.audioListening = false;
+    internals.settings.companionIntervalSeconds = 0;
+    internals.lastCompanionAt = 0;
+    let gray = Array(32 * 18).fill(80);
+    let captures = 0;
+    internals.desktop = {
+      readForegroundState: async () => ({
+        active: true,
+        process: 'YuanShen',
+        title: '原神',
+        fullscreen: true,
+        state: 2,
+        width: 1600,
+        height: 900,
+      }),
+      captureSample: async () => ({ width: 32, height: 18, gray: gray.slice() }),
+      captureScreen: async () => {
+        captures += 1;
+        return {
+          bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+          width: 960,
+          height: 540,
+          screenWidth: 1600,
+          screenHeight: 900,
+          originX: 0,
+          originY: 0,
+        };
+      },
+    };
+    const games = () => host.events.filter((event) => event.type === 'concierge.game');
+    try {
+      // 首次看到游戏：抓一张图递事件
+      await internals.pollGameCompanion();
+      internals.clearGameTimer();
+      expect(games()).toHaveLength(1);
+      expect(games()[0]?.meta).toMatchObject({ trigger: 'change', screenshot: true, title: '原神' });
+      expect(games()[0]?.text).toContain('实时画面分析');
+      expect(captures).toBe(1);
+      // 画面完全没变，也没到兜底时间：不抓图、不再递事件
+      internals.lastGameScreenshotAt = Date.now() - 20_000;
+      await internals.pollGameCompanion();
+      internals.clearGameTimer();
+      expect(games()).toHaveLength(1);
+      expect(captures).toBe(1);
+      // 画面明显变化：立即抓一张新图递给 Coo
+      gray = Array(32 * 18).fill(160);
+      internals.lastGameScreenshotAt = Date.now() - 20_000;
+      await internals.pollGameCompanion();
+      internals.clearGameTimer();
+      expect(games()).toHaveLength(2);
+      expect(games()[1]?.meta).toMatchObject({ trigger: 'change' });
+      expect(captures).toBe(2);
+      // 画面还是没变，但已到约 1 分钟：兜底看一眼
+      internals.lastGameScreenshotAt = Date.now() - 61_000;
+      await internals.pollGameCompanion();
+      internals.clearGameTimer();
+      expect(games()).toHaveLength(3);
+      expect(games()[2]?.meta).toMatchObject({ trigger: 'fallback' });
+      expect(captures).toBe(3);
+    } finally {
+      internals.clearGameTimer();
+    }
+  });
+
+  it('实时画面分析：视频画面变化也抓拍递事件，弹幕事件共享最近的实时画面', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.modelFacts as unknown as { accepts: (mime: string) => boolean }).accepts = (mime) =>
+      mime === 'image/jpeg';
+    const internals = world as unknown as {
+      host: FakeHost;
+      settings: {
+        mediaEnabled: boolean;
+        mediaCompanion: boolean;
+        companionScreen: boolean;
+        audioListening: boolean;
+        companionIntervalSeconds: number;
+      };
+      desktop: {
+        captureSample(width?: number): Promise<{ width: number; height: number; gray: number[] }>;
+        captureScreen(maxWidth?: number): Promise<{
+          bytes: Buffer;
+          width: number;
+          height: number;
+          screenWidth: number;
+          screenHeight: number;
+          originX: number;
+          originY: number;
+        }>;
+      };
+      readCurrentMediaForCompanion(): Promise<Record<string, unknown>>;
+      lastRecognizeKey: string;
+      lastRecognizeAt: number;
+      lastRecognizedSong: unknown;
+      lastMediaVisionSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastCompanionAt: number;
+      ocrScreenFrame(frame: unknown, maxLines: number): Promise<string>;
+      pollMediaCompanion(): Promise<void>;
+      clearMediaTimer(): void;
+      pendingDanmaku: Array<Record<string, unknown>>;
+      recentVisionFrame: { bytes: Buffer; at: number; seq: number } | null;
+      deliverPendingDanmaku(source: 'screen' | 'window'): Promise<void>;
+    };
+    internals.host = host;
+    internals.settings.mediaEnabled = true;
+    internals.settings.mediaCompanion = true;
+    internals.settings.companionScreen = true;
+    internals.settings.audioListening = false;
+    internals.settings.companionIntervalSeconds = 0;
+    internals.lastCompanionAt = 0;
+    const nowPlaying = {
+      title: '测试视频',
+      artist: '',
+      album: '',
+      appId: 'com.bilibili.bilibiliPC',
+      status: 'Playing',
+      positionSeconds: 1,
+      durationSeconds: 120,
+    };
+    internals.lastRecognizeKey = `${nowPlaying.title}\u0000${nowPlaying.artist}\u0000${nowPlaying.album}\u0000${nowPlaying.appId}`;
+    internals.lastRecognizeAt = Date.now();
+    internals.lastRecognizedSong = null;
+    internals.readCurrentMediaForCompanion = async () => ({ ...nowPlaying });
+    internals.ocrScreenFrame = async () => '';
+    let gray = Array(32 * 18).fill(40);
+    let captures = 0;
+    internals.desktop = {
+      captureSample: async () => ({ width: 32, height: 18, gray: gray.slice() }),
+      captureScreen: async () => {
+        captures += 1;
+        return {
+          bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9, 1, 2, 3]),
+          width: 960,
+          height: 540,
+          screenWidth: 1600,
+          screenHeight: 900,
+          originX: 0,
+          originY: 0,
+        };
+      },
+    };
+    const mediaEvents = () => host.events.filter((event) => event.type === 'concierge.media');
+    try {
+      // 新视频内容：抓图递事件
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(1);
+      expect(mediaEvents()[0]?.meta).toMatchObject({ kind: 'video', trigger: 'content', screenshot: true });
+      expect(captures).toBe(1);
+      // 同一段视频、画面没变：不再抓图、不再递事件
+      internals.lastMediaVisionSampleAt = Date.now() - 2_000;
+      internals.lastMediaScreenshotAt = Date.now() - 20_000;
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(1);
+      expect(captures).toBe(1);
+      // 同一段视频、画面明显变化：实时抓拍新画面递事件
+      gray = Array(32 * 18).fill(150);
+      internals.lastMediaVisionSampleAt = Date.now() - 2_000;
+      internals.lastMediaScreenshotAt = Date.now() - 20_000;
+      internals.lastCompanionAt = 0;
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(2);
+      expect(mediaEvents()[1]?.meta).toMatchObject({ kind: 'video', trigger: 'visual-change', screenshot: true });
+      expect(mediaEvents()[1]?.text).toContain('同一段视频/直播里刚出现明显变化');
+      expect(captures).toBe(2);
+      // 弹幕事件也共享最近的实时画面
+      internals.pendingDanmaku = [{ text: '测试弹幕', zone: '上部', lastSeen: Date.now(), source: 'screen' }];
+      internals.recentVisionFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), at: Date.now(), seq: 99 };
+      await internals.deliverPendingDanmaku('screen');
+      const danmaku = host.events.filter((event) => event.type === 'concierge.danmaku');
+      expect(danmaku).toHaveLength(1);
+      expect(danmaku[0]?.meta).toMatchObject({ screenshot: true });
+      expect(danmaku[0]?.blobs).toHaveLength(1);
+      expect(danmaku[0]?.text).toContain('实时画面分析');
+    } finally {
+      internals.clearMediaTimer();
+    }
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

@@ -78,7 +78,12 @@ import {
 } from './video.ts';
 import { cleanSpeechText, interruptSpeech, speakText } from './tts.ts';
 import { reviewDocument, reviewMedia } from './review.ts';
-import { isGameForeground, readForegroundState, type ForegroundState } from './game.ts';
+import {
+  compareScreenSamples,
+  isGameForeground,
+  type ForegroundState,
+  type ScreenSample,
+} from './game.ts';
 import {
   captureLoopbackWav16k,
   loadLoopbackCapture,
@@ -166,8 +171,15 @@ const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 const AUDIO_PREROLL_MS = 2_000;
 const AUDIO_PREROLL_SILENCE_MS = 500;
 const GAME_POLL_INTERVAL_MS = 2_000;
-/** 兜底看屏幕：视频/直播/游戏都以听声音为主，画面自动最多约每 1 分钟看一次（用户叫它看时才用 concierge_look）。 */
+/** 游戏在前台时更快轮询：约每 1.2 秒采一次低分辨率灰度画面，看画面有没有明显变化。 */
+const GAME_ACTIVE_POLL_INTERVAL_MS = 1_200;
+/** 所有陪聊功能共用：两次画面变化抓拍之间至少隔这么久，画面一直动也不会连续刷屏。 */
+const VISION_MIN_PUSH_GAP_MS = 10_000;
+/** 低分辨率画面采样间隔：约每 1.2 秒看一次画面有没有明显变化。 */
+const VISION_SAMPLE_INTERVAL_MS = 1_200;
+/** 视频/直播/音乐兜底看屏幕：自动最多约每 1 分钟看一次（用户叫它看时用 concierge_look）。 */
 const MEDIA_SCREENSHOT_INTERVAL_MS = 60_000;
+/** 游戏画面一直没有明显变化（或灰度采样失败）时，最多约每 1 分钟兜底看一眼。 */
 const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
 /** 前台游戏状态在这段时间内算新鲜：听声时用它判断听到的是不是游戏声音。 */
 const GAME_CONTEXT_FRESH_MS = 10_000;
@@ -629,6 +641,23 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private recentForegroundGame: { title: string; process: string; at: number } | null = null;
   /** 游戏画面兜底最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。 */
   private lastGameScreenshotAt = 0;
+  /** 上一次真正递给 Coo 的游戏画面灰度采样；用来判断之后的画面有没有明显变化。 */
+  private lastGameSample: ScreenSample | null = null;
+  /** 当前跟踪的游戏标识（进程 + 标题）；切游戏或离开游戏时重置画面采样基准。 */
+  private lastGameSampleKey = '';
+  /** 视频/直播实时画面：上一次递给 Coo 的画面采样和所属媒体，用来判断画面有没有明显变化。 */
+  private lastMediaVisionSample: ScreenSample | null = null;
+  private lastMediaVisionKey = '';
+  private lastMediaVisionSampleAt = 0;
+  /** 最近一次抓到的屏幕画面（任何功能抓拍都会更新），供听声/弹幕等自动事件共享实时画面。 */
+  private recentVisionFrame: { bytes: Buffer; at: number; seq: number } | null = null;
+  private visionFrameSeq = 0;
+  /** 听声时若没有新鲜画面，用低分辨率采样决定要不要补抓一张。 */
+  private lastHeardVisionSample: ScreenSample | null = null;
+  private lastHeardVisionSampleAt = 0;
+  /** 上次附着给听声/弹幕事件的画面序号，避免同一张图重复发。 */
+  private lastVisionSeqForHeard = 0;
+  private lastVisionSeqForDanmaku = 0;
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
   private runPhaseState: RunPhase['state'] = 'idle';
   /** 朗读队列：按气泡出现顺序念，最多排 4 条；积压超过 4 条才丢掉最旧的待播条目，正常气泡不再被覆盖。 */
@@ -1741,7 +1770,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     let fg: ForegroundState | null = null;
     try {
-      fg = await readForegroundState();
+      fg = await this.desktop.readForegroundState();
     } catch {
       return;
     }
@@ -1892,6 +1921,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (picks.length === 0) return;
     const picked = new Set(picks);
     this.pendingDanmaku = this.pendingDanmaku.filter((item) => !picked.has(item));
+    const visionFrame =
+      this.settings.companionScreen &&
+      this.host.modelFacts.accepts('image/jpeg') &&
+      this.recentVisionFrame &&
+      this.recentVisionFrame.seq !== this.lastVisionSeqForDanmaku &&
+      Date.now() - this.recentVisionFrame.at < 30_000
+        ? this.recentVisionFrame
+        : null;
     this.companionPreparing = true;
     try {
       await this.host.pushEvent(
@@ -1915,10 +1952,26 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
               : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
             this.replyLanguageRule('danmaku'),
+            visionFrame
+              ? '已附当前屏幕画面（实时画面分析抓拍）：可结合画面理解弹幕/评论里的语境，但别做画面解说，也别把画面里的字幕/界面文字当成弹幕。'
+              : '',
           ].join('\n'),
+          ...(visionFrame
+            ? {
+                blobs: [
+                  {
+                    bytes: visionFrame.bytes,
+                    mime: 'image/jpeg',
+                    name: 'concierge-danmaku-screen.jpg',
+                    fallbackText: '当前屏幕截图（实时画面分析）。',
+                  },
+                ],
+              }
+            : {}),
           meta: {
             lines: picks.map((item) => item.text),
             source,
+            ...(visionFrame ? { screenshot: true } : {}),
             ...(windowMode
               ? {
                   items: picks.map((item) => ({
@@ -1936,6 +1989,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   );
   this.markCompanionEventPushed();
   this.lastCompanionKind = 'danmaku';
+  if (visionFrame) this.lastVisionSeqForDanmaku = visionFrame.seq;
   if (windowMode) {
         const now = Date.now();
         for (const item of picks) {
@@ -2151,7 +2205,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       let fg: ForegroundState | null = null;
       if (this.settings.liveAuto) {
         try {
-          fg = await readForegroundState();
+          fg = await this.desktop.readForegroundState();
         } catch {
           fg = null;
         }
@@ -2391,9 +2445,32 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastRecognizeAt = 0;
         this.lastMediaKey = '';
       }
-      // 事件驱动：只在换歌 / 换视频 / 换直播等新内容时递事件；同一首/同一个视频不再定时重复开口，
-      // 持续陪听交给听声（每句新的声音立刻接），既不干等也不重复念旧歌词。
-      if (!isNew) return;
+      // 实时画面分析：视频/直播即使没换内容，画面明显变化（换场景、转场、弹幕大爆发等）也抓一张递给 Coo；
+      // 纯音乐不做画面采样（听歌为主，最多每分钟兜底看一眼播放器）。
+      let visualChanged = false;
+      let visualSample: ScreenSample | null = null;
+      const visionNow = Date.now();
+      if (
+        roughKind !== 'song' &&
+        this.settings.companionScreen &&
+        this.host.modelFacts.accepts('image/jpeg') &&
+        visionNow - this.lastMediaVisionSampleAt >= VISION_SAMPLE_INTERVAL_MS
+      ) {
+        this.lastMediaVisionSampleAt = visionNow;
+        try {
+          visualSample = await this.desktop.captureSample(32);
+        } catch {
+          visualSample = null;
+        }
+        if (this.lastMediaVisionKey !== key) {
+          this.lastMediaVisionKey = key;
+          this.lastMediaVisionSample = null;
+        }
+        if (visualSample) {
+          visualChanged = compareScreenSamples(this.lastMediaVisionSample, visualSample).changed;
+        }
+      }
+      if (!isNew && !visualChanged) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
       if (this.nonAudioHoldRemainingMs() > 0) return;
@@ -2401,7 +2478,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
       let recognizedSong: RecognizedSong | null = null;
-      if (!looksLikeSong) {
+      if (isNew && !looksLikeSong) {
         const sameRecognizeKey = this.lastRecognizeKey === key;
         const recognizeStale = Date.now() - this.lastRecognizeAt >= MEDIA_RECOGNIZE_REFRESH_MS;
         if (sameRecognizeKey && this.lastRecognizedSong && !recognizeStale) {
@@ -2419,9 +2496,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         } else {
           recognizedSong = this.lastRecognizedSong;
         }
-      } else {
+      } else if (looksLikeSong) {
         this.lastRecognizeKey = key;
         this.lastRecognizedSong = null;
+      } else {
+        // 同一段视频/直播的画面变化事件：不为了每次画面变化都重新识曲，沿用还在有效期内的识曲结果。
+        recognizedSong =
+          this.lastRecognizeKey === key && Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS
+            ? this.lastRecognizedSong
+            : null;
       }
       const songLike = looksLikeSong || Boolean(recognizedSong);
       const mediaKind = this.nowPlayingKind(now, recognizedSong);
@@ -2454,14 +2537,23 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         lyricBlock = '没有查到这首歌的歌词（可能是纯音乐/伴奏，或者歌词库没收录）：别因此当成视频，也别硬编歌词。';
       }
     const videoLike = this.mediaVideoLike(mediaKind, foundLyric);
-    if (videoLike && Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) {
-      // 视频/直播没有画面截图就没什么可看的：等兜底看屏时间到再一次看完；中间由听声照常陪着。
+    const visualTrigger = visualChanged && videoLike;
+    const sinceMediaShot = Date.now() - this.lastMediaScreenshotAt;
+    if (videoLike && !visualTrigger && sinceMediaShot < MEDIA_SCREENSHOT_INTERVAL_MS) {
+      // 视频/直播没有画面变化、也没到兜底看屏时间：中间由听声照常陪着。
+      return;
+    }
+    if (videoLike && visualTrigger && sinceMediaShot < VISION_MIN_PUSH_GAP_MS) {
+      // 画面变化抓拍至少隔约 10 秒，避免画面一直动时连续刷屏。
       return;
     }
     let videoBlobs: BlobInput[] | undefined;
     let screenshotTaken = false;
     let screenshotOcrText = '';
-    if (this.settings.companionScreen && Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS) {
+    if (
+      this.settings.companionScreen &&
+      (visualTrigger || Date.now() - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS)
+    ) {
       try {
         const frame = await this.captureScreenFrame(1600);
         if (this.host.modelFacts.accepts('image/jpeg')) {
@@ -2512,6 +2604,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
+        visualTrigger && !isNew
+          ? '这是同一段视频/直播里刚出现明显变化的画面（实时画面分析抓拍，不是换了内容）：根据当前画面和听到的声音自然反应，别当新视频重头介绍，也别重复刚才说过的。'
+          : '',
         mediaStaleLine,
         mediaRepeatLine,
         ocrMediaHint,
@@ -2547,6 +2642,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               positionSeconds: now.positionSeconds,
               screenshot: screenshotTaken,
               kind: mediaKind,
+              trigger: isNew ? 'content' : 'visual-change',
               ...(recognizedSong
                 ? { recognized: { title: recognizedSong.title, artist: recognizedSong.artist, provider: recognizedSong.provider } }
                 : {}),
@@ -2575,6 +2671,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           : '';
         this.recentMediaLyricHint = lyricBlock ? clip(lyricBlock, 260) : '';
         this.lastMediaKey = key;
+        if (visualSample && screenshotTaken) this.lastMediaVisionSample = visualSample;
         this.pendingMediaSwitch = false;
         this.lastMediaWasVideo = videoLike;
         this.lastMediaCommentAt = Date.now();
@@ -2610,16 +2707,27 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.gameTimer = timer;
   }
 
-  /** 全屏游戏在前台时，定时截图递给 Coo 陪玩；窗口游戏不触发，避免工作/普通窗口被误判。 */
+  private resetGameVision(): void {
+    this.lastGameSample = null;
+    this.lastGameSampleKey = '';
+    this.lastGameScreenshotAt = 0;
+  }
+
+  /**
+   * 实时画面分析陪玩：全屏游戏在前台时，约每 1.2 秒采一次低分辨率灰度画面；
+   * 画面明显变化就抓一张当前画面递给 Coo 分析（受自动搭话间隔和听声优先约束），
+   * 画面一直不动（或采样失败）时最多约每 1 分钟兜底看一眼。窗口游戏不触发，避免工作/普通窗口被误判。
+   */
   private async pollGameCompanion(): Promise<void> {
     if (!this.host || !this.settings.gameCompanion || this.gamePolling) return;
     this.gamePolling = true;
     let claimed = false;
+    let activeGame = false;
     try {
       if (this.isConversationBusy()) return;
       let fg: ForegroundState | null = null;
       try {
-        fg = await readForegroundState();
+        fg = await this.desktop.readForegroundState();
       } catch {
         return;
       }
@@ -2628,47 +2736,73 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastGameKey = '';
         this.gameActiveSeenAt = 0;
         this.recentForegroundGame = null;
+        this.resetGameVision();
         return;
-    }
-    this.gameActiveSeenAt = Date.now();
-    this.recentForegroundGame = {
-      title: fg.title || fg.process || '游戏',
-      process: fg.process,
-      at: Date.now(),
-    };
-    // 以听声音为主：游戏画面只做兜底，最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。
-    if (!this.settings.companionScreen) return;
-    if (Date.now() - this.lastGameScreenshotAt < GAME_SCREENSHOT_INTERVAL_MS) return;
-    if (!this.host.modelFacts.accepts('image/jpeg')) return;
-    if (this.isConversationBusy()) return;
-    if (this.companionPreparing) return;
-    if (this.nonAudioHoldRemainingMs() > 0) return;
-    this.companionPreparing = true;
-    claimed = true;
-    // 兜底看屏：无论这次截图成不成功，下一次自动看屏都在约 1 分钟后，避免截图失败时每 2 秒重试。
-    this.lastGameScreenshotAt = Date.now();
-    let blobs: BlobInput[] | undefined;
-    let screenshotTaken = false;
-    try {
-      const frame = await this.captureScreenFrame(960);
-      blobs = [{
-        bytes: frame.bytes,
-        mime: 'image/jpeg',
-        name: 'concierge-game-screen.jpg',
-        fallbackText: '当前游戏画面截图（可能包含游戏 UI、字幕或聊天）。',
-      }];
-      screenshotTaken = true;
-    } catch {
-      // Best-effort screenshot; without a picture we stay quiet instead of pretending to see.
-    }
-    if (!screenshotTaken) return;
-    const title = fg.title || fg.process || '游戏';
-    const lines = [
-      `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
-      '已附当前屏幕截图（自动兜底看一眼，最多约每 1 分钟一次）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。',
-      this.replyLanguageRule('game'),
-      '不要提这条提醒，也不要说“检测到你在玩游戏”。',
-    ];
+      }
+      activeGame = true;
+      this.gameActiveSeenAt = Date.now();
+      this.recentForegroundGame = {
+        title: fg.title || fg.process || '游戏',
+        process: fg.process,
+        at: Date.now(),
+      };
+      // 用户关了“看屏幕”就不看画面（听声陪伴仍照常）。
+      if (!this.settings.companionScreen) return;
+      if (!this.host.modelFacts.accepts('image/jpeg')) return;
+      const gameKey = `${fg.process}\u0000${fg.title}`;
+      if (gameKey !== this.lastGameSampleKey) {
+        this.lastGameSampleKey = gameKey;
+        this.lastGameSample = null;
+        this.lastGameScreenshotAt = 0;
+      }
+      // 低分辨率灰度采样只看画面有没有变；真正要递给 Coo 时再抓清晰截图。
+      let sample: ScreenSample | null = null;
+      try {
+        sample = await this.desktop.captureSample(32);
+      } catch {
+        sample = null;
+      }
+      if (!this.host || !this.settings.gameCompanion) return;
+      const now = Date.now();
+      const change = sample ? compareScreenSamples(this.lastGameSample, sample) : null;
+      const changed = Boolean(change?.changed);
+      const fallbackDue = now - this.lastGameScreenshotAt >= GAME_SCREENSHOT_INTERVAL_MS;
+      if (!changed && !fallbackDue) return;
+      if (now - this.lastGameScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
+      if (this.isConversationBusy()) return;
+      if (this.companionPreparing) return;
+      if (this.nonAudioHoldRemainingMs() > 0) return;
+      this.companionPreparing = true;
+      claimed = true;
+      // 无论这次截图/递话成不成功都记下触发时间，避免失败时每个采样周期都重试；画面基准只在成功递出后更新。
+      this.lastGameScreenshotAt = now;
+      const trigger = changed ? 'change' : 'fallback';
+      let blobs: BlobInput[] | undefined;
+      let screenshotTaken = false;
+      try {
+        const frame = await this.captureScreenFrame(960);
+        blobs = [{
+          bytes: frame.bytes,
+          mime: 'image/jpeg',
+          name: 'concierge-game-screen.jpg',
+          fallbackText: '当前游戏画面截图（可能包含游戏 UI、字幕或聊天）。',
+        }];
+        screenshotTaken = true;
+      } catch {
+        // Best-effort screenshot; without a picture we stay quiet instead of pretending to see.
+      }
+      if (!screenshotTaken) return;
+      const title = fg.title || fg.process || '游戏';
+      const captureNote =
+        trigger === 'change'
+          ? '已附刚抓拍的当前游戏画面（画面出现明显变化时自动抓拍，不是定时截图）。'
+          : '已附当前游戏画面（画面一直没有明显变化，约每 1 分钟兜底看一眼）。';
+      const lines = [
+        `【打游戏中 · 实时画面分析】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
+        `${captureNote}先看清画面里正在发生什么，再想一下（需要就查一查）；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的、剧情/任务变化就随口评一句、吐槽或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。`,
+        this.replyLanguageRule('game'),
+        '这是当前游戏画面，不是视频、直播或歌曲封面；不要提这条提醒，也不要说“检测到你在玩游戏”。',
+      ];
       if (this.isConversationBusy()) return;
       try {
         await this.host.pushEvent(
@@ -2681,14 +2815,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             senderKey: 'concierge.game-companion',
             text: lines.join('\n'),
             ...(blobs ? { blobs } : {}),
-            meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken },
+            meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken, trigger },
           },
-    { trigger: 'flush' },
-  );
-  this.markCompanionEventPushed();
-  this.lastCompanionKind = 'game';
-  this.lastGameKey = `${fg.process}\u0000${fg.title}`;
+          { trigger: 'flush' },
+        );
+        this.markCompanionEventPushed();
+        this.lastCompanionKind = 'game';
+        this.lastGameKey = gameKey;
         this.lastGameCommentAt = Date.now();
+        this.lastGameSample = sample;
       } catch {
         this.lastGameKey = '';
         this.lastGameCommentAt = 0;
@@ -2696,7 +2831,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     } finally {
       if (claimed) this.companionPreparing = false;
       this.gamePolling = false;
-      if (this.host && this.settings.gameCompanion && !this.isConversationBusy()) this.scheduleGameCompanion();
+      if (this.host && this.settings.gameCompanion && !this.isConversationBusy()) {
+        const fast = activeGame && this.settings.companionScreen;
+        this.scheduleGameCompanion(fast ? GAME_ACTIVE_POLL_INTERVAL_MS : GAME_POLL_INTERVAL_MS);
+      }
     }
   }
 
@@ -3041,6 +3179,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
         await this.refreshMediaContextForHeard();
+        await this.ensureVisionFrameForHeard();
+        const visionFrame =
+          this.recentVisionFrame &&
+          this.recentVisionFrame.seq !== this.lastVisionSeqForHeard &&
+          Date.now() - this.recentVisionFrame.at < 30_000
+            ? this.recentVisionFrame
+            : null;
         await this.host.pushEvent(
           {
             type: 'concierge.heard',
@@ -3053,15 +3198,35 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
               ...this.heardMediaContextLines(),
+              visionFrame
+                ? '已附当前屏幕画面（实时画面分析抓拍）：只作参考，结合听到的声音回应；画面里的内容不代表声音来源，别做画面解说。'
+                : '',
               this.replyLanguageRule('audio', englishOnly),
               '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；但如果字面清楚、只是不认识其中的地名或人名，别说“没听清/没听出来”，直接说不认识这个名字、照常接大意就好；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
-            meta: { transcript: clip(transcript, 200), ...(englishOnly ? { english: true } : {}) },
+            ...(visionFrame
+              ? {
+                  blobs: [
+                    {
+                      bytes: visionFrame.bytes,
+                      mime: 'image/jpeg',
+                      name: 'concierge-heard-screen.jpg',
+                      fallbackText: '当前屏幕截图（实时画面分析）。',
+                    },
+                  ],
+                }
+              : {}),
+            meta: {
+              transcript: clip(transcript, 200),
+              ...(visionFrame ? { screenshot: true } : {}),
+              ...(englishOnly ? { english: true } : {}),
+            },
           },
     { trigger: 'flush' },
   );
   this.markCompanionEventPushed();
   this.lastCompanionKind = 'audio';
+  if (visionFrame) this.lastVisionSeqForHeard = visionFrame.seq;
   } catch (error) {
         this.audioCaptureError = error instanceof Error ? error.message : String(error);
         try {
@@ -3074,6 +3239,34 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.audioTask = null;
       }
     })();
+  }
+
+  /**
+   * 听声前保证有一张实时画面：已有刚抓的共享画面就直接用；
+   * 超过约 8 秒没更新时采一次低分辨率画面，画面变了（或还没有画面）就补抓一张。
+   */
+  private async ensureVisionFrameForHeard(): Promise<void> {
+    if (!this.host || !this.settings.companionScreen || !this.host.modelFacts.accepts('image/jpeg')) return;
+    const now = Date.now();
+    const cached = this.recentVisionFrame;
+    if (cached && now - cached.at < 8_000) return;
+    if (now - this.lastHeardVisionSampleAt < VISION_SAMPLE_INTERVAL_MS) return;
+    this.lastHeardVisionSampleAt = now;
+    let sample: ScreenSample;
+    try {
+      sample = await this.desktop.captureSample(32);
+    } catch {
+      return;
+    }
+    const change = compareScreenSamples(this.lastHeardVisionSample, sample);
+    this.lastHeardVisionSample = sample;
+    if (change.changed || !cached) {
+      try {
+        await this.captureScreenFrame(960);
+      } catch {
+        // 截图失败就沿用旧画面或不附画面。
+      }
+    }
   }
 
   /** 给听声事件补上当前/刚切换的媒体信息，避免抖音等不报标题时 Coo 还按旧内容接话。 */
@@ -3166,7 +3359,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         );
         if (!gameFresh) {
           try {
-            const fg = await readForegroundState();
+            const fg = await this.desktop.readForegroundState();
             this.recentForegroundGame =
               fg && isGameForeground(fg)
                 ? { title: fg.title || fg.process || '游戏', process: fg.process, at: Date.now() }
@@ -3804,6 +3997,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private async captureScreenFrame(maxWidth = 1600): Promise<ScreenFrame> {
     const frame = await this.desktop.captureScreen(maxWidth);
     this.lastScreen = frame;
+    // 任何功能的截图都进入共享的“最近画面”，听声/弹幕等自动事件可以直接带上同一张实时画面。
+    this.visionFrameSeq += 1;
+    this.recentVisionFrame = { bytes: frame.bytes, at: Date.now(), seq: this.visionFrameSeq };
     return frame;
   }
 
