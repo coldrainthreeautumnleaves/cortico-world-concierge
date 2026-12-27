@@ -49,13 +49,15 @@ export function likelyDanmakuLine(line: OcrLine, options: { live?: boolean } = {
   if (!/[\u3400-\u9fffA-Za-z0-9]/.test(text)) return false;
   if (DANMAKU_UI_WORDS.test(text)) return false;
   if (AUTHOR_WATERMARK_LINE.test(text)) return false;
+  // B站 logo「bilibili」被 OCR 读成的纯 l/i 串（如 LiIiLiIi、liiiliii）。
+  if (length >= 4 && /^[li]+$/i.test(text)) return false;
   // 视频标题/简介：「第 20 集：…」或带话题标签的行不是弹幕。
   if (/^第\s*\d+\s*[集期话]/.test(text) || /[#＃][\u3400-\u9fffA-Za-z]{2,}/.test(text)) return false;
   // 直播间公告/风险提示/礼物系统行（不是观众弹幕）。
   if (/切勿|谨防|财产损失|纯属虚构|与现实无关|欢迎回到|欢迎来到|进入直播间|粉丝团|灯牌|送出了|仅显示最近|礼包码/.test(text)) {
     return false;
   }
-  if (/周前|天前|小时前|分钟前|次播放|人在看|粉丝|关注|点赞|评论|收藏|分享|举报|不感兴趣|倍速|连播|清屏|智能|高清|原画|流畅|超清|标清|弹幕设置|全屏|退出全屏/.test(text)) {
+  if (/周前|天前|小时前|分钟前|次播放|人在看|正在看|粉丝|关注|点赞|评论|收藏|分享|举报|不感兴趣|倍速|连播|清屏|智能|高清|原画|流畅|超清|标清|弹幕设置|弹幕列表|弹幕礼仪|发个弹幕|发个友善|发个|发消息|商务合作|进入.{0,4}播间|全屏|退出全屏|充电|订阅|投币|万播放|播放|bilibili|lililili/i.test(text)) {
     return false;
   }
   const meaningful = text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '');

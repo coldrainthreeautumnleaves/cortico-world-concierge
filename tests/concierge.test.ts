@@ -1224,6 +1224,12 @@ describe('Concierge World', () => {
       likelyDanmakuLine({ text: '切勿私下交易，以防人身财产损失。谨防网络', x: 732, y: 300, width: 300, height: 20 }),
     ).toBe(false);
     expect(likelyDanmakuLine({ text: '有人送出了 1 个粉丝团灯牌', x: 732, y: 300, width: 200, height: 20 })).toBe(false);
+    // B站视频页的界面字/误读也要挡掉：发消息、发个弹幕、进入直播间、bilibili 标、播放量。
+    expect(likelyDanmakuLine({ text: '0 发消息', x: 663, y: 180, width: 83, height: 18 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '发个"坝、 @', x: 691, y: 788, width: 42, height: 18 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '灬 凱 灬 进入 0 播间', x: 600, y: 400, width: 120, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: 'LiIiLiIi', x: 219, y: 144, width: 83, height: 20 })).toBe(false);
+    expect(likelyDanmakuLine({ text: '8 亿播放', x: 636, y: 567, width: 68, height: 18 })).toBe(false);
     expect(likelyDanmakuLine({ text: '底部的视频字幕', x: 300, y: 900, width: 300, height: 30 })).toBe(false);
     expect(likelyDanmakuLine({ text: '很长很长的一段视频标题或描述文字'.repeat(3), x: 100, y: 150, width: 500, height: 25 })).toBe(false);
     expect(likelyDanmakuLine({ text: '@星晚曦 1 "', x: 400, y: 300, width: 60, height: 20 })).toBe(false);
