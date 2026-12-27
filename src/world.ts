@@ -1871,6 +1871,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             windowMode
               ? '自己从里面挑 1–2 条像真评论、有意思的接一句、吐槽或回一下，不要全念；礼物/关注通知不是普通聊天，按内容决定要不要提一句；读不通就别念、别编。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。'
               : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
+            this.replyLanguageRule('danmaku'),
           ].join('\n'),
           meta: {
             lines: picks.map((item) => item.text),
@@ -2474,6 +2475,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           : '',
         `进度：${formatClock(now.positionSeconds)} / ${formatClock(now.durationSeconds)}`,
       lyricBlock,
+      this.replyLanguageRule('media'),
       screenshotTaken && !videoLike
         ? '已附一张当前屏幕截图（兜底看一眼，可能只是播放器或桌面）：只作参考，仍以听到的声音/歌词为主，别做画面解说。'
         : '',
@@ -2612,6 +2614,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const lines = [
       `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
       '已附当前屏幕截图（自动兜底看一眼，最多约每 1 分钟一次）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。',
+      this.replyLanguageRule('game'),
       '不要提这条提醒，也不要说“检测到你在玩游戏”。',
     ];
       if (this.isConversationBusy()) return;
@@ -2734,6 +2737,29 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       ? Math.max(0, Math.min(600, Math.round(value)))
       : DEFAULT_COMPANION_INTERVAL_SECONDS;
     return seconds * 1000;
+  }
+
+  /**
+   * 自动陪聊回复语言：按「系统」页的「自动陪聊回复语言」设置，给这次自动搭话事件生成语言要求。
+   * zh=一律中文（默认）；en=一律英文；auto=跟随内容（听声的全英文片段用英文，其余用中文；陪看/游戏/弹幕按内容判断）。
+   */
+  private replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku', englishOnly = false): string {
+    const language = this.settings.replyLanguage;
+    if (language === 'en') {
+      return '回复语言：请用简短、自然的英文（English）接话，保持 Coo 的语气，不要用中文。';
+    }
+    if (language === 'auto') {
+      if (source === 'audio') {
+        return englishOnly
+          ? '回复语言：这条听声是全英文内容，按英文理解并直接用简短、自然的英文接一句，不要翻译成中文，也别当噪音跳过。'
+          : '回复语言：请用简短、自然的中文接话（可顺口引用一两个英文词或原句片段）。';
+      }
+      return '回复语言：跟随内容——内容是中文就用简短自然的中文接，明显是英文就用简短自然的英文接。';
+    }
+    if (source === 'audio' && englishOnly) {
+      return '回复语言：这条听声是全英文内容，请按英文理解它的意思，用简短、自然的中文接话（可顺口引用一两个英文词或原句片段）；不要整句用英文回答，也不要逐句翻译，别当噪音跳过。';
+    }
+    return '回复语言：请用简短、自然的中文接话（即使内容或原句是英文，也用中文回应，可顺口引用一两个英文词或原句片段；不要整句用英文回答）。';
   }
 
   /** 自动事件刚递给 Coo：先按间隔挡住并发的自动搭话；这一轮是否真的开口由 tap 里的 pet_say / end_turn 判定。 */
@@ -2975,9 +3001,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
               ...this.heardMediaContextLines(),
-              ...(englishOnly
-                ? ['这条听声是全英文内容：按英文理解它的意思，但照常用简短、自然的中文接话（可以顺口引用一两个英文词或原句片段）；不要整句用英文回答，也不要逐句翻译，别当噪音跳过。']
-                : []),
+              this.replyLanguageRule('audio', englishOnly),
               '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；但如果字面清楚、只是不认识其中的地名或人名，别说“没听清/没听出来”，直接说不认识这个名字、照常接大意就好；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
             ].join('\n'),
             meta: { transcript: clip(transcript, 200), ...(englishOnly ? { english: true } : {}) },
@@ -4271,6 +4295,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
           companionIntervalSeconds:
             typeof arg.companionIntervalSeconds === 'number' ? arg.companionIntervalSeconds : undefined,
+        replyLanguage:
+          arg.replyLanguage === 'zh' || arg.replyLanguage === 'en' || arg.replyLanguage === 'auto'
+            ? arg.replyLanguage
+            : undefined,
           liveEnabled:
             typeof arg.liveEnabled === 'boolean' ? arg.liveEnabled : undefined,
           liveAuto:

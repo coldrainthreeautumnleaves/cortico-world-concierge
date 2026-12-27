@@ -124,6 +124,11 @@ const ZH = {
   systemSub: '陪看能力与系统级操作的开关。系统级操作默认关闭，开启需要你通过红色确认弹窗确认。',
   systemSwitchesTitle: '开关',
   systemSwitchesDesc: '陪看能力按需开关；系统级操作默认关闭，开启前会让你确认风险。',
+  replyLanguageLabel: '自动陪聊回复语言',
+  replyLanguageDesc: 'Coo 自动陪聊（听声 / 陪看 / 游戏 / 自动弹幕）时使用的语言。默认中文；主对话的语言仍由 Coopanion 的「语言」设置决定。保存后立即生效。',
+  replyLanguageZh: '中文',
+  replyLanguageEn: 'English',
+  replyLanguageAuto: '跟随内容（英文内容用英文接）',
   systemAdminLabel: '系统级操作',
   systemAdminDesc: '开启后，Coo 在会话里可以使用 concierge_system：修改/移动/删除文件、卸载应用、清理临时文件。关闭时一律拒绝。',
   systemRiskTitle: '高风险操作',
@@ -383,6 +388,11 @@ const EN = {
   systemSub: 'Switches for companion viewing and system-level operations. System-level operations are off by default and require confirmation in a red warning dialog.',
   systemSwitchesTitle: 'Switches',
   systemSwitchesDesc: 'Companion abilities can be toggled as needed; system-level operations are off by default and ask you to confirm the risk.',
+  replyLanguageLabel: 'Automatic-companion reply language',
+  replyLanguageDesc: 'Language Coo uses for automatic companion remarks (hearing, watch-along media, games and auto danmaku). Default: Chinese; the main chat language is still set by Coopanion\'s Language setting. Takes effect immediately.',
+  replyLanguageZh: '中文',
+  replyLanguageEn: 'English',
+  replyLanguageAuto: 'Follow content (English content gets an English reply)',
   systemAdminLabel: 'System-level operations',
   systemAdminDesc: 'When on, Coo can use concierge_system in the conversation: edit/move/delete files, uninstall apps and clean temporary files. When off, everything is refused.',
   systemRiskTitle: 'High-risk operations',
@@ -1634,6 +1644,20 @@ function mountSystem(ctx) {
   head.append(badge, heading);
 
   const list = node('div', 'concierge-switch-list');
+  const languageRow = node('div', 'concierge-switch-row concierge-voice-picker-row');
+  const languageLabel = node('label', 'concierge-voice-picker-label', S.replyLanguageLabel);
+  const languageSelect = node('select', 'concierge-voice-select concierge-reply-language-select');
+  languageSelect.setAttribute('aria-label', S.replyLanguageLabel);
+  for (const [value, label] of [['zh', S.replyLanguageZh], ['en', S.replyLanguageEn], ['auto', S.replyLanguageAuto]]) {
+    const option = node('option', '', label);
+    option.value = value;
+    languageSelect.append(option);
+  }
+  languageSelect.addEventListener('change', () => void saveReplyLanguage(languageSelect.value));
+  languageRow.append(languageLabel, languageSelect);
+  const languageDesc = node('p', 'concierge-switch-desc', S.replyLanguageDesc);
+  list.append(languageRow, languageDesc);
+
   const companionRows = [
     { key: 'companionScreen', label: S.companionScreenLabel, desc: S.companionScreenDesc },
     { key: 'companionMedia', label: S.companionMediaLabel, desc: S.companionMediaDesc },
@@ -1717,6 +1741,7 @@ function mountSystem(ctx) {
 
   function renderSwitch() {
     systemBox.setChecked(Boolean(state.settings?.systemAdmin));
+    languageSelect.value = state.settings?.replyLanguage ?? 'zh';
     for (const item of companionRows) {
       companionBoxes[item.key].setChecked(Boolean(state.settings?.[item.key]));
     }
@@ -1744,6 +1769,17 @@ function mountSystem(ctx) {
       state = await ctx.invoke('saveSettings', [{ systemAdmin: value }]);
       renderSwitch();
       setStatus(value ? '' : S.systemDisabled);
+    } catch (error) {
+      renderSwitch();
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveReplyLanguage(value) {
+    try {
+      state = await ctx.invoke('saveSettings', [{ replyLanguage: value }]);
+      renderSwitch();
+      setStatus('');
     } catch (error) {
       renderSwitch();
       setStatus(S.opError + errorText(error), true);

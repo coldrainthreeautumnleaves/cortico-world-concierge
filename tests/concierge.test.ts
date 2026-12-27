@@ -996,6 +996,40 @@ describe('Concierge World', () => {
     expect(reloaded.settings.companionIntervalSeconds).toBe(600);
   });
 
+  it('自动陪聊回复语言：默认中文，可在设置里切换（中文 / English / 跟随内容）并持久化', async () => {
+    const world = makeWorld();
+    const initial = await invoke(world, 'load');
+    expect(initial.settings.replyLanguage).toBe('zh');
+    const savedEn = await invoke(world, 'saveSettings', { replyLanguage: 'en' });
+    expect(savedEn.settings.replyLanguage).toBe('en');
+    const savedAuto = await invoke(world, 'saveSettings', { replyLanguage: 'auto' });
+    expect(savedAuto.settings.replyLanguage).toBe('auto');
+    const reloaded = await invoke(world, 'load');
+    expect(reloaded.settings.replyLanguage).toBe('auto');
+    // 非法值不会写坏设置。
+    const invalid = await invoke(world, 'saveSettings', { replyLanguage: 'xx' });
+    expect(invalid.settings.replyLanguage).toBe('auto');
+  });
+
+  it('回复语言规则覆盖听声/陪看/游戏/自动弹幕：中文默认、English 一律英文、跟随内容按英文片段切换', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { replyLanguage: 'zh' | 'en' | 'auto' };
+      replyLanguageRule: (source: 'audio' | 'media' | 'game' | 'danmaku', englishOnly?: boolean) => string;
+    };
+    internals.settings.replyLanguage = 'zh';
+    expect(internals.replyLanguageRule('audio', true)).toContain('中文');
+    expect(internals.replyLanguageRule('media')).toContain('中文');
+    internals.settings.replyLanguage = 'en';
+    for (const source of ['audio', 'media', 'game', 'danmaku'] as const) {
+      expect(internals.replyLanguageRule(source)).toContain('英文');
+    }
+    internals.settings.replyLanguage = 'auto';
+    expect(internals.replyLanguageRule('audio', true)).toContain('用简短、自然的英文接一句');
+    expect(internals.replyLanguageRule('audio', false)).toContain('中文');
+    expect(internals.replyLanguageRule('media')).toContain('跟随内容');
+  });
+
   it('媒体类型：能分辨直播、视频和音乐，直播回放不算直播', () => {
     const world = makeWorld();
     const kind = (

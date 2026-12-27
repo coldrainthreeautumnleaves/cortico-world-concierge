@@ -103,6 +103,9 @@ export interface AddResult<T> {
   count: number;
 }
 
+/** 自动陪聊回复语言：zh=一律中文（默认）；en=一律英文；auto=英文内容用英文、其余中文。 */
+export type ReplyLanguage = 'zh' | 'en' | 'auto';
+
 export interface ConciergeSettings {
   /** 每轮结束后，用最后一句用户消息预取相关记忆/资料，搭下一批投递。 */
   autoRecall: boolean;
@@ -142,6 +145,8 @@ export interface ConciergeSettings {
   gameCompanion: boolean;
   /** 自动搭话最短间隔（秒）：所有自动陪聊（陪看/陪听/听声/自动弹幕/游戏）共用；默认 0（不等待），可在面板改。 */
   companionIntervalSeconds: number;
+  /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
+  replyLanguage: ReplyLanguage;
   /**
    * 绑定的直播窗口（抖音/抖音直播伴侣/B站直播姬等）：抓这个窗口的评论区做 OCR，窗口被遮挡也能读。
    * 没绑定时自动弹幕观察仍走前台抖音整屏截图。
@@ -210,6 +215,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   audioListening: false,
   gameCompanion: false,
   companionIntervalSeconds: 0,
+  replyLanguage: 'zh',
   liveWindow: null,
   liveEnabled: true,
   liveAuto: true,
@@ -535,6 +541,8 @@ export class ConciergeStore {
           typeof parsed.companionIntervalSeconds === 'number' && Number.isFinite(parsed.companionIntervalSeconds)
             ? Math.max(0, Math.min(600, Math.round(parsed.companionIntervalSeconds)))
             : 0,
+        replyLanguage:
+          parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
         liveEnabled: parsed.liveEnabled !== false,
         liveAuto: parsed.liveAuto !== false,
@@ -581,6 +589,9 @@ export class ConciergeStore {
       ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
       ...(typeof patch.companionIntervalSeconds === 'number' && Number.isFinite(patch.companionIntervalSeconds)
         ? { companionIntervalSeconds: Math.max(0, Math.min(600, Math.round(patch.companionIntervalSeconds))) }
+        : {}),
+      ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
+        ? { replyLanguage: patch.replyLanguage }
         : {}),
       ...('liveWindow' in patch
         ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
