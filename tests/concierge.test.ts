@@ -22,6 +22,7 @@ import {
   LIVE_WEIGHT_DEFAULTS,
   byLiveWeight,
   classifyLiveComment,
+  defaultLiveCropForWindow,
   detectLiveEndedPage,
   feedableLiveComments,
   formatLiveCommentLine,
@@ -1445,6 +1446,16 @@ describe('Concierge World', () => {
     ).toBe('douyin');
     expect(pickLiveWindowCandidate([win('douyin', '抖音', true)])).toBeNull();
     expect(pickLiveWindowCandidate([win('notepad', '无标题 - 记事本')])).toBeNull();
+    // B站桌面端：主窗口（哔哩哔哩…bilibili）不是直播窗口；「桌面端直播间」才是。
+    expect(
+      pickLiveWindowCandidate([
+        win('哔哩哔哩', '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili'),
+        win('哔哩哔哩', '桌面端直播间'),
+      ])?.title,
+    ).toBe('桌面端直播间');
+    expect(pickLiveWindowCandidate([win('哔哩哔哩', '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili')])).toBeNull();
+    expect(defaultLiveCropForWindow('哔哩哔哩', '桌面端直播间')).toEqual({ x: 0.7, y: 0.19, width: 0.3, height: 0.72 });
+    expect(defaultLiveCropForWindow('douyin', '抖音')).toEqual({ x: 0.78, y: 0.3, width: 0.17, height: 0.63 });
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

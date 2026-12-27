@@ -46,7 +46,7 @@ export function classifyLiveComment(raw: string): LiveCommentKind {
 
 /** 栏目名、空状态、输入框占位等界面文字。 */
 const CHROME =
-  /^(直播互动|互动消息|全部消息|全部评论|房间观众|观众榜|贡献榜|在线榜|本场直播|展示本场直播|送礼|暂无|说点什么|请输入)|上舰消息|醒目留言|等显示在/;
+  /^(直播互动|互动消息|全部消息|全部评论|房间观众|观众榜|贡献榜|在线榜|本场直播|展示本场直播|送礼|暂无|说点什么|请输入|回到主界面|发个弹幕|发个弹幕呗|大航海|弹幕礼仪)|上舰消息|醒目留言|等显示在/;
 const COUNTER = /^[\s\d¥￥凸·•.,\-+xX×()（）%]*$/;
 const COUNTER_MARK = /[¥￥凸×%]/;
 const INPUT = /^(请输入|说点什么)/;
@@ -311,14 +311,36 @@ export function pickLiveWindowCandidate<
   T extends { processName: string; title?: string; minimized?: boolean },
 >(windows: T[]): T | null {
   const score = (win: T): number => {
-    const text = `${win.processName} ${win.title ?? ''}`.toLowerCase();
+    const proc = win.processName.toLowerCase();
+    const title = win.title ?? '';
+    const text = `${proc} ${title}`.toLowerCase();
     if (/直播伴侣|直播姬|直播助手|livehime/.test(text)) return 0;
-    if (/douyin|抖音/.test(text) && !/deepseek|harness/.test(text)) return 1;
-    if (/bilibili|哔哩哔哩/.test(text)) return 2;
-    if (/chrome|msedge|firefox|brave|opera/.test(text) && /抖音|douyin|直播|bilibili|哔哩哔哩/.test(text)) return 3;
+    // B 站桌面端的「直播间」窗口（标题带 直播/直播间；主窗口只有 哔哩哔哩…bilibili，不算）。
+    if (/bilibili|哔哩哔哩/.test(text) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title)) return 1;
+    // 抖音观看端窗口。
+    if (/douyin/.test(proc) || /抖音/.test(title)) return 1;
+    // 浏览器里的直播页。
+    if (/chrome|msedge|firefox|brave|opera/.test(proc) && /直播/.test(title) && /bilibili|哔哩哔哩|抖音|douyin/.test(title)) {
+      return 2;
+    }
     return 99;
   };
   const candidates = windows.filter((win) => !win.minimized && score(win) < 99);
   candidates.sort((a, b) => score(a) - score(b) || (a.title ?? '').localeCompare(b.title ?? ''));
   return candidates[0] ?? null;
+}
+
+/**
+ * 不同直播窗口的默认评论区（相对窗口客户区）：
+ * B 站桌面端直播间聊天栏在右侧约 0.746–0.96、0.21–0.87；抖音 / 直播伴侣等仍是右侧互动栏。
+ */
+export function defaultLiveCropForWindow(
+  processName: string,
+  title: string,
+): { x: number; y: number; width: number; height: number } {
+  const text = `${processName} ${title}`.toLowerCase();
+  if (/bilibili|哔哩哔哩/.test(text) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title) && !/直播姬|livehime/.test(text)) {
+    return { x: 0.7, y: 0.19, width: 0.3, height: 0.72 };
+  }
+  return { x: 0.78, y: 0.3, width: 0.17, height: 0.63 };
 }

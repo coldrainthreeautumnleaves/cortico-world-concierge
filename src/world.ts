@@ -100,6 +100,7 @@ import {
 } from './live-capture.ts';
 import {
   LiveCommentTracker,
+  defaultLiveCropForWindow,
   detectLiveEndedPage,
   formatLiveCommentLine,
   liveKindLabel,
@@ -160,14 +161,14 @@ const COMPANION_COOLDOWN_MS = 20_000;
 const MEDIA_SCREENSHOT_INTERVAL_MS = 120_000;
 const execFileAsync = promisify(execFile);
 
-function sanitizeLiveCrop(input: unknown): LiveCrop {
+function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP): LiveCrop {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const num = (value: unknown, fallback: number) =>
     typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  const x = Math.max(0, Math.min(0.95, num(raw.x, DEFAULT_LIVE_CROP.x)));
-  const y = Math.max(0, Math.min(0.95, num(raw.y, DEFAULT_LIVE_CROP.y)));
-  const width = Math.max(0.02, Math.min(1 - x, num(raw.width, DEFAULT_LIVE_CROP.width)));
-  const height = Math.max(0.02, Math.min(1 - y, num(raw.height, DEFAULT_LIVE_CROP.height)));
+  const x = Math.max(0, Math.min(0.95, num(raw.x, fallback.x)));
+  const y = Math.max(0, Math.min(0.95, num(raw.y, fallback.y)));
+  const width = Math.max(0.02, Math.min(1 - x, num(raw.width, fallback.width)));
+  const height = Math.max(0.02, Math.min(1 - y, num(raw.height, fallback.height)));
   return { x, y, width, height };
 }
 const IMAGE_MIME: Record<string, string> = {
@@ -1640,8 +1641,6 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.resetDanmakuWatcherState();
       return;
     }
-    // 绑定了直播窗口并且它正在被使用（直播间）时，评论由窗口抓取那条路负责，避免重复。
-    if (this.liveWindowActive()) return;
     if (this.isConversationBusy()) {
       return;
     }
@@ -1661,11 +1660,19 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const isBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].some(
       (name) => proc === name || proc.startsWith(`${name}.`) || proc.startsWith(name),
     );
-    const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|直播|视频/i.test(title);
-    if (!isDouyin && !browserVideo) {
+    // B 站桌面端（进程 哔哩哔哩/bilibili）：看视频时前台飘屏弹幕走这里；「直播间」窗口交给绑定窗口那条路。
+    const isBiliApp =
+      /哔哩哔哩|bilibili/.test(proc) && !/直播间|直播姬|直播伴侣|桌面端直播/.test(title);
+    const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|哔哩哔哩|直播|视频/i.test(title);
+    if (!isDouyin && !browserVideo && !isBiliApp) {
       if (this.danmakuPausedAt === 0) this.danmakuPausedAt = Date.now();
       return;
     }
+    // 绑定了直播窗口时：前台是视频内容（B站主窗口看视频 / 抖音录播 / 浏览器视频）仍允许前台飘屏弹幕；
+    // 前台是直播窗口（正在看直播）时交给绑定窗口的评论区，避免同一段直播读两遍。
+    const isVideoForeground =
+      isBiliApp || (isDouyin && this.recentMediaKind === 'video') || (browserVideo && this.recentMediaKind !== 'live' && !isDouyin);
+    if (this.liveWindowActive() && !isVideoForeground) return;
     if (this.danmakuPausedAt > 0) {
       if (Date.now() - this.danmakuPausedAt > 30_000) this.resetDanmakuWatcherState();
       this.danmakuPausedAt = 0;
@@ -1690,7 +1697,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
       const authorNames = [...this.recentDanmakuAuthors.keys()];
       const candidates = ocr.lines
-        .filter((line) => likelyDanmakuLine(line, { live: this.recentMediaKind === 'live' }))
+        .filter((line) => likelyDanmakuLine(line, { live: !isBiliApp && this.recentMediaKind === 'live' }))
         .filter((line) => !authorNames.some((name) => line.text.includes(name)))
         .filter((line) => !this.isSelfSpeechFragment(keyOf(line.text)));
       if (!this.danmakuPrimed) {
@@ -1821,7 +1828,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return this.liveWorker;
   }
 
-  /** 傻瓜式自动挑直播窗口并绑定：优先开播软件/抖音/B站，沿用上次同一窗口类型的评论区，否则用默认右侧互动栏。 */
+  /** 傻瓜式自动挑直播窗口并绑定：优先开播软件 / 直播间窗口，沿用上次同一窗口类型的评论区，否则用该窗口类型的默认评论区。 */
   private async autoBindLiveWindow(previous: LiveWindowBinding | null): Promise<LiveWindowBinding | null> {
     this.liveAutoForceBind = false;
     let windows: LiveWindowInfo[] = [];
@@ -1839,19 +1846,24 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       return null;
     }
-    const key = `${picked.processName}|${picked.title}`;
+    return this.saveAutoLiveBinding(picked, previous);
+  }
+
+  /** 自动模式下写入绑定：同一窗口类型沿用已有/上次评论区，否则按窗口类型给默认评论区（B站直播间与抖音不同）。 */
+  private saveAutoLiveBinding(match: LiveWindowInfo, previous: LiveWindowBinding | null): LiveWindowBinding | null {
+    const key = `${match.processName}|${match.title}`;
     const sameAsPrevious = Boolean(previous && `${previous.processName}|${previous.title}` === key);
     const crop = sameAsPrevious
       ? previous!.crop
       : this.lastLiveCrop && this.lastLiveKey === key
         ? this.lastLiveCrop
-        : DEFAULT_LIVE_CROP;
+        : defaultLiveCropForWindow(match.processName, match.title);
     const binding: LiveWindowBinding = {
-      hwnd: picked.hwnd,
-      pid: picked.pid,
-      processName: picked.processName,
-      title: picked.title,
-      startTime: picked.startTime,
+      hwnd: match.hwnd,
+      pid: match.pid,
+      processName: match.processName,
+      title: match.title,
+      startTime: match.startTime,
       crop,
     };
     this.lastLiveCrop = crop;
@@ -1860,6 +1872,52 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.resetLiveCaptureState();
     this.liveWindowStatus = 'baseline';
     return this.settings.liveWindow;
+  }
+
+  /** 前台窗口若是「直播窗口」（直播伴侣/直播姬、抖音、B站桌面端直播间、浏览器直播页）返回对应标记，否则空串。 */
+  private foregroundLiveKey(processName: string, title: string): string {
+    const proc = processName.toLowerCase();
+    const text = `${proc} ${title}`.toLowerCase();
+    if (/直播伴侣|直播姬|直播助手|livehime/.test(text)) return 'live-app';
+    if (/douyin/.test(proc) || /抖音/.test(title)) return 'douyin';
+    if (/哔哩哔哩|bilibili/.test(proc) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title)) return 'bili-live';
+    if (
+      /chrome|msedge|firefox|brave|opera/.test(proc) &&
+      /直播/.test(title) &&
+      /bilibili|哔哩哔哩|抖音|douyin/.test(title)
+    ) {
+      return 'browser-live';
+    }
+    return '';
+  }
+
+  /** 傻瓜式跟随：用户切到另一个直播窗口（比如从抖音切到B站直播间）时自动换绑到那个窗口；不是直播窗口就不动。 */
+  private async followForegroundLiveWindow(current: LiveWindowBinding | null): Promise<LiveWindowBinding | null> {
+    let fg: ForegroundState | null = null;
+    try {
+      fg = await readForegroundState();
+    } catch {
+      return null;
+    }
+    if (!fg || !fg.active) return null;
+    const title = fg.title || '';
+    if (!this.foregroundLiveKey(fg.process, title)) return null;
+    const proc = fg.process.trim().toLowerCase();
+    if (current && current.processName.toLowerCase() === proc && current.title === title) return null;
+    let windows: LiveWindowInfo[] = [];
+    try {
+      windows = await this.ensureLiveWorker().listWindows();
+    } catch {
+      return null;
+    }
+    const match = windows.find(
+      (win) =>
+        !win.minimized &&
+        win.processName.toLowerCase() === proc &&
+        (win.title === title || (Boolean(win.title) && (win.title.includes(title) || title.includes(win.title)))),
+    );
+    if (!match) return null;
+    return this.saveAutoLiveBinding(match, null);
   }
 
   /** 绑定窗口/改评论区/解绑时清掉旧的抓取状态（评论跟踪基线、待发评论、结束页标记）。 */
@@ -1948,6 +2006,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.liveWindowPolling = true;
     try {
       let binding = this.settings.liveWindow;
+      if (this.settings.liveAuto) {
+        // 傻瓜式跟随：切到另一个直播窗口（如从抖音切到B站直播间）时自动换绑。
+        const followed = await this.followForegroundLiveWindow(binding);
+        if (followed) binding = followed;
+      }
+      // 自动模式下当前绑定如果不是直播窗口（例如之前误绑的 B站主窗口），重新自动挑。
+      if (this.settings.liveAuto && binding && !this.liveAutoForceBind && !pickLiveWindowCandidate([binding])) {
+        this.liveAutoForceBind = true;
+      }
       // 傻瓜式：没绑定、或者绑定的窗口重开/最小化失效时，自动重新找直播窗口并绑定。
       if (this.settings.liveAuto && (!binding || this.liveAutoForceBind)) {
         binding = await this.autoBindLiveWindow(binding);
@@ -4148,7 +4215,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             processName: info.processName,
             title: info.title,
             startTime: info.startTime,
-            crop: sanitizeLiveCrop(arg.crop),
+            crop: sanitizeLiveCrop(arg.crop, defaultLiveCropForWindow(info.processName, info.title)),
           },
         });
         this.rememberLiveCrop(this.settings.liveWindow);
@@ -4161,7 +4228,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const binding = this.settings.liveWindow;
         if (!binding) throw new Error('还没有绑定直播窗口。');
         this.settings = this.store.writeSettings({
-          liveWindow: { ...binding, crop: sanitizeLiveCrop(arg.crop) },
+          liveWindow: { ...binding, crop: sanitizeLiveCrop(arg.crop, binding.crop) },
         });
         this.rememberLiveCrop(this.settings.liveWindow);
         this.resetLiveCaptureState();
