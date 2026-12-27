@@ -3004,7 +3004,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         try {
           const ok = await speakText(item.text, item.voiceName, item.volume, item.speed, () => {
             try {
-              this.host?.log?.warn?.('concierge Edge 朗读失败，回退本机语音（音色会不同）', { voice: item.voiceName });
+            this.host?.log?.warn?.('concierge 在线朗读失败，这一句跳过（不换本机音色）', { voice: item.voiceName });
             } catch {
               // Logging is best-effort.
             }
@@ -4671,6 +4671,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           embeddingUrl !== this.settings.embeddingUrl ||
           embeddingModel !== this.settings.embeddingModel ||
           (typeof arg.embeddingKey === 'string' && arg.embeddingKey.trim() !== '');
+        const previousVoiceName = this.settings.voiceName;
         this.settings = this.store.writeSettings({
           autoRecall: typeof arg.autoRecall === 'boolean' ? arg.autoRecall : undefined,
           autoMemory: typeof arg.autoMemory === 'boolean' ? arg.autoMemory : undefined,
@@ -4725,6 +4726,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           liveWeights:
             arg.liveWeights && typeof arg.liveWeights === 'object' ? (arg.liveWeights as LiveWeights) : undefined,
         });
+        if (this.settings.voiceName !== previousVoiceName) {
+          // 换音色后，排队中的旧音色朗读立即作废，避免旧音色突然蹦出来。
+          this.voicePending = [];
+          interruptSpeech();
+        }
         if (typeof arg.liveAuto === 'boolean') {
           // 打开傻瓜式：尽快自动找直播窗口；关掉后沿用当前绑定，可手动选窗口/框选。
           if (arg.liveAuto) this.liveAutoForceBind = true;

@@ -267,11 +267,14 @@ export async function speakText(
     const outcome = await speakWithEdge(text, voiceName, volume, speed, token);
     if (outcome === 'cancelled' || token !== speechToken) return false;
     if (outcome === 'ok') return true;
+    // 在线神经语音失败时不再偷偷换成另一个本机音色（会突然蹦出别的音色）：
+    // 这一句跳过；想用本机语音请在音色里明确选「本机语音」。
     try {
       onFallback?.(voiceName);
     } catch {
       // Logging must never block speech.
     }
+    return false;
   }
   return (await speakWithSapi(text, volume, speed, token)) === 'ok';
 }
