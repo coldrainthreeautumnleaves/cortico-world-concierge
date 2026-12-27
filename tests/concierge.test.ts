@@ -885,6 +885,43 @@ describe('Concierge World', () => {
     expect(internals.companionIntervalMs()).toBe(600_000);
   });
 
+  it('自动搭话间隔只算真的开口：只 end_turn 的兜底看屏只留约 10 秒防抖，开口后从说话时算满间隔', async () => {
+    const world = makeWorld();
+    await world.start(new FakeHost());
+    const tap = world.outputTap();
+    expect(tap).toBeTruthy();
+    const internals = world as unknown as {
+      lastCompanionAt: number;
+      companionIntervalMs: () => number;
+      companionCooldownActive: () => boolean;
+      markCompanionEventPushed: () => void;
+    };
+    const remaining = () => internals.companionIntervalMs() - (Date.now() - internals.lastCompanionAt);
+    // 兜底看屏递出去、Coo 只调用 end_turn 没开口：只剩约 10 秒防抖，不占满 45 秒。
+    internals.markCompanionEventPushed();
+    expect(remaining()).toBeGreaterThan(44_000);
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'end_turn', arguments: '{}' },
+    } as never);
+    expect(remaining()).toBeGreaterThan(8_000);
+    expect(remaining()).toBeLessThan(10_500);
+    // 真的开口了（pet_say）：间隔从说话时重新算满；同轮再 end_turn 不会把它降成 10 秒。
+    internals.markCompanionEventPushed();
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'pet_say', arguments: JSON.stringify({ script: '这段好看' }) },
+    } as never);
+    expect(remaining()).toBeGreaterThan(44_000);
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'end_turn', arguments: '{}' },
+    } as never);
+    expect(remaining()).toBeGreaterThan(44_000);
+    expect(internals.companionCooldownActive()).toBe(true);
+    await world.stop();
+  });
+
   it('自动搭话最短间隔保存：saveSettings 持久化并夹在 10–600 秒（默认 45）', async () => {
     const world = makeWorld();
     const initial = await invoke(world, 'load');

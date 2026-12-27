@@ -148,6 +148,8 @@ const DANMAKU_PUSH_MAX = 6;
 const DANMAKU_FRESH_MS = 8_000;
 /** 自动搭话最短间隔默认 45 秒（可在音视频面板改）；所有自动陪聊共用。 */
 const DEFAULT_COMPANION_INTERVAL_SECONDS = 45;
+/** 自动看屏/自动事件只让 Coo 静默（没调 pet_say）时，只留这点防抖，不占满整个自动搭话间隔。 */
+const SILENT_COMPANION_FLOOR_MS = 10_000;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 const DANMAKU_MOTION_STEP = 15;
 const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
@@ -623,6 +625,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private voiceStartedAt = 0;
   /** 上次自动陪聊开口的时间；所有自动陪聊（陪看/陪听/游戏）共用冷却，避免太密太吵。 */
   private lastCompanionAt = 0;
+  /** 这条自动事件是不是真的让 Coo 开口了（pet_say）；只 end_turn 的兜底看屏不占满自动搭话间隔。 */
+  private autoRemarkPending = false;
+  private autoRemarkSpoke = false;
+  private autoRemarkPushedAt = 0;
   /** 正在准备一条自动陪聊（识别/截图/转写中）；准备期间其他自动陪聊不能同时挤进来，避免冷却被并发绕过。 */
   private companionPreparing = false;
   private lastCompanionKind: 'audio' | 'media' | 'game' | 'danmaku' | '' = '';
@@ -641,6 +647,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.captureSpokenMemoryFromTap(event);
         this.captureAutoMemoryAssistantFromTap(event);
         this.recordSelfSpeechFromTap(event);
+        this.trackAutoRemarkFromTap(event);
         this.speakBubbleFromTap(event);
       },
   };
@@ -1628,6 +1635,35 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /**
+   * 自动搭话间隔只算真的开口：自动事件递出去后，Coo 调了 pet_say/pet_ask 才把间隔从说话时算起；
+   * 只 end_turn 沉默的兜底看屏不占满整个间隔，只留最小防抖（否则会挡住听声/自动弹幕/换歌）。
+   */
+  private trackAutoRemarkFromTap(event: unknown): void {
+    if (!this.autoRemarkPending) return;
+    const streamEvent = event as {
+      type?: string;
+      item?: { type?: string; name?: string };
+    };
+    if (streamEvent.type !== 'response.output_item.done') return;
+    const item = streamEvent.item;
+    if (!item || item.type !== 'function_call') return;
+    if (Date.now() - this.autoRemarkPushedAt > 45_000) {
+      this.autoRemarkPending = false;
+      return;
+    }
+    if (item.name === 'pet_say' || item.name === 'pet_ask') {
+      this.autoRemarkSpoke = true;
+      this.lastCompanionAt = Date.now();
+      return;
+    }
+    if (item.name !== 'end_turn') return;
+    if (!this.autoRemarkSpoke) {
+      this.lastCompanionAt = Date.now() - Math.max(0, this.companionIntervalMs() - SILENT_COMPANION_FLOOR_MS);
+    }
+    this.autoRemarkPending = false;
+  }
+
   private isSelfSpeechFragment(key: string): boolean {
     if (key.length < 5) return false;
     const now = Date.now();
@@ -1856,11 +1892,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
               : {}),
           },
         },
-        { trigger: 'flush' },
-      );
-      this.lastCompanionAt = Date.now();
-      this.lastCompanionKind = 'danmaku';
-      if (windowMode) {
+    { trigger: 'flush' },
+  );
+  this.markCompanionEventPushed();
+  this.lastCompanionKind = 'danmaku';
+  if (windowMode) {
         const now = Date.now();
         for (const item of picks) {
           if (item.id && item.sender) {
@@ -2483,11 +2519,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
                 : {}),
             },
           },
-          { trigger: 'flush' },
-        );
-        this.lastCompanionAt = Date.now();
-        this.lastCompanionKind = 'media';
-        const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
+    { trigger: 'flush' },
+  );
+  this.markCompanionEventPushed();
+  this.lastCompanionKind = 'media';
+  const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
         const switchedFromPrevious =
           this.recentMediaTitle !== '' && this.recentMediaTitle !== mediaLabel;
         if (switchedFromPrevious) {
@@ -2607,11 +2643,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ...(blobs ? { blobs } : {}),
             meta: { process: fg.process, title: fg.title, screenshot: screenshotTaken },
           },
-          { trigger: 'flush' },
-        );
-        this.lastCompanionAt = Date.now();
-        this.lastCompanionKind = 'game';
-    this.lastGameKey = `${fg.process}\u0000${fg.title}`;
+    { trigger: 'flush' },
+  );
+  this.markCompanionEventPushed();
+  this.lastCompanionKind = 'game';
+  this.lastGameKey = `${fg.process}\u0000${fg.title}`;
         this.lastGameCommentAt = Date.now();
       } catch {
         this.lastGameKey = '';
@@ -2713,6 +2749,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       ? Math.max(10, Math.min(600, Math.round(value)))
       : DEFAULT_COMPANION_INTERVAL_SECONDS;
     return seconds * 1000;
+  }
+
+  /** 自动事件刚递给 Coo：先按间隔挡住并发的自动搭话；这一轮是否真的开口由 tap 里的 pet_say / end_turn 判定。 */
+  private markCompanionEventPushed(): void {
+    const now = Date.now();
+    this.lastCompanionAt = now;
+    this.autoRemarkPending = true;
+    this.autoRemarkSpoke = false;
+    this.autoRemarkPushedAt = now;
   }
 
   private companionCooldownActive(): boolean {
@@ -2938,11 +2983,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             ].join('\n'),
             meta: { transcript: clip(transcript, 200), ...(englishOnly ? { english: true } : {}) },
           },
-          { trigger: 'flush' },
-        );
-        this.lastCompanionAt = Date.now();
-        this.lastCompanionKind = 'audio';
-      } catch (error) {
+    { trigger: 'flush' },
+  );
+  this.markCompanionEventPushed();
+  this.lastCompanionKind = 'audio';
+  } catch (error) {
         this.audioCaptureError = error instanceof Error ? error.message : String(error);
         try {
           this.host?.log?.warn?.('concierge 听声转写失败', { err: this.audioCaptureError });
@@ -4395,9 +4440,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             },
             { trigger: 'flush' },
           );
-          row.delivered = true;
-          this.lastCompanionAt = now;
-          this.lastCompanionKind = 'danmaku';
+  row.delivered = true;
+  this.markCompanionEventPushed();
+  this.lastCompanionKind = 'danmaku';
           this.liveReplyTargets.push({ id: row.id, sender: row.sender, text: row.text, at: now });
           this.liveReplyTargets = this.liveReplyTargets.filter((entry) => now - entry.at < 120_000).slice(-12);
         } finally {
