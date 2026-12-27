@@ -861,7 +861,7 @@ describe('Concierge World', () => {
     internals.companionPreparing = false;
   });
 
-  it('游戏与听声约一半一半：听声后优先让游戏画面，上一条是游戏时听声可接', () => {
+  it('游戏进行时画面优先（听声/直播评论让位）；游戏不在前台超过约 12 秒后恢复', () => {
     const world = makeWorld();
     const internals = world as unknown as {
       settings: { gameCompanion: boolean };
@@ -874,7 +874,7 @@ describe('Concierge World', () => {
     internals.lastCompanionKind = 'audio';
     expect(internals.companionTurnGamePreferred()).toBe(true);
     internals.lastCompanionKind = 'game';
-    expect(internals.companionTurnGamePreferred()).toBe(false);
+    expect(internals.companionTurnGamePreferred()).toBe(true);
     internals.lastCompanionKind = 'audio';
     internals.gameActiveSeenAt = Date.now() - 13_000;
     expect(internals.companionTurnGamePreferred()).toBe(false);
