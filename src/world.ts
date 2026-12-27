@@ -165,9 +165,9 @@ const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 const AUDIO_PREROLL_MS = 2_000;
 const AUDIO_PREROLL_SILENCE_MS = 500;
 const GAME_POLL_INTERVAL_MS = 2_000;
-const GAME_REPEAT_MS = 3_000;
-/** 游戏画面优先：游戏进行时听声/直播弹幕让位；游戏自己约 8 秒就能再说一句（其他陪聊仍 20 秒共享冷却）。 */
-const GAME_SPEAK_MIN_GAP_MS = 8_000;
+const GAME_REPEAT_MS = 20_000;
+/** 游戏画面优先、但别话痨：游戏进行时听声/直播弹幕让位；游戏最多约 20 秒说一句（检测仍约 2 秒一次，反应不慢）。 */
+const GAME_SPEAK_MIN_GAP_MS = 20_000;
 /** 所有自动陪聊（陪看/陪听/游戏）共用：自动开口后至少隔这么久再说下一句，免得又密又吵。 */
 const COMPANION_COOLDOWN_MS = 20_000;
 /** 视频/直播以听声音为主：同一段视频的自动截图最多约 2 分钟看一次（换新视频仍马上看）。 */
@@ -2598,8 +2598,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const lines = [
         `【打游戏中 · 陪玩】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
         screenshotTaken
-          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
-          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。不要写【thinking】。',
+          ? '已附当前屏幕截图。可以想一下，需要就查一查；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的随口评一句或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。'
+          : '没附上可用截图，别假装看见；可以想一下，需要就查一查；同一次输出里把 pet_say（随口问或聊一两句）和 end_turn 两个工具调用一起给出，别分两轮。没什么值得说的就只调用 end_turn 保持安静。不要写【thinking】。',
         '不要提这条提醒，也不要说“检测到你在玩游戏”。',
       ];
       if (this.isConversationBusy()) return;
