@@ -143,8 +143,10 @@ export interface ConciergeSettings {
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
   gameCompanion: boolean;
-  /** 自动搭话最短间隔（秒）：所有自动陪聊（陪看/陪听/听声/自动弹幕/游戏）共用；默认 0（不等待），可在面板改。 */
+  /** 自动搭话最短间隔（秒）：每个自动陪聊功能各自冷却；默认 0（不等待），可在面板改。 */
   companionIntervalSeconds: number;
+  /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
+  smartThinking: boolean;
   /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
   replyLanguage: ReplyLanguage;
   /**
@@ -215,6 +217,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   audioListening: false,
   gameCompanion: false,
   companionIntervalSeconds: 0,
+  smartThinking: true,
   replyLanguage: 'zh',
   liveWindow: null,
   liveEnabled: true,
@@ -541,6 +544,7 @@ export class ConciergeStore {
           typeof parsed.companionIntervalSeconds === 'number' && Number.isFinite(parsed.companionIntervalSeconds)
             ? Math.max(0, Math.min(600, Math.round(parsed.companionIntervalSeconds)))
             : 0,
+        smartThinking: parsed.smartThinking !== false,
         replyLanguage:
           parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
@@ -590,6 +594,7 @@ export class ConciergeStore {
       ...(typeof patch.companionIntervalSeconds === 'number' && Number.isFinite(patch.companionIntervalSeconds)
         ? { companionIntervalSeconds: Math.max(0, Math.min(600, Math.round(patch.companionIntervalSeconds))) }
         : {}),
+      ...(typeof patch.smartThinking === 'boolean' ? { smartThinking: patch.smartThinking } : {}),
       ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
         ? { replyLanguage: patch.replyLanguage }
         : {}),

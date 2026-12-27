@@ -972,6 +972,25 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive('media')).toBe(false);
   });
 
+  it('智能切换思考：默认开启；复杂提问才打开思考，闲聊/短句不打开', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { smartThinking: boolean };
+      looksLikeComplexRequest: (text: string) => boolean;
+    };
+    expect(internals.settings.smartThinking).toBe(true);
+    expect(internals.looksLikeComplexRequest('帮我分析一下这段代码为什么报错')).toBe(true);
+    expect(internals.looksLikeComplexRequest('为什么天空是蓝的')).toBe(true);
+    expect(internals.looksLikeComplexRequest('哈哈哈哈')).toBe(false);
+    expect(internals.looksLikeComplexRequest('今天天气怎么样')).toBe(false);
+    const saved = await invoke(world, 'saveSettings', { smartThinking: false });
+    expect(saved.settings.smartThinking).toBe(false);
+    const reloaded = makeWorld();
+    expect((await invoke(reloaded, 'load')).settings.smartThinking).toBe(false);
+    await invoke(reloaded, 'saveSettings', { smartThinking: true });
+    expect((await invoke(reloaded, 'load')).settings.smartThinking).toBe(true);
+  });
+
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
     const world = makeWorld();
     const internals = world as unknown as {

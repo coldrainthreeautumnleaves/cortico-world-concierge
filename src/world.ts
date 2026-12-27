@@ -1,7 +1,7 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, cp, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -672,6 +672,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private preparingKinds = new Set<'audio' | 'media' | 'game' | 'danmaku'>();
   /** 刚推送、等 Coo 这一轮 pet_say / end_turn 判定的自动事件，按功能记录，可多个并行。 */
   private pendingAutoRemarks = new Map<'audio' | 'media' | 'game' | 'danmaku', { pushedAt: number; spoke: boolean }>();
+  /** 智能切换思考：当前是否已把宿主的当前供应商 thinking 切成开/关（null = 未知，需读一次）。 */
+  private smartThinkingApplied: boolean | null = null;
+  private smartThinkingBusy = false;
+  /** 上次已判断过的用户消息游标，避免同一批重复判断。 */
+  private smartThinkingLastUserCursor = 0;
+  private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
   private gameActiveSeenAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
@@ -868,6 +874,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.syncAudioListening();
     this.syncMediaWatcher();
     this.scheduleGameCompanion(500);
+    // 智能切换思考：默认关闭思考（回复更快）；复杂提问时再临时打开。
+    if (this.settings.smartThinking) void this.applyHostThinking(false);
   }
 
   async stop(): Promise<void> {
@@ -880,6 +888,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.liveWorker = null;
     this.stopAudioListening();
     this.clearGameTimer();
+    this.clearThinkingTimer();
     stopNowPlayingWatch();
     this.host = undefined;
     this.lastScreen = null;
@@ -918,7 +927,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (phase.state === 'delivering' && phase.round === undefined) {
       this.scheduleTurnRecall();
       this.beginAutoMemoryTurn();
+      this.maybeSwitchThinkingForTurn();
     }
+    if (phase.state === 'idle') this.scheduleThinkingOff();
   }
 
   private isConversationBusy(): boolean {
@@ -3061,6 +3072,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const now = Date.now();
     this.lastRemarkAt[kind] = now;
     this.pendingAutoRemarks.set(kind, { pushedAt: now, spoke: false });
+    // 自动陪聊是短回复：一律用关闭思考，回复更快。
+    if (this.settings.smartThinking) void this.applyHostThinking(false);
   }
 
   /** 某个功能还要等多久才能再次自动开口（每个功能独立冷却，默认 0 = 不等待）。 */
@@ -3075,6 +3088,121 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private setCompanionPreparing(kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {
     if (value) this.preparingKinds.add(kind);
     else this.preparingKinds.delete(kind);
+  }
+
+  private clearThinkingTimer(): void {
+    if (this.smartThinkingOffTimer) {
+      clearTimeout(this.smartThinkingOffTimer);
+      this.smartThinkingOffTimer = null;
+    }
+  }
+
+  /** 这一轮结束后稍等片刻把思考关回去；期间来了新的一批（delivering）会取消。 */
+  private scheduleThinkingOff(): void {
+    if (!this.settings.smartThinking) return;
+    this.clearThinkingTimer();
+    const timer = setTimeout(() => {
+      this.smartThinkingOffTimer = null;
+      void this.applyHostThinking(false);
+    }, 1_500);
+    timer.unref?.();
+    this.smartThinkingOffTimer = timer;
+  }
+
+  /**
+   * 判断一条用户消息是否需要“认真想一下”：需要分析/写代码/解释/规划等复杂任务才打开思考，
+   * 闲聊、短句、陪聊相关的一律关着（快）。
+   */
+  private looksLikeComplexRequest(text: string): boolean {
+    const t = String(text ?? '').trim();
+    if (!t) return false;
+    if (t.length >= 140) return true;
+    if (t.includes('```')) return true;
+    return /为什么|为何|如何|怎么(?:做|写|实现|解决|理解|分析|设计|弄|用|才能|改|查|办)|怎样(?:做|写|实现|解决|分析|设计)|帮我(?:写|改|分析|看|查|设计|实现|解决|优化|翻译|总结|检查|审查)|请(?:帮|你)?(?:写|改|分析|解释|设计|实现|优化|翻译|总结|检查|审查)|分析|解释|说明一下|对比|比较|区别|原理|证明|推导|计算|设计|方案|架构|代码|函数|脚本|报错|错误|异常|调试|优化|重构|实现|总结|规划|步骤|教程|翻译|检查|审查|看看这|这段|review|explain|why|how\s+to|debug|error|code|analyz|design|plan|compare|summar/i.test(t);
+  }
+
+  /** 新一轮投递：如果是用户的新消息就按复杂程度切思考；不是用户消息（自动陪聊）就保持关闭。 */
+  private maybeSwitchThinkingForTurn(): void {
+    if (!this.settings.smartThinking) return;
+    this.clearThinkingTimer();
+    const message = this.latestUserMessage(this.smartThinkingLastUserCursor);
+    if (!message) {
+      void this.applyHostThinking(false);
+      return;
+    }
+    this.smartThinkingLastUserCursor = message.cursor;
+    void this.applyHostThinking(this.looksLikeComplexRequest(message.text));
+  }
+
+  private smartThinkingPort(): number | null {
+    try {
+      const cfg = JSON.parse(readFileSync(resolve(this.store.dataDir, '..', 'config.json'), 'utf8')) as {
+        web?: { port?: unknown };
+      };
+      const port = Number(cfg.web?.port);
+      if (Number.isInteger(port) && port > 0) return port;
+    } catch {
+      // 读不到宿主配置（比如测试环境）就不动宿主设置。
+    }
+    return null;
+  }
+
+  /**
+   * 把 Coopanion 当前激活供应商的思考开关切成开/关（通过宿主本地 API，热生效）。
+   * 只处理支持 spec.thinking 的 openai-responses-compat 端点；失败静默忽略，不影响陪聊。
+   */
+  private async applyHostThinking(on: boolean): Promise<void> {
+    if (!this.settings.smartThinking || this.smartThinkingBusy) return;
+    if (this.smartThinkingApplied === on) return;
+    this.smartThinkingBusy = true;
+    try {
+      const port = this.smartThinkingPort();
+      if (port === null) return;
+      const base = `http://127.0.0.1:${port}`;
+      const listRes = await fetch(`${base}/api/providers`, { signal: AbortSignal.timeout(3_000) });
+      if (!listRes.ok) return;
+      const list = (await listRes.json()) as { active?: unknown };
+      const name = typeof list.active === 'string' ? list.active : '';
+      if (!name) return;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const detailRes = await fetch(`${base}/api/providers/${encodeURIComponent(name)}`, {
+          signal: AbortSignal.timeout(3_000),
+        });
+        if (!detailRes.ok) return;
+        const detail = (await detailRes.json()) as {
+          entry?: { kind?: unknown; spec?: { thinking?: unknown; reasoningEffort?: unknown } };
+          revision?: unknown;
+        };
+        const entry = detail.entry;
+        if (!entry || entry.kind !== 'openai-responses-compat' || typeof entry.spec?.thinking !== 'boolean') return;
+        if (entry.spec.thinking === on) {
+          this.smartThinkingApplied = on;
+          return;
+        }
+        const spec = { ...entry.spec, thinking: on };
+        if (on) {
+          // 打开思考时用较低的推理强度，别让简单问题想太久。
+          if (typeof spec.reasoningEffort !== 'string' || !spec.reasoningEffort.trim()) spec.reasoningEffort = 'low';
+        } else {
+          delete spec.reasoningEffort;
+        }
+        const saveRes = await fetch(`${base}/api/providers/${encodeURIComponent(name)}/save`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name, entry: { ...entry, spec }, expectedRevision: detail.revision }),
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (saveRes.ok) {
+          this.smartThinkingApplied = on;
+          return;
+        }
+        // 版本冲突（用户刚好在改配置）就重新读一次再试。
+      }
+    } catch {
+      // 宿主本地 API 不可用时静默忽略，不影响陪聊。
+    } finally {
+      this.smartThinkingBusy = false;
+    }
   }
 
   private audioTranscribeConfig(): { url: string; model: string; key: string; language?: string } | null {
@@ -4687,6 +4815,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.gameCompanion === 'boolean' ? arg.gameCompanion : undefined,
           companionIntervalSeconds:
             typeof arg.companionIntervalSeconds === 'number' ? arg.companionIntervalSeconds : undefined,
+          smartThinking:
+            typeof arg.smartThinking === 'boolean' ? arg.smartThinking : undefined,
         replyLanguage:
           arg.replyLanguage === 'zh' || arg.replyLanguage === 'en' || arg.replyLanguage === 'auto'
             ? arg.replyLanguage
@@ -4706,6 +4836,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // 换音色后，排队中的旧音色朗读立即作废，避免旧音色突然蹦出来。
           this.voicePending = [];
           interruptSpeech();
+        }
+        if (typeof arg.smartThinking === 'boolean') {
+          // 刚打开智能切换：立刻把思考关到默认（复杂提问时再临时开）；关掉则不再碰供应商设置。
+          this.smartThinkingApplied = null;
+          if (this.settings.smartThinking) void this.applyHostThinking(false);
         }
         if (typeof arg.liveAuto === 'boolean') {
           // 打开傻瓜式：尽快自动找直播窗口；关掉后沿用当前绑定，可手动选窗口/框选。

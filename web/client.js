@@ -154,6 +154,8 @@ const ZH = {
   mediaCompanionDesc: "换歌/换视频时递标题、进度和歌词；视频/直播画面明显变化时实时抓拍给 Coo（最快约 10 秒一次，静帧约每分钟兜底）。",
   mediaAudioLabel: '听声音（系统环回）',
   mediaAudioDesc: "听系统声音转文字陪聊；听声事件附最近画面，帮 Coo 分清游戏/视频/音乐。",
+  smartThinkingLabel: "智能切换思考",
+  smartThinkingDesc: "默认关闭思考（回复更快）；你提出需要分析、写代码或推理的问题时临时打开，回答完自动关回去。陪聊事件始终关闭思考。",
   mediaAdvancedTitle: "高级设置（听声转写 / 直播窗口评论）",
   asrTitle: '听声转写（语音识别）',
   asrDesc: "Qwen3-ASR-1.7B；留空用默认接口与模型，密钥只存本机。",
@@ -420,6 +422,8 @@ const EN = {
   mediaCompanionDesc: "Hands Coo the title, position and lyrics on song/video change; captures a fresh frame when a video/live picture changes noticeably (about every 10 s at most, with a ~1 min fallback glance).",
   mediaAudioLabel: 'Hear system audio',
   mediaAudioDesc: "Transcribes system audio and chats with Coo; heard events carry the latest frame to tell games/videos/music apart.",
+  smartThinkingLabel: "Smart thinking",
+  smartThinkingDesc: "Thinking stays off by default for faster replies; it turns on temporarily for complex questions (analysis, code, reasoning) and switches back off after the answer. Companion events always use thinking off.",
   mediaAdvancedTitle: "Advanced (speech recognition / live comments)",
   asrTitle: 'Hearing transcription (speech recognition)',
   asrDesc: "Qwen3-ASR-1.7B; leave blank for the default endpoint and model. The key stays on this computer.",
@@ -1837,6 +1841,7 @@ function mountMedia(ctx) {
     { key: 'mediaEnabled', label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
     { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
     { key: 'audioListening', label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
+    { key: 'smartThinking', label: S.smartThinkingLabel, desc: S.smartThinkingDesc },
   ];
   const boxes = {};
   for (const item of rows) {
