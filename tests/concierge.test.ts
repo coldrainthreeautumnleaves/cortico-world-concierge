@@ -1755,9 +1755,9 @@ describe('Concierge World', () => {
     expect(source).not.toContain('companionTurnGamePreferred');
     expect(source).toContain('MEDIA_SCREENSHOT_INTERVAL_MS = 60_000');
     expect(source).toContain('GAME_SCREENSHOT_INTERVAL_MS = 60_000');
-    expect(source).toContain('GAME_ACTIVE_POLL_INTERVAL_MS = 1_200');
+    expect(source).toContain('GAME_ACTIVE_POLL_INTERVAL_MS = 800');
     expect(source).toContain('VISION_MIN_PUSH_GAP_MS = 10_000');
-    expect(source).toContain('VISION_SAMPLE_INTERVAL_MS = 1_200');
+    expect(source).toContain('VISION_SAMPLE_INTERVAL_MS = 800');
     expect(source).toContain('DEFAULT_COMPANION_INTERVAL_SECONDS = 0');
   });
 

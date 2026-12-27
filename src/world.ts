@@ -162,21 +162,21 @@ const DANMAKU_VIDEO_POLL_INTERVAL_MS = 1_200;
 /** 绑定直播窗口读到的评论在互动栏里会停留一会儿：确认后最多等 15 秒就投递，保留“刚出现”的感觉。 */
 const LIVE_WINDOW_PENDING_FRESH_MS = 15_000;
 /** 听声按自然停顿收句：最长窗口；遇到静音可提前收（避免 2 秒窗口把句子从中间切断）。 */
-const AUDIO_WINDOW_MS = 4_000;
-const AUDIO_MIN_CAPTURE_MS = 1_000;
-const AUDIO_SILENCE_GAP_MS = 500;
+const AUDIO_WINDOW_MS = 3_000;
+const AUDIO_MIN_CAPTURE_MS = 800;
+const AUDIO_SILENCE_GAP_MS = 350;
 const AUDIO_SILENCE_CHUNK_ENERGY = 120;
 const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 /** 冷却期间保留最近 2 秒作为前导，冷却一结束能接上正在说的句子；中间有 0.5 秒停顿就不带旧声音。 */
 const AUDIO_PREROLL_MS = 2_000;
 const AUDIO_PREROLL_SILENCE_MS = 500;
 const GAME_POLL_INTERVAL_MS = 2_000;
-/** 游戏在前台时更快轮询：约每 1.2 秒采一次低分辨率灰度画面，看画面有没有明显变化。 */
-const GAME_ACTIVE_POLL_INTERVAL_MS = 1_200;
+/** 游戏在前台时更快轮询：约每 0.8 秒采一次低分辨率灰度画面，看画面有没有明显变化。 */
+const GAME_ACTIVE_POLL_INTERVAL_MS = 800;
 /** 所有陪聊功能共用：两次画面变化抓拍之间至少隔这么久，画面一直动也不会连续刷屏。 */
 const VISION_MIN_PUSH_GAP_MS = 10_000;
-/** 低分辨率画面采样间隔：约每 1.2 秒看一次画面有没有明显变化。 */
-const VISION_SAMPLE_INTERVAL_MS = 1_200;
+/** 低分辨率画面采样间隔：约每 0.8 秒看一次画面有没有明显变化。 */
+const VISION_SAMPLE_INTERVAL_MS = 800;
 /** 视频/直播/音乐兜底看屏幕：自动最多约每 1 分钟看一次（用户叫它看时用 concierge_look）。 */
 const MEDIA_SCREENSHOT_INTERVAL_MS = 60_000;
 /** 游戏画面一直没有明显变化（或灰度采样失败）时，最多约每 1 分钟兜底看一眼。 */

@@ -5,7 +5,7 @@
 
 const ZH = {
   heroTitle: '记忆',
-  heroSub: '逐条记住的事；索引会自动提取全部记忆生成知识库。整个 Coo 共用，只存在这台电脑上。',
+  heroSub: "逐条记住的事；索引自动生成知识库，只存在这台电脑。",
   statMemories: '条记忆',
   statDocs: '知识库字数',
   searchPlaceholder: '在记忆里搜一搜…',
@@ -111,7 +111,7 @@ const ZH = {
   companionTitle: '陪看',
   companionSub: '打开要用的开关，然后在会话里让 Coo 看屏幕、看图片视频、找文件或操控电脑。',
   companionSwitchesTitle: '开关',
-  companionSwitchesDesc: '关掉某项后，Coo 在会话里就不能用对应能力。',
+  companionSwitchesDesc: "关掉后 Coo 在会话里就不能用对应能力。",
   companionScreenLabel: '看屏幕',
   companionScreenDesc: 'Coo 可以看当前屏幕的画面。',
   companionMediaLabel: '看图片和视频',
@@ -121,17 +121,17 @@ const ZH = {
   companionControlLabel: '操控鼠标键盘',
   companionControlDesc: 'Coo 可以移动、点击、拖拽鼠标，滚动，打字，按快捷键。',
   systemTitle: '系统',
-  systemSub: '陪看能力与系统级操作的开关。系统级操作默认关闭，开启需要你通过红色确认弹窗确认。',
+  systemSub: "陪看能力与系统级操作开关；系统级操作默认关闭，开启需确认。",
   systemSwitchesTitle: '开关',
-  systemSwitchesDesc: '陪看能力按需开关；系统级操作默认关闭，开启前会让你确认风险。',
+  systemSwitchesDesc: "",
   replyLanguageLabel: '自动陪聊回复语言',
-  replyLanguageDesc: 'Coo 自动陪聊（听声 / 陪看 / 游戏 / 自动弹幕）时使用的语言。默认中文；主对话的语言仍由 Coopanion 的「语言」设置决定。保存后立即生效。',
+  replyLanguageDesc: "自动陪聊（听声 / 陪看 / 游戏 / 弹幕）用的语言；主对话语言仍由 Coopanion 设置决定。",
   replyLanguageZh: '中文',
   replyLanguageEn: 'English',
   replyLanguageAuto: '跟随内容（英文内容用英文接）',
   replyLanguageSaved: '自动陪聊回复语言已保存。',
   systemAdminLabel: '系统级操作',
-  systemAdminDesc: '开启后，Coo 在会话里可以使用 concierge_system：修改/移动/删除文件、卸载应用、清理临时文件。关闭时一律拒绝。',
+  systemAdminDesc: "允许 Coo 改/移/删文件、卸载应用、清理临时文件；关闭时一律拒绝。",
   systemRiskTitle: '高风险操作',
   systemRiskDesc: '可能修改、移动或删除这台电脑上的任意文件，卸载应用，清理系统临时文件；操作可能无法恢复。',
   systemConfirmTitle: '开启系统级操作？',
@@ -145,17 +145,18 @@ const ZH = {
   systemConfirmDanger: '我知道风险，仍要开启',
   systemDisabled: '系统级操作已关闭。',
   mediaTitle: '音视频',
-  mediaSub: '让 Coo 陪你听歌、看视频、看歌词和弹幕：它知道现在放到哪，会像有情绪的朋友一样夸、吐槽、接梗和安慰。',
+  mediaSub: "陪 Coo 听歌、看视频、看弹幕。",
   mediaSwitchesTitle: '开关',
-  mediaSwitchesDesc: "关掉某项后，Coo 在会话里就不能用对应能力；「陪听陪看」打开时换歌/换视频会接话；视频/直播画面明显变化时会实时抓拍递给 Coo（两次变化抓拍至少隔约 10 秒），画面不动时最多约每 1 分钟兜底看一眼；游戏陪玩也在画面明显变化时实时抓拍。听声、自动弹幕事件会共用最近抓到的实时画面。所有自动陪聊（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 0 = 不等待、可调；一律以听声音为主。",
+  mediaSwitchesDesc: "",
   mediaEnabledLabel: '音视频解析',
-  mediaEnabledDesc: 'Coo 可以在会话里搜歌、搜视频，解析网易云 / QQ 音乐 / B 站链接，取歌词和弹幕，也能读取当前播放到第几秒。',
+  mediaEnabledDesc: "搜歌/搜视频、解析链接、取歌词弹幕、读当前播放进度。",
   mediaCompanionLabel: '陪听陪看',
-  mediaCompanionDesc: "陪听陪看：换歌/换视频时把标题、进度和歌词交给 Coo；视频/直播即使没换内容，画面明显变化时会实时抓拍当前画面递一条（两次抓拍至少隔约 10 秒），画面不动时最多约每 1 分钟兜底看一眼；同一首音乐/画面没变的同一视频不会定时重复冒一句（持续陪听由听声驱动）；会自动分辨直播 / 视频 / 音乐并按类型聊（直播不当录播猜剧情，视频不叫成直播）。一律以听系统声音为主：音乐优先用歌词/识曲，纯音乐/无歌词歌曲也不会被当成视频。如果标题只是抖音/直播之类的站点名，会听系统声音识曲（Shazam）找出真实歌名再找歌词。所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用「自动搭话最短间隔」，默认 0 = 不等待、可填 0–600 秒调成安静一点；你自己聊天时它会先让路。默认关闭，需要时再开。",
+  mediaCompanionDesc: "换歌/换视频时递标题、进度和歌词；视频/直播画面明显变化时实时抓拍给 Coo（最快约 10 秒一次，静帧约每分钟兜底）。",
   mediaAudioLabel: '听声音（系统环回）',
-  mediaAudioDesc: "真正听这台电脑当前播放的声音：按自然停顿收句（至少约 1 秒、最长约 4 秒）再转成文字交给 Coo 陪听，避免把句子从中间切断；静音不转写、中间不存盘。听声事件会附上最近的实时画面（画面明显变化时抓拍，帧超过约 30 秒不附），帮 Coo 分清游戏/视频/音乐和看到画面语境；只作参考，别做画面解说。开着陪看和看屏幕时，抖音在前台还会约每 5 秒本地 OCR 自动挑新出现的直播聊天/飘屏弹幕接话，只接刚出现/还在屏幕上的，超过约 8 秒的旧弹幕不补回。所有自动搭话（听声 / 陪看 / 自动弹幕 / 游戏）默认 0 = 不等待，有新的声音就马上接；可设 0–600 秒的「自动搭话最短间隔」调成安静一点。默认关；要用时打开。",
+  mediaAudioDesc: "听系统声音转文字陪聊；听声事件附最近画面，帮 Coo 分清游戏/视频/音乐。",
+  mediaAdvancedTitle: "高级设置（听声转写 / 直播窗口评论）",
   asrTitle: '听声转写（语音识别）',
-  asrDesc: '付费的 Qwen3-ASR-1.7B 更快、歌词更准；接口地址和模型留空时用默认（https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B），想用免费的或别的模型可直接改。密钥只保存在这台电脑上；留空时沿用「索引设置」里的密钥。',
+  asrDesc: "Qwen3-ASR-1.7B；留空用默认接口与模型，密钥只存本机。",
   asrUrlLabel: '接口地址',
   asrUrlPlaceholder: '留空默认：https://api.siliconflow.cn/v1/audio/transcriptions',
   asrModelLabel: '模型',
@@ -167,7 +168,7 @@ const ZH = {
   asrSave: '保存听声设置',
   asrSaved: '听声转写设置已保存。',
   liveTitle: '直播窗口评论（窗口抓取）',
-  liveDesc: '打开「自动读取直播评论（傻瓜式）」时自动找直播窗口（抖音 / 直播伴侣 / 直播姬等）、自动绑定右侧评论区并做本地 OCR，窗口被遮挡也能读、不用保持前台；抖音重开自动重新绑定。手动选窗口、拖框选评论区、检查识别在「更多设置 → 手动选窗口 / 框选评论区」里。约每 1.5 秒读一次；首帧只当历史，新评论连续两帧出现才算，由 Coo 自己挑着接话。最小化的窗口读不到。',
+  liveDesc: "自动绑定直播窗口右侧评论区做本地 OCR；被遮挡也能读，约 1.5 秒一次。",
   liveWindowLabel: '选择窗口',
   liveRefresh: '刷新窗口',
   liveBind: '绑定窗口',
@@ -190,13 +191,13 @@ const ZH = {
   liveUnbound: '已解绑直播窗口。',
   liveLoading: '正在读取…',
   liveAutoLabel: '自动读取直播评论（傻瓜式）',
-  liveAutoDesc: '打开后自动找直播窗口（抖音 / 直播伴侣 / 直播姬等）、自动绑定并用默认的右侧评论区读取；抖音重开或换窗口自动重新绑定，不用手动选窗口/框选。',
+  liveAutoDesc: "自动找直播窗口并绑定默认评论区，抖音重开自动重绑。",
   liveManualSummary: '手动选窗口 / 框选评论区 / 检查识别',
   liveMoreSummary: '更多设置（回复权重 / 自己的昵称 / 弹幕记忆 / 手动选窗口与框选）',
   liveEnabledLabel: '开始采集（抓直播窗口评论区）',
-  liveEnabledDesc: '关掉只暂停抓这个窗口，不删除绑定和评论区；整屏弹幕也不会接管这个窗口。',
+  liveEnabledDesc: "关掉只暂停抓这个窗口，不删绑定和评论区。",
   liveReplyLabel: '交给 Coo 回复（自己从新评论里挑着说）',
-  liveReplyDesc: '关掉后仍会抓评论并记进弹幕记忆，但不会自动让 Coo 开口。',
+  liveReplyDesc: "关掉后仍抓评论记进弹幕记忆，但不自动让 Coo 开口。",
   liveSelfNamesLabel: '自己的昵称（逗号分隔）：识别到这些人的发言不接、不记记忆',
   liveSelfNamesPlaceholder: '例如：我的抖音昵称',
   liveSaveNames: '保存昵称',
@@ -230,13 +231,13 @@ const ZH = {
   paceUnit: '秒（默认 0 = 不等待）',
   paceSave: '保存间隔',
   paceSaved: '自动搭话间隔已保存。',
-  paceHint: "所有自动搭话（陪听陪看 / 听声 / 自动弹幕 / 游戏）共用；默认 0 = 不等待，有新的声音 / 换歌 / 新内容就马上接；可填 0–600 秒调成想安静一点。以听声音为主；所有陪聊功能共享实时画面分析：视频/直播/游戏画面明显变化时实时抓拍（最短约 10 秒一次），音乐/静态画面最多约每分钟兜底看一眼。",
+  paceHint: "所有自动搭话共用；0 = 不等待，0–600 秒可调成安静一点。",
   voiceTitle: '朗读',
-  voiceSub: '让 Coo 的气泡直接读出来：可选晓晓、云希等神经音色；在线神经语音偶尔失败时这一句会跳过，不会换成别的音色。想离线朗读可在音色里选「本机语音」。',
+  voiceSub: "气泡实时朗读：可选神经音色或本机离线语音。",
   voiceSwitchesTitle: '开关',
-  voiceSwitchesDesc: '关掉后只显示气泡，不再朗读；重新打开后新的气泡会继续读。',
+  voiceSwitchesDesc: "关掉后只显示气泡，不再朗读。",
   voiceEnabledLabel: '气泡实时朗读',
-  voiceEnabledDesc: 'Coo 每次回复气泡里的文字会立刻用所选音色读出来；动作提示和【表情】不会念。',
+  voiceEnabledDesc: "Coo 每次回复气泡里的文字会用所选音色读出来；【表情】不念。",
   voiceChoices: [
     { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 自然女声' },
     { value: 'zh-CN-XiaoyiNeural', label: '晓伊 · 活泼女声' },
@@ -261,16 +262,16 @@ const ZH = {
     { value: '2', label: '2.0× · 极快' },
   ],
   gameTitle: '游戏',
-  gameSub: '打游戏时的陪伴：检测到全屏游戏后持续看画面变化，画面明显变化就立即抓图给 Coo 看，像坐在旁边的朋友一样夸、吐槽、提醒和聊剧情；画面不动时最多约每 1 分钟兜底看一眼。',
+  gameSub: "全屏游戏时陪玩：画面明显变化就抓图给 Coo 看，静帧约每分钟兜底。",
   gameSwitchesTitle: '开关',
-  gameSwitchesDesc: '关掉后不再自动看游戏画面。',
+  gameSwitchesDesc: "",
   gameEnabledLabel: '打游戏陪伴',
-  gameEnabledDesc: '前台是全屏游戏时，持续低分辨率采样画面：画面明显变化就立即抓一张当前画面递给 Coo（两次变化抓拍至少隔约 10 秒），画面不动时最多约每 1 分钟兜底看一眼；以听系统声音为主、听声优先（游戏不会让听声让位），自动搭话最短间隔默认 0 = 不等待（可调成 0–600 秒安静一点）；不是每张图都会开口，没值得说的保持安静。需要「系统」里的查看屏幕也开着。默认关闭，需要时再开。',
+  gameEnabledDesc: "需要「系统」里的「看屏幕」也开着；以听声为主，自动搭话间隔与其他陪聊共用。",
 };
 
 const EN = {
   heroTitle: 'Memory',
-  heroSub: 'Facts kept one by one; the index builds the knowledge base from all of them. Shared by all of Coo, on this computer only.',
+  heroSub: "Facts kept one by one; the index builds the knowledge base. Stored on this computer only.",
   statMemories: 'memories',
   statDocs: 'knowledge chars',
   searchPlaceholder: 'Search memories…',
@@ -376,7 +377,7 @@ const EN = {
   companionTitle: 'Together',
   companionSub: 'Turn on what Coo may use, then ask it in the conversation to watch the screen, view images and videos, browse files, or control the computer.',
   companionSwitchesTitle: 'Switches',
-  companionSwitchesDesc: 'When a switch is off, Coo cannot use that ability in the conversation.',
+  companionSwitchesDesc: "When off, Coo cannot use that ability in the conversation.",
   companionScreenLabel: 'See the screen',
   companionScreenDesc: 'Coo can look at the current screen.',
   companionMediaLabel: 'View images and videos',
@@ -386,17 +387,17 @@ const EN = {
   companionControlLabel: 'Control mouse and keyboard',
   companionControlDesc: 'Coo can move, click and drag the mouse, scroll, type and press shortcuts.',
   systemTitle: 'System',
-  systemSub: 'Switches for companion viewing and system-level operations. System-level operations are off by default and require confirmation in a red warning dialog.',
+  systemSub: "Switches for companion viewing and system-level operations; system-level operations are off by default and need confirmation.",
   systemSwitchesTitle: 'Switches',
-  systemSwitchesDesc: 'Companion abilities can be toggled as needed; system-level operations are off by default and ask you to confirm the risk.',
+  systemSwitchesDesc: "",
   replyLanguageLabel: 'Automatic-companion reply language',
-  replyLanguageDesc: 'Language Coo uses for automatic companion remarks (hearing, watch-along media, games and auto danmaku). Default: Chinese; the main chat language is still set by Coopanion\'s Language setting. Takes effect immediately.',
+  replyLanguageDesc: "Language for automatic companion remarks (hearing, watch-along, games, danmaku). Main chat language is still set by Coopanion.",
   replyLanguageZh: '中文',
   replyLanguageEn: 'English',
   replyLanguageAuto: 'Follow content (English content gets an English reply)',
   replyLanguageSaved: 'Automatic-companion reply language saved.',
   systemAdminLabel: 'System-level operations',
-  systemAdminDesc: 'When on, Coo can use concierge_system in the conversation: edit/move/delete files, uninstall apps and clean temporary files. When off, everything is refused.',
+  systemAdminDesc: "Lets Coo edit/move/delete files, uninstall apps and clean temp files; refused when off.",
   systemRiskTitle: 'High-risk operations',
   systemRiskDesc: 'This may edit, move or delete any file on this computer, uninstall apps and clean temporary files; actions may be hard to undo.',
   systemConfirmTitle: 'Enable system-level operations?',
@@ -410,17 +411,18 @@ const EN = {
   systemConfirmDanger: 'I understand the risk — enable it',
   systemDisabled: 'System-level operations are off.',
   mediaTitle: 'Audio & Video',
-  mediaSub: 'Let Coo listen with you, watch videos and read lyrics/danmaku — it knows where playback is, and reacts like an emotional friend: praise, roast, joke, comfort.',
+  mediaSub: "Listen to music, watch videos and read danmaku with Coo.",
   mediaSwitchesTitle: 'Switches',
-  mediaSwitchesDesc: "When a switch is off, Coo cannot use that ability in the conversation. With \"Listen together\" on, it speaks up when the song or video changes; for videos/live streams it also grabs a fresh screenshot when the picture changes noticeably (at most about one change-triggered capture every 10 seconds), with a fallback glance at most about once per minute while the picture is still. Game companion also captures on noticeable screen changes. Hearing and auto-danmaku events share the latest captured frame. All ambient companion chat (watch/listen, hearing, auto danmaku, games) shares one \"Shortest gap between automatic remarks\" (0 by default = no wait, editable up to 600 seconds). Companionship is sound-first.",
+  mediaSwitchesDesc: "",
   mediaEnabledLabel: 'Audio & video lookup',
-  mediaEnabledDesc: 'Coo can search songs and videos, parse NetEase / QQ Music / Bilibili links, fetch lyrics and danmaku, and read the current playback and position.',
+  mediaEnabledDesc: "Search songs/videos, parse links, fetch lyrics and danmaku, read playback position.",
   mediaCompanionLabel: 'Listen together',
-  mediaCompanionDesc: "Listen together: when the song or video changes, Coo gets the title, position and lyrics right away; for a video/live stream that stays on the same content, Coo still gets a fresh screenshot whenever the picture changes noticeably (at most about one capture every 10 seconds), with a fallback glance at most about once per minute while the picture is still. The same song or an unchanged video is no longer repeated on a timer (ongoing reactions come from hearing). It labels the media kind — live stream / recorded video / music — so live streams are never treated like replayable videos. System sound comes first: music relies on lyrics/song recognition, and instrumental or lyric-less tracks are still treated as music. If the title is only a site/live-room name such as Douyin, it samples the system audio and identifies the real song with Shazam before looking up lyrics. All automatic remarks (watch/listen, hearing, auto danmaku, games) share one \"Shortest gap between automatic remarks\" (0 by default = no wait, editable 0–600 seconds); it steps aside while you are chatting. Off by default; turn it on when you want Coo to speak up on its own.",
+  mediaCompanionDesc: "Hands Coo the title, position and lyrics on song/video change; captures a fresh frame when a video/live picture changes noticeably (about every 10 s at most, with a ~1 min fallback glance).",
   mediaAudioLabel: 'Hear system audio',
-  mediaAudioDesc: "Actually listen to this computer's sound: a phrase is cut at a natural pause (at least ~1 second, at most ~4 seconds) and transcribed, so sentences are less likely to be cut mid-way. Silence is skipped and audio isn't saved to disk. Heard events carry the latest real-time screen frame when available (captured when the picture changes noticeably; frames older than about 30 seconds are not attached), helping Coo tell games/videos/music apart and understand the on-screen context — use it as reference only, don't narrate the screen. With listen-together and screen viewing on, while Douyin is in front it also runs local OCR about every 5 seconds and automatically picks new live-chat/floating danmaku to react to; only lines still on screen or just gone (seen within about 8 seconds) are used, so old danmaku are not answered late. All automatic remarks (hearing, watch/listen, auto danmaku, games) share one \"Shortest gap between automatic remarks\" (0 by default = no wait, editable 0–600 seconds). Off by default.",
+  mediaAudioDesc: "Transcribes system audio and chats with Coo; heard events carry the latest frame to tell games/videos/music apart.",
+  mediaAdvancedTitle: "Advanced (speech recognition / live comments)",
   asrTitle: 'Hearing transcription (speech recognition)',
-  asrDesc: 'Paid Qwen3-ASR-1.7B is faster and more accurate on lyrics. Leave endpoint/model blank for the defaults (https://api.siliconflow.cn/v1/audio/transcriptions / Qwen/Qwen3-ASR-1.7B), or enter your own — e.g. the free FunAudioLLM/SenseVoiceSmall. The key stays on this computer; if blank, the key from Index settings is reused.',
+  asrDesc: "Qwen3-ASR-1.7B; leave blank for the default endpoint and model. The key stays on this computer.",
   asrUrlLabel: 'Endpoint',
   asrUrlPlaceholder: 'Default: https://api.siliconflow.cn/v1/audio/transcriptions',
   asrModelLabel: 'Model',
@@ -432,7 +434,7 @@ const EN = {
   asrSave: 'Save hearing settings',
   asrSaved: 'Hearing transcription settings saved.',
   liveTitle: 'Live window comments (window capture)',
-  liveDesc: 'With "Read live comments automatically (simple mode)" on, Concierge finds the live window (Douyin, Live Companion, Livehime, etc.) by itself, binds the right-side comment column and runs local OCR — even while the window is covered, no need to keep it in front; it rebinds automatically when Douyin restarts. Manual window picking, preview/drag to select comments area and recognition check are under "More settings → Manual window / select comments area". It is read about every 1.5 seconds; the first frame is history only, a new comment must appear in two consecutive frames, then Coo picks one or two to answer by itself. Minimized windows cannot be captured.',
+  liveDesc: "Auto-binds the live window's right-side comment column and runs local OCR, even when covered; about every 1.5 s.",
   liveWindowLabel: 'Choose a window',
   liveRefresh: 'Refresh windows',
   liveBind: 'Bind window',
@@ -455,13 +457,13 @@ const EN = {
   liveUnbound: 'Live window unbound.',
   liveLoading: 'Reading…',
   liveAutoLabel: 'Read live comments automatically (simple mode)',
-  liveAutoDesc: 'Finds the live window (Douyin, Live Companion, Livehime, etc.), binds it by itself and reads the default right-side comment column; it rebinds automatically when Douyin restarts or the window changes — no manual window picking or box dragging.',
+  liveAutoDesc: "Finds and binds the live window and its default comment column; rebinds after Douyin restarts.",
   liveManualSummary: 'Manual window / select comments area / check recognition',
   liveMoreSummary: 'More settings (reply weights / own nicknames / comment memory / manual window & area)',
   liveEnabledLabel: 'Capture (read the live window comments)',
-  liveEnabledDesc: 'Turning this off only pauses capture of this window; the bound window and comments area stay saved, and the screen danmaku watcher does not take over this window.',
+  liveEnabledDesc: "Turning this off only pauses capture of this window; the binding and comment area stay saved.",
   liveReplyLabel: 'Hand to Coo to reply (pick from fresh comments by itself)',
-  liveReplyDesc: 'When off, comments are still captured and written to comment memory, but Coo is not asked to speak automatically.',
+  liveReplyDesc: "When off, comments are still captured and saved to memory, but Coo is not asked to speak automatically.",
   liveSelfNamesLabel: 'Your own nicknames (comma separated): their lines are not fed or remembered',
   liveSelfNamesPlaceholder: 'e.g. my Douyin nickname',
   liveSaveNames: 'Save nicknames',
@@ -495,13 +497,13 @@ const EN = {
   paceUnit: 'seconds (default 0 = no wait)',
   paceSave: 'Save interval',
   paceSaved: 'Automatic remark interval saved.',
-  paceHint: "Shared by all automatic remarks (watch/listen, hearing, auto danmaku, games): 0 by default = no waiting, so new sound / a new song / new content is picked up right away; set 0–600 seconds to make Coo calmer. Sound comes first; all companion features share real-time visual analysis: videos/live streams/games are captured when the picture changes noticeably (at most about once every 10 seconds), and music/static screens fall back to at most about one glance per minute.",
+  paceHint: "Shared by all automatic remarks; 0 = no wait, 0–600 s to make Coo calmer.",
   voiceTitle: 'Voice',
-  voiceSub: 'Read Coo\'s reply bubbles aloud: choose neural voices like Xiaoxiao or Yunxi; if the online voice fails, that line is skipped instead of switching to a different voice — pick the local SAPI voice if you want offline speech.',
+  voiceSub: "Read reply bubbles aloud: pick a neural voice or the local offline voice.",
   voiceSwitchesTitle: 'Switches',
-  voiceSwitchesDesc: 'When off, bubbles stay silent; turning it back on reads new bubbles again.',
+  voiceSwitchesDesc: "When off, bubbles stay silent.",
   voiceEnabledLabel: 'Read bubbles aloud',
-  voiceEnabledDesc: 'Every Coo reply bubble is spoken immediately with the local Chinese voice; stage directions and 【expressions】 are skipped.',
+  voiceEnabledDesc: "Coo's reply bubbles are read with the chosen voice; 【expressions】 are skipped.",
   voiceChoices: [
     { value: 'zh-CN-XiaoxiaoNeural', label: 'Xiaoxiao · warm female' },
     { value: 'zh-CN-XiaoyiNeural', label: 'Xiaoyi · lively female' },
@@ -526,11 +528,11 @@ const EN = {
     { value: '2', label: '2.0× · very fast' },
   ],
   gameTitle: 'Games',
-  gameSub: 'Companionship while gaming: while a fullscreen game is in front, Concierge watches for screen changes and hands Coo a fresh frame as soon as something changes, so Coo can react like a friend — praise, roast, remind and chat about the story; when the screen stays still, Coo takes a fallback glance about once a minute.',
+  gameSub: "Game companion: when a fullscreen game is in front, hands Coo a fresh frame on noticeable screen changes, with a ~1 min fallback glance.",
   gameSwitchesTitle: 'Switches',
-  gameSwitchesDesc: 'When off, Coo stops looking at game screens automatically.',
+  gameSwitchesDesc: "",
   gameEnabledLabel: 'Game companion',
-  gameEnabledDesc: 'While a fullscreen game is in front, Concierge continuously samples the screen at low resolution: when the picture changes noticeably it captures a fresh frame for Coo (at most about one change-triggered capture every 10 seconds); when the screen stays still it takes a fallback glance at most about once per minute. System-audio hearing still comes first — gaming does not interrupt or take priority over hearing. All automatic remarks share the "Shortest gap between automatic remarks" setting (0 by default = no wait, editable 0–600 seconds to make Coo calmer). Coo speaks only when something is worth saying. Requires screen viewing in System. Off by default; turn it on when you want it.',
+  gameEnabledDesc: "Requires 「See the screen」 in System; sound-first, sharing the automatic-remark interval with other companion features.",
 };
 
 const ICONS = {
@@ -567,6 +569,13 @@ function node(tag, className, text) {
 }
 
 /** Split text on the query terms and wrap matches in <mark>; text stays text nodes, never HTML. */
+/** 去掉文案为空的分隔段落，让页面保持精简。 */
+function pruneEmptyCopy(root) {
+  for (const el of root.querySelectorAll('.concierge-card-desc, .concierge-sub, .concierge-switch-desc')) {
+    if (!el.textContent.trim()) el.remove();
+  }
+}
+
 function appendHighlighted(container, text, terms) {
   const list = Array.from(new Set((terms ?? []).filter(Boolean))).sort((a, b) => b.length - a.length);
   if (list.length === 0) {
@@ -1520,6 +1529,7 @@ function mountNotebook(ctx) {
   });
 
   render();
+  pruneEmptyCopy(root);
   void load();
 }
 
@@ -1607,6 +1617,7 @@ function mountCompanion(ctx) {
     }
   }
 
+  pruneEmptyCopy(root);
   void load();
 }
 
@@ -1782,6 +1793,7 @@ function mountSystem(ctx) {
     }
   }
 
+  pruneEmptyCopy(root);
   void load();
 }
 
@@ -2014,7 +2026,9 @@ function mountMedia(ctx) {
   liveMoreBody.append(liveWeightsWrap, liveNamesRow, liveMemoryWrap, liveManualDetails);
   liveMoreDetails.append(node('summary', '', S.liveMoreSummary), liveMoreBody);
   liveCard.append(liveHead, liveStatus, liveSwitchList, liveRowsWrap, liveMoreDetails);
-  shell.append(hero, status, card, asrCard, liveCard);
+  const advanced = node('details', 'concierge-advanced');
+  advanced.append(node('summary', 'concierge-advanced-summary', S.mediaAdvancedTitle), asrCard, liveCard);
+  shell.append(hero, status, card, advanced);
   root.append(shell);
 
   function renderSwitch() {
@@ -2484,6 +2498,7 @@ function mountMedia(ctx) {
     }
   }
 
+  pruneEmptyCopy(root);
   void load();
 }
 
@@ -2679,6 +2694,7 @@ function mountVoice(ctx) {
     }
   }
 
+  pruneEmptyCopy(root);
   void load();
 }
 
@@ -2754,6 +2770,7 @@ function mountGame(ctx) {
     }
   }
 
+  pruneEmptyCopy(root);
   void load();
 }
 
