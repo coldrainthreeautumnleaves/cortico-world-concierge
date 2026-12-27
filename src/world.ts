@@ -649,6 +649,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private lastMediaVisionSample: ScreenSample | null = null;
   private lastMediaVisionKey = '';
   private lastMediaVisionSampleAt = 0;
+  /** 媒体会话没报告播放时，用前台视频/直播窗口做实时画面分析的基准与节流。 */
+  private lastMediaFallbackKey = '';
+  private lastMediaFallbackSample: ScreenSample | null = null;
+  private lastMediaFallbackSampleAt = 0;
   /** 最近一次抓到的屏幕画面（任何功能抓拍都会更新），供听声/弹幕等自动事件共享实时画面。 */
   private recentVisionFrame: { bytes: Buffer; at: number; seq: number } | null = null;
   private visionFrameSeq = 0;
@@ -2385,6 +2389,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastMediaPosition = 0;
         this.lastMediaDuration = 0;
         this.lastMediaStatus = '';
+        // 抖音等不报告媒体会话时，仍然用前台窗口 + 实时画面变化来陪看。
+        await this.pollMediaVisionFallback();
         return;
       }
       if (now.status !== 'Playing') {
@@ -2397,6 +2403,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.pendingMediaSwitch = false;
         }
         this.lastMediaStatus = now.status;
+        await this.pollMediaVisionFallback();
         return;
       }
       this.mediaSessionPlaying = true;
@@ -2686,6 +2693,111 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (this.host && this.settings.mediaEnabled && this.settings.mediaCompanion && !this.isConversationBusy()) {
         this.scheduleMediaCompanion();
       }
+    }
+  }
+
+  /**
+   * 媒体会话没报告播放（抖音等 App 常见）时，仍对前台的视频/直播窗口做实时画面分析：
+   * 低分辨率采样画面，明显变化就抓图递给 Coo（两次至少隔约 10 秒）；画面不动约每分钟兜底看一眼。
+   * 只在前台是视频/直播类应用（含浏览器视频页）时生效；游戏由游戏陪伴负责，纯音乐/桌面不打扰。
+   */
+  private async pollMediaVisionFallback(): Promise<void> {
+    if (!this.host || !this.settings.companionScreen || !this.host.modelFacts.accepts('image/jpeg')) return;
+    if (this.isConversationBusy()) return;
+    let fg: ForegroundState | null = null;
+    try {
+      fg = await this.desktop.readForegroundState();
+    } catch {
+      return;
+    }
+    if (!fg || !fg.active || isGameForeground(fg)) return;
+    const proc = fg.process.trim().toLowerCase();
+    const title = fg.title || '';
+    const isBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].some(
+      (name) => proc === name || proc.startsWith(`${name}.`) || proc.startsWith(name),
+    );
+    const isVideoApp =
+      /douyin|抖音|bilibili|哔哩哔哩|iqiyi|爱奇艺|youku|优酷|mgtv|芒果|tencentvideo|腾讯视频|qqlive|kuaishou|快手|ixigua|西瓜视频|youtube|netflix|twitch|vlc|mpv|potplayer/.test(proc) ||
+      (isBrowser && /抖音|douyin|tiktok|bilibili|哔哩哔哩|直播|视频|youtube/i.test(title));
+    if (!isVideoApp) {
+      this.lastMediaFallbackKey = '';
+      this.lastMediaFallbackSample = null;
+      return;
+    }
+    const key = `${proc}\u0000${title}`;
+    if (key !== this.lastMediaFallbackKey) {
+      this.lastMediaFallbackKey = key;
+      this.lastMediaFallbackSample = null;
+      this.lastMediaFallbackSampleAt = 0;
+    }
+    const now = Date.now();
+    if (now - this.lastMediaFallbackSampleAt < VISION_SAMPLE_INTERVAL_MS) return;
+    this.lastMediaFallbackSampleAt = now;
+    let sample: ScreenSample;
+    try {
+      sample = await this.desktop.captureSample(32);
+    } catch {
+      return;
+    }
+    const change = compareScreenSamples(this.lastMediaFallbackSample, sample);
+    const fallbackDue = now - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
+    if (!change.changed && !fallbackDue) return;
+    if (now - this.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
+    if (this.isConversationBusy() || this.companionPreparing) return;
+    if (this.companionCooldownActive() || this.nonAudioHoldRemainingMs() > 0) return;
+    this.companionPreparing = true;
+    try {
+      let frame: ScreenFrame;
+      try {
+        frame = await this.captureScreenFrame(1600);
+      } catch {
+        return;
+      }
+      const trigger = change.changed ? 'visual-change' : 'fallback';
+      const appLabel = title || fg.process || '前台窗口';
+      const lines = [
+        `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的当前屏幕画面。`,
+        '先看画面判断现在放的是什么：是视频、直播、游戏、音乐播放器/歌曲封面，还是别的桌面内容；再想一下（需要就查一查）。同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐在旁边一起看的朋友：说说你注意到的画面、感受或小吐槽；别做逐帧解说、别播报进度、别编画面里没有的东西，也别猜歌名或把画面里的内容硬说成正在播放的歌曲。',
+        this.replyLanguageRule('media'),
+        '不要提这条提醒，也不要说“检测到你在看”。',
+      ];
+      await this.host.pushEvent(
+        {
+          type: 'concierge.media',
+          ts: new Date().toISOString(),
+          source: this.id,
+          origin: 'internal',
+          ephemeral: true,
+          senderKey: 'concierge.media-companion',
+          text: lines.join('\n'),
+          blobs: [
+            {
+              bytes: frame.bytes,
+              mime: 'image/jpeg',
+              name: 'concierge-media-screen.jpg',
+              fallbackText: '当前屏幕截图（实时画面分析）。',
+            },
+          ],
+          meta: {
+            title: appLabel,
+            kind: 'video',
+            trigger,
+            screenshot: true,
+            source: 'vision-fallback',
+          },
+        },
+        { trigger: 'flush' },
+      );
+      this.markCompanionEventPushed();
+      this.lastCompanionKind = 'media';
+      this.lastMediaFallbackSample = sample;
+      this.lastMediaScreenshotAt = Date.now();
+      // 前台是视频/直播类应用且没有媒体会话时按视频处理：让屏幕弹幕恢复工作、直播窗口评论暂停，避免把视频右侧画面误读成直播评论。
+      this.recentMediaKind = 'video';
+      this.recentMediaTitle = appLabel;
+      this.recentMediaAt = Date.now();
+    } finally {
+      this.companionPreparing = false;
     }
   }
 
@@ -3197,9 +3309,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             text: [
               '【陪听 · 系统声音转成的文字】',
               `听到：${clip(transcript, 800)}`,
-              ...this.heardMediaContextLines(),
+              ...this.heardMediaContextLines(Boolean(visionFrame)),
               visionFrame
-                ? '已附当前屏幕画面（实时画面分析抓拍）：只作参考，结合听到的声音回应；画面里的内容不代表声音来源，别做画面解说。'
+                ? '已附当前屏幕画面（实时画面分析抓拍）：先看画面判断用户正在看什么/玩什么（视频、直播、游戏、音乐播放器或桌面），再结合听到的声音自然回应；可以聊画面里真正看到的内容，别做逐帧解说或播报，也别编画面里没有的东西。'
                 : '',
               this.replyLanguageRule('audio', englishOnly),
               '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；但如果字面清楚、只是不认识其中的地名或人名，别说“没听清/没听出来”，直接说不认识这个名字、照常接大意就好；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
@@ -3270,7 +3382,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   /** 给听声事件补上当前/刚切换的媒体信息，避免抖音等不报标题时 Coo 还按旧内容接话。 */
-  private heardMediaContextLines(): string[] {
+  private heardMediaContextLines(hasFreshVision = false): string[] {
     const lines: string[] = [];
     const fresh = Date.now() - this.recentMediaAt < 10 * 60_000;
     const game = this.recentForegroundGame;
@@ -3291,9 +3403,15 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       this.recentMediaVerifiedSong !== '' &&
       Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS + 15_000;
     if (sessionLost) {
-      lines.push(
-        '现在媒体会话没有在播放或没报告内容，当前视频/歌曲无法确认；之前聊的画面、人物、歌曲或话题都属于过去，不要延续上一条回复，也不要猜歌名，只按下面这条听到的回应。',
-      );
+      if (hasFreshVision) {
+        lines.push(
+          '系统媒体会话没有在播放或没报告内容，但下面附了刚抓的当前屏幕画面（实时画面分析）：先看画面判断用户现在是在看视频、直播、玩游戏、听音乐还是别的（比如桌面），再结合听到的声音自然回应；画面是视频/游戏就聊聊画面里看到的，画面是音乐播放器/歌曲封面就按听歌聊。别猜具体歌名，别把画面里的内容硬说成正在播放的歌曲/视频，也别做逐帧解说。',
+        );
+      } else {
+        lines.push(
+          '现在媒体会话没有在播放或没报告内容，当前视频/歌曲无法确认；之前聊的画面、人物、歌曲或话题都属于过去，不要延续上一条回复，也不要猜歌名，只按下面这条听到的回应。',
+        );
+      }
     } else if (fresh && verifiedFresh) {
       lines.push(
         `已经用听歌识曲和歌词核对到的当前歌曲：${this.recentMediaVerifiedSong}。下面的听声碎片很可能就是这首歌的歌词，不要把它当成新歌，也别乱猜歌名或编歌名；先和下面的歌词参考对一对。只有明确听到完全不同的另一首歌且持续不符时，才怀疑识曲有误。`,
@@ -3305,7 +3423,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       );
     } else if (this.mediaSessionStale) {
       lines.push(
-        '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；这很可能是抖音推荐流里的下一个视频了：不要提上一个视频的人物、画面或情节，不要延续上一条回复，也不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
+        hasFreshVision
+          ? '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），但下面附了刚抓的当前屏幕画面（实时画面分析）：以画面和听到的声音为准判断现在放的是什么，不要提上一个视频的人物、画面或情节，不要延续上一条回复，不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名。'
+          : '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；这很可能是抖音推荐流里的下一个视频了：不要提上一个视频的人物、画面或情节，不要延续上一条回复，也不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
       );
       if (this.recentMediaTitle) {
         lines.push(`旧的媒体记录（可能已经不对应当前内容）：${this.recentMediaTitle}`);

@@ -1976,6 +1976,122 @@ describe('Concierge World', () => {
     }
   });
 
+  it('实时画面分析：媒体会话没报告播放时，前台是抖音视频窗口也能画面变化抓拍', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.modelFacts as unknown as { accepts: (mime: string) => boolean }).accepts = (mime) =>
+      mime === 'image/jpeg';
+    const internals = world as unknown as {
+      host: FakeHost;
+      settings: {
+        mediaEnabled: boolean;
+        mediaCompanion: boolean;
+        companionScreen: boolean;
+        audioListening: boolean;
+        companionIntervalSeconds: number;
+      };
+      desktop: {
+        readForegroundState(): Promise<{
+          active: boolean;
+          process: string;
+          title: string;
+          fullscreen: boolean;
+          state: number;
+          width: number;
+          height: number;
+        }>;
+        captureSample(width?: number): Promise<{ width: number; height: number; gray: number[] }>;
+        captureScreen(maxWidth?: number): Promise<{
+          bytes: Buffer;
+          width: number;
+          height: number;
+          screenWidth: number;
+          screenHeight: number;
+          originX: number;
+          originY: number;
+        }>;
+      };
+      readCurrentMediaForCompanion(): Promise<null>;
+      lastMediaScreenshotAt: number;
+      lastMediaFallbackSampleAt: number;
+      lastCompanionAt: number;
+      recentMediaKind: string;
+      pollMediaCompanion(): Promise<void>;
+      clearMediaTimer(): void;
+    };
+    internals.host = host;
+    internals.settings.mediaEnabled = true;
+    internals.settings.mediaCompanion = true;
+    internals.settings.companionScreen = true;
+    internals.settings.audioListening = false;
+    internals.settings.companionIntervalSeconds = 0;
+    internals.lastCompanionAt = 0;
+    internals.lastMediaScreenshotAt = 0;
+    internals.readCurrentMediaForCompanion = async () => null;
+    let gray = Array(32 * 18).fill(40);
+    let captures = 0;
+    internals.desktop = {
+      readForegroundState: async () => ({
+        active: true,
+        process: 'douyin',
+        title: 'douyin',
+        fullscreen: false,
+        state: 5,
+        width: 1500,
+        height: 880,
+      }),
+      captureSample: async () => ({ width: 32, height: 18, gray: gray.slice() }),
+      captureScreen: async () => {
+        captures += 1;
+        return {
+          bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9, 4, 5, 6]),
+          width: 960,
+          height: 540,
+          screenWidth: 1600,
+          screenHeight: 900,
+          originX: 0,
+          originY: 0,
+        };
+      },
+    };
+    const mediaEvents = () => host.events.filter((event) => event.type === 'concierge.media');
+    try {
+      // 首次看到抖音窗口：没有媒体会话也抓图递事件，并识别为视频类前台
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(1);
+      expect(mediaEvents()[0]?.meta).toMatchObject({
+        kind: 'video',
+        trigger: 'visual-change',
+        screenshot: true,
+        source: 'vision-fallback',
+      });
+      expect(mediaEvents()[0]?.blobs).toHaveLength(1);
+      expect(mediaEvents()[0]?.text).toContain('实时画面分析');
+      expect(internals.recentMediaKind).toBe('video');
+      expect(captures).toBe(1);
+      // 画面没变、没到兜底时间：不重复抓
+      internals.lastMediaScreenshotAt = Date.now() - 20_000;
+      internals.lastMediaFallbackSampleAt = 0;
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(1);
+      expect(captures).toBe(1);
+      // 画面明显变化：再次抓拍
+      gray = Array(32 * 18).fill(170);
+      internals.lastMediaScreenshotAt = Date.now() - 20_000;
+      internals.lastMediaFallbackSampleAt = 0;
+      internals.lastCompanionAt = 0;
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      expect(mediaEvents()).toHaveLength(2);
+      expect(mediaEvents()[1]?.meta).toMatchObject({ trigger: 'visual-change', source: 'vision-fallback' });
+      expect(captures).toBe(2);
+    } finally {
+      internals.clearMediaTimer();
+    }
+  });
+
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {
     const silent = Buffer.alloc(48_000 * 2 * 2);
     expect(pcmEnergy([silent])).toBe(0);
