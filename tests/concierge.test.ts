@@ -851,7 +851,7 @@ describe('Concierge World', () => {
     expect(result).toMatchObject({ title: '给你一瓶魔法药水', artist: '告五人', provider: 'shazam' });
   });
 
-  it('自动搭话最短间隔：默认 45 秒，可在设置里改（10–600 秒），所有自动陪聊共用', () => {
+  it('自动搭话最短间隔：默认 0 = 不等待；可在设置里调大（0–600 秒）当安静模式', () => {
     const world = makeWorld();
     const internals = world as unknown as {
       settings: { companionIntervalSeconds: number };
@@ -860,7 +860,12 @@ describe('Concierge World', () => {
       companionIntervalMs: () => number;
       companionCooldownActive: () => boolean;
     };
-    expect(internals.settings.companionIntervalSeconds).toBe(45);
+    expect(internals.settings.companionIntervalSeconds).toBe(0);
+    expect(internals.companionIntervalMs()).toBe(0);
+    internals.lastCompanionAt = Date.now();
+    expect(internals.companionCooldownActive()).toBe(false);
+    // 调成 45 秒后按 45 秒生效（陪看/听声/自动弹幕/游戏都走这一个间隔）。
+    internals.settings.companionIntervalSeconds = 45;
     expect(internals.companionIntervalMs()).toBe(45_000);
     internals.lastCompanionAt = Date.now();
     expect(internals.companionCooldownActive()).toBe(true);
@@ -878,35 +883,37 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive()).toBe(false);
     internals.lastCompanionAt = Date.now() - 29_000;
     expect(internals.companionCooldownActive()).toBe(true);
-    // 超出 10–600 秒会被夹住。
-    internals.settings.companionIntervalSeconds = 1;
-    expect(internals.companionIntervalMs()).toBe(10_000);
+    // 超出 0–600 秒会被夹住。
+    internals.settings.companionIntervalSeconds = -5;
+    expect(internals.companionIntervalMs()).toBe(0);
     internals.settings.companionIntervalSeconds = 9_999;
     expect(internals.companionIntervalMs()).toBe(600_000);
   });
 
-  it('自动搭话间隔只算真的开口：只 end_turn 的兜底看屏只留约 10 秒防抖，开口后从说话时算满间隔', async () => {
+  it('自动搭话间隔只算真的开口：只 end_turn 的兜底看屏完全不占间隔，开口后从说话时算满间隔', async () => {
     const world = makeWorld();
     await world.start(new FakeHost());
     const tap = world.outputTap();
     expect(tap).toBeTruthy();
     const internals = world as unknown as {
+      settings: { companionIntervalSeconds: number };
       lastCompanionAt: number;
       companionIntervalMs: () => number;
       companionCooldownActive: () => boolean;
       markCompanionEventPushed: () => void;
     };
+    internals.settings.companionIntervalSeconds = 45;
     const remaining = () => internals.companionIntervalMs() - (Date.now() - internals.lastCompanionAt);
-    // 兜底看屏递出去、Coo 只调用 end_turn 没开口：只剩约 10 秒防抖，不占满 45 秒。
+    // 兜底看屏递出去、Coo 只调用 end_turn 没开口：不算一次自动搭话，冷却和听声优先窗口都不占用。
     internals.markCompanionEventPushed();
     expect(remaining()).toBeGreaterThan(44_000);
     tap?.onEvent({
       type: 'response.output_item.done',
       item: { type: 'function_call', name: 'end_turn', arguments: '{}' },
     } as never);
-    expect(remaining()).toBeGreaterThan(8_000);
-    expect(remaining()).toBeLessThan(10_500);
-    // 真的开口了（pet_say）：间隔从说话时重新算满；同轮再 end_turn 不会把它降成 10 秒。
+    expect(remaining()).toBeLessThanOrEqual(0);
+    expect(internals.companionCooldownActive()).toBe(false);
+    // 真的开口了（pet_say）：间隔从说话时重新算满；同轮再 end_turn 也不会清掉它。
     internals.markCompanionEventPushed();
     tap?.onEvent({
       type: 'response.output_item.done',
@@ -922,14 +929,67 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
-  it('自动搭话最短间隔保存：saveSettings 持久化并夹在 10–600 秒（默认 45）', async () => {
+  it('听声优先：听声开着时，陪看/游戏/自动弹幕的定时兜底要让过约 5 秒给听声先转写开口', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { audioListening: boolean; companionIntervalSeconds: number };
+      audioCapture: unknown;
+      lastCompanionAt: number;
+      nonAudioHoldRemainingMs: (now?: number) => number;
+      companionIntervalMs: () => number;
+    };
+    internals.settings.companionIntervalSeconds = 45;
+    internals.lastCompanionAt = Date.now() - internals.companionIntervalMs();
+    expect(internals.nonAudioHoldRemainingMs()).toBeLessThanOrEqual(0);
+    internals.settings.audioListening = true;
+    internals.audioCapture = {};
+    const remaining = internals.nonAudioHoldRemainingMs();
+    expect(remaining).toBeGreaterThan(4_000);
+    expect(remaining).toBeLessThanOrEqual(5_000);
+    // 听声真的开口后（lastCompanionAt 刷新），非听声兜底重新等满间隔 + 听声优先窗口。
+    internals.lastCompanionAt = Date.now();
+    expect(internals.nonAudioHoldRemainingMs()).toBeGreaterThan(49_000);
+  });
+
+  it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      readCurrentMediaForCompanion: () => Promise<unknown>;
+      recentMediaTitle: string;
+      recentMediaKey: string;
+      recentMediaVerifiedSong: string;
+      recentMediaLyricHint: string;
+      previousMediaTitle: string;
+      refreshMediaContextForHeard: () => Promise<void>;
+    };
+    internals.readCurrentMediaForCompanion = async () => ({
+      title: '新歌',
+      artist: '歌手',
+      album: '',
+      status: 'Playing',
+      positionSeconds: 10,
+      durationSeconds: 200,
+      appId: 'x',
+    });
+    internals.recentMediaTitle = '旧歌 — 旧歌手';
+    internals.recentMediaKey = 'old-key';
+    internals.recentMediaVerifiedSong = '旧歌 — 旧歌手';
+    internals.recentMediaLyricHint = '旧歌词';
+    await internals.refreshMediaContextForHeard();
+    expect(internals.recentMediaTitle).toBe('新歌 — 歌手');
+    expect(internals.recentMediaVerifiedSong).toBe('');
+    expect(internals.recentMediaLyricHint).toBe('');
+    expect(internals.previousMediaTitle).toBe('旧歌 — 旧歌手');
+  });
+
+  it('自动搭话最短间隔保存：saveSettings 持久化并夹在 0–600 秒（默认 0）', async () => {
     const world = makeWorld();
     const initial = await invoke(world, 'load');
-    expect(initial.settings.companionIntervalSeconds).toBe(45);
+    expect(initial.settings.companionIntervalSeconds).toBe(0);
     const saved = await invoke(world, 'saveSettings', { companionIntervalSeconds: 60 });
     expect(saved.settings.companionIntervalSeconds).toBe(60);
-    const clampedLow = await invoke(world, 'saveSettings', { companionIntervalSeconds: 1 });
-    expect(clampedLow.settings.companionIntervalSeconds).toBe(10);
+    const clampedLow = await invoke(world, 'saveSettings', { companionIntervalSeconds: -5 });
+    expect(clampedLow.settings.companionIntervalSeconds).toBe(0);
     const clampedHigh = await invoke(world, 'saveSettings', { companionIntervalSeconds: 9_999 });
     expect(clampedHigh.settings.companionIntervalSeconds).toBe(600);
     const reloaded = await invoke(world, 'load');
@@ -1017,7 +1077,7 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
-  it('媒体切换：换新视频也不马上再看屏幕（以听声为主），画面兜底最多约每 1 分钟看一次', async () => {
+  it('媒体切换：听了新歌/新视频内容不干等；同一媒体不重复开口；视频画面兜底最多约每 1 分钟看一次', async () => {
     const world = makeWorld();
     const host = new FakeHost();
     host.modelFacts.accepts = () => true;
@@ -1058,7 +1118,7 @@ describe('Concierge World', () => {
     expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(1);
 
     // Same title/artist/album/app, but the clip restarted (progress jumped back): new content.
-    // 以听声为主：换新内容也不强制看屏；距离上次兜底截图不到 1 分钟就保持安静。
+    // 视频/直播要有画面截图才递事件；距上次兜底看屏不到 1 分钟就先不看，由听声陪着。
     internals.lastCompanionAt = 0;
     current = { ...current, positionSeconds: 0.3 };
     await internals.pollMediaCompanion();
@@ -1397,13 +1457,15 @@ describe('Concierge World', () => {
     );
   });
 
-  it('自动弹幕时效：待发弹幕按统一的自动搭话最短间隔（默认 45 秒）调度，超过约 8 秒的旧候选不补回', () => {
+  it('自动弹幕时效：待发弹幕按设定的自动搭话最短间隔调度，超过约 8 秒的旧候选不补回', () => {
     const world = makeWorld();
     const internals = world as unknown as {
+      settings: { companionIntervalSeconds: number };
       pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }>;
       lastCompanionAt: number;
       danmakuNextDelayMs: () => number;
     };
+    internals.settings.companionIntervalSeconds = 45;
     internals.lastCompanionAt = Date.now() - 2_000;
     internals.pendingDanmaku = [{ text: '主播好厉害', zone: '上部', lastSeen: Date.now() }];
     const wait = internals.danmakuNextDelayMs();
@@ -1571,7 +1633,7 @@ describe('Concierge World', () => {
     expect(source).not.toContain('companionTurnGamePreferred');
     expect(source).toContain('MEDIA_SCREENSHOT_INTERVAL_MS = 60_000');
     expect(source).toContain('GAME_SCREENSHOT_INTERVAL_MS = 60_000');
-    expect(source).toContain('DEFAULT_COMPANION_INTERVAL_SECONDS = 45');
+    expect(source).toContain('DEFAULT_COMPANION_INTERVAL_SECONDS = 0');
   });
 
   it('听声：48k 立体声 PCM 降成 16k 单声道 WAV，静音能量为 0', () => {

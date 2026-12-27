@@ -136,7 +136,6 @@ const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
 const MEDIA_POLL_INTERVAL_MS = 800;
-const MEDIA_VIDEO_REPEAT_MS = 30_000;
 /** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
 const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
 /** 抖音直播/视频飘屏弹幕：在前台时约每 5 秒本地 OCR 一次，收集新出现的弹幕候选。 */
@@ -146,10 +145,10 @@ const DANMAKU_PENDING_MAX = 12;
 const DANMAKU_PUSH_MAX = 6;
 /** 弹幕要刚出现/还在屏幕上才接：最后一次在屏幕上看到超过 8 秒的旧候选直接丢掉，不事后补回。 */
 const DANMAKU_FRESH_MS = 8_000;
-/** 自动搭话最短间隔默认 45 秒（可在音视频面板改）；所有自动陪聊共用。 */
-const DEFAULT_COMPANION_INTERVAL_SECONDS = 45;
-/** 自动看屏/自动事件只让 Coo 静默（没调 pet_say）时，只留这点防抖，不占满整个自动搭话间隔。 */
-const SILENT_COMPANION_FLOOR_MS = 10_000;
+/** 自动搭话最短间隔默认 0（不等待，有新的动静就马上递）；可在音视频面板调大当“安静模式”，所有自动陪聊共用。 */
+const DEFAULT_COMPANION_INTERVAL_SECONDS = 0;
+/** 听声优先：共用间隔到点后，先给听声这段转写/开口的抢先时间；陪看/游戏/自动弹幕的定时兜底再等这一小段。 */
+const AUDIO_PRIORITY_GRACE_MS = 5_000;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 const DANMAKU_MOTION_STEP = 15;
 const DANMAKU_MOTION_PREV_TTL_MS = 8_000;
@@ -421,11 +420,6 @@ function autoMemoryIdleMs(): number {
 function mediaPollIntervalMs(): number {
   const override = Number(process.env.CONCIERGE_MEDIA_POLL_MS);
   return Number.isFinite(override) && override > 0 ? override : MEDIA_POLL_INTERVAL_MS;
-}
-
-function mediaRepeatMs(): number {
-  const override = Number(process.env.CONCIERGE_MEDIA_REPEAT_MS);
-  return Number.isFinite(override) && override > 0 ? override : MEDIA_VIDEO_REPEAT_MS;
 }
 
 function audioWindowMs(): number {
@@ -1582,7 +1576,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (!hasFresh) return DANMAKU_POLL_INTERVAL_MS;
       if (this.isConversationBusy()) return 2_000;
       if (this.companionPreparing) return 1_500;
-      const remaining = this.companionIntervalMs() - (now - this.lastCompanionAt);
+      const remaining = this.nonAudioHoldRemainingMs(now);
       if (remaining > 0) return Math.max(1_000, remaining + 250);
       return 1_500;
     }
@@ -1659,7 +1653,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     if (item.name !== 'end_turn') return;
     if (!this.autoRemarkSpoke) {
-      this.lastCompanionAt = Date.now() - Math.max(0, this.companionIntervalMs() - SILENT_COMPANION_FLOOR_MS);
+      // 没开口 = 不算一次自动搭话：冷却和听声优先窗口都不占用，后面的听声/弹幕/新内容不用等。
+      const grace = this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
+      this.lastCompanionAt = Date.now() - (this.companionIntervalMs() + grace);
     }
     this.autoRemarkPending = false;
   }
@@ -1837,7 +1833,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (
       this.isConversationBusy() ||
       this.companionPreparing ||
-      Date.now() - this.lastCompanionAt < this.companionIntervalMs() ||
+      this.nonAudioHoldRemainingMs() > 0 ||
       !this.host ||
       !this.settings.mediaCompanion
     ) {
@@ -2351,22 +2347,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         this.lastRecognizeAt = 0;
         this.lastMediaKey = '';
       }
-      // 音乐/视频都持续陪：同一首/同一个视频每约 30 秒才会再说一句，避免又密又吵。
-      const repeatDue = !isNew && Date.now() - this.lastMediaCommentAt >= mediaRepeatMs();
-      if (!isNew && !repeatDue) return;
+      // 事件驱动：只在换歌 / 换视频 / 换直播等新内容时递事件；同一首/同一个视频不再定时重复开口，
+      // 持续陪听交给听声（每句新的声音立刻接），既不干等也不重复念旧歌词。
+      if (!isNew) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive()) return;
-      // 视频/直播以听声音为主：自动兜底看屏最多约每 1 分钟看一次。先做这一步，
-      // 免得每次 30 秒重试都占住陪聊机会、跑识曲/歌词，却没到截图时间而直接把事件丢掉。
-      const looksLikeSongEarly = this.nowPlayingLooksLikeSong(now);
-      const hasFreshRecognition =
-        this.lastRecognizeKey === key &&
-        this.lastRecognizedSong !== null &&
-        Date.now() - this.lastRecognizeAt < MEDIA_RECOGNIZE_REFRESH_MS;
-    if (!looksLikeSongEarly && !hasFreshRecognition) {
-      // 视频/直播以听声音为主：画面只在兜底时间到（最多约每 1 分钟）才看一次；不在换新内容时自动看屏幕。
-      if (Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) return;
-      }
+      if (this.nonAudioHoldRemainingMs() > 0) return;
       this.companionPreparing = true;
       claimed = true;
       const looksLikeSong = this.nowPlayingLooksLikeSong(now);
@@ -2422,8 +2408,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
     const videoLike = !songLike || !foundLyric;
     if (videoLike && Date.now() - this.lastMediaScreenshotAt < MEDIA_SCREENSHOT_INTERVAL_MS) {
-      // 视频/直播以听声音为主：画面自动兜底最多约每 1 分钟看一次，中间留给听声陪聊。
-      this.lastMediaCommentAt = Date.now();
+      // 视频/直播没有画面截图就没什么可看的：等兜底看屏时间到再一次看完；中间由听声照常陪着。
       return;
     }
     let videoBlobs: BlobInput[] | undefined;
@@ -2603,7 +2588,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (!this.host.modelFacts.accepts('image/jpeg')) return;
     if (this.isConversationBusy()) return;
     if (this.companionPreparing) return;
-    if (Date.now() - this.lastCompanionAt < this.companionIntervalMs()) return;
+    if (this.nonAudioHoldRemainingMs() > 0) return;
     this.companionPreparing = true;
     claimed = true;
     // 兜底看屏：无论这次截图成不成功，下一次自动看屏都在约 1 分钟后，避免截图失败时每 2 秒重试。
@@ -2742,11 +2727,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
-  /** 自动搭话最短间隔（毫秒）：所有自动陪聊共用，默认 45 秒、可在音视频面板改（10–600 秒）。 */
+  /** 自动搭话最短间隔（毫秒）：所有自动陪聊共用，默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
   private companionIntervalMs(): number {
     const value = this.settings.companionIntervalSeconds;
     const seconds = Number.isFinite(value)
-      ? Math.max(10, Math.min(600, Math.round(value)))
+      ? Math.max(0, Math.min(600, Math.round(value)))
       : DEFAULT_COMPANION_INTERVAL_SECONDS;
     return seconds * 1000;
   }
@@ -2758,6 +2743,16 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.autoRemarkPending = true;
     this.autoRemarkSpoke = false;
     this.autoRemarkPushedAt = now;
+  }
+
+  /**
+   * 非听声的定时自动搭话（陪看事件 / 游戏兜底看屏 / 自动弹幕）还要等多久才能开口。
+   * 听声开着且在采集时，共用间隔到点后先留 AUDIO_PRIORITY_GRACE_MS 给听声转写、开口；
+   * 听声真的开口会重新开始共用间隔，这些定时兜底再等下一轮。听声没开口（静音/纯音乐）才轮到它们。
+   */
+  private nonAudioHoldRemainingMs(now = Date.now()): number {
+    const grace = this.settings.audioListening && this.audioCapture ? AUDIO_PRIORITY_GRACE_MS : 0;
+    return this.companionIntervalMs() + grace - (now - this.lastCompanionAt);
   }
 
   private companionCooldownActive(): boolean {
@@ -2822,6 +2817,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         else this.audioSilenceBytes = 0;
         const maxMs = audioWindowMs();
         const maxBytes = Math.round(AUDIO_BYTES_PER_MS * maxMs);
+        // 连续声音（音乐/游戏音）没有 500ms 静音时，按块裁剪后缓冲会停在略小于 maxMs 的位置，
+        // 光看裁剪后的 bufferMs 永远到不了 maxMs；用裁剪前是否已到上限来判断该收句转写了。
+        const hitMax = this.audioBytes >= maxBytes;
         while (this.audioBytes > maxBytes && this.audioChunks.length > 1) {
           const dropped = this.audioChunks.shift()!;
           this.audioBytes -= dropped.length;
@@ -2830,7 +2828,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         const bufferMs = this.audioBytes / AUDIO_BYTES_PER_MS;
         const silenceMs = this.audioSilenceBytes / AUDIO_BYTES_PER_MS;
         const minMs = Math.min(AUDIO_MIN_CAPTURE_MS, maxMs);
-        if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || bufferMs >= maxMs)) {
+        if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || hitMax || bufferMs >= maxMs)) {
           void this.flushAudioChunks();
         }
       });
@@ -2959,11 +2957,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         // 只有一个孤立的短英文词通常是糊声误识（如 teda / Everyone / You）；完整的英文句子才按英文处理。
         if (words.length <= 1 && alpha.length <= 8) return;
       }
-      if (this.recentAudioTexts.includes(transcript)) return;
+        if (this.recentAudioTexts.includes(transcript)) return;
         if (this.isConversationBusy()) return;
         this.recentAudioTexts.push(transcript);
         if (this.recentAudioTexts.length > 8) this.recentAudioTexts.shift();
         if (!this.host || !this.settings.audioListening) return;
+        await this.refreshMediaContextForHeard();
         await this.host.pushEvent(
           {
             type: 'concierge.heard',
@@ -3058,6 +3057,31 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       );
     }
     return lines;
+  }
+
+  /**
+   * 听声抢到这一轮时，顺手用媒体会话刷新「正在播放的是谁」——只读标题/类型，不做识曲/歌词查询，
+   * 免得拖慢听声；换歌/换视频时清掉上次识曲与歌词参考，避免把旧歌的歌词硬套到新歌上。
+   */
+  private async refreshMediaContextForHeard(): Promise<void> {
+    try {
+      const now = await this.readCurrentMediaForCompanion();
+      if (!now || !now.title || now.status !== 'Playing') return;
+      const key = `${now.title}\u0000${now.artist}\u0000${now.album}\u0000${now.appId}`;
+      if (key !== this.recentMediaKey) {
+        if (this.recentMediaTitle) this.previousMediaTitle = this.recentMediaTitle;
+        this.mediaSwitchedAt = Date.now();
+        this.recentMediaCommentCount = 0;
+        this.recentMediaVerifiedSong = '';
+        this.recentMediaLyricHint = '';
+        this.recentMediaKey = key;
+      }
+      this.recentMediaTitle = `${now.title}${now.artist ? ` — ${now.artist}` : ''}`;
+      this.recentMediaKind = this.nowPlayingKind(now);
+      this.recentMediaAt = Date.now();
+    } catch {
+      // 读不到媒体会话不影响听声本身。
+    }
   }
 
   private captureSpokenMemoryFromTap(event: unknown): void {
