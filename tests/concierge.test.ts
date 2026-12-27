@@ -13,7 +13,7 @@ import { currentLyricAt, parseTimedLyrics, searchMusic, formatSong } from '../sr
 import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src/video.ts';
 import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript } from '../src/audio.ts';
-import { compareScreenSamples, isGameForeground } from '../src/game.ts';
+import { compareScreenSamples, isBlankScreenSample, isGameForeground } from '../src/game.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
 import {
@@ -1316,6 +1316,223 @@ describe('Concierge World', () => {
     const rhythm = host.events.filter((e: any) => e.type === 'concierge.rhythm');
     expect(rhythm).toHaveLength(1);
     expect(rhythm[0].text).toContain('【作息】');
+  });
+
+  it('切视频：白屏/纯色帧会被识别为空白画面，正常画面不会', () => {
+    const blank = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 250) };
+    const dark = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 3) };
+    const normal = { width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] };
+    expect(isBlankScreenSample(blank)).toBe(true);
+    expect(isBlankScreenSample(dark)).toBe(true);
+    expect(isBlankScreenSample(normal)).toBe(false);
+    expect(isBlankScreenSample(null)).toBe(false);
+  });
+
+  it('切视频：媒体内容换了就立刻作废旧的识曲/歌词/旧画面/旧弹幕，即使这次没递媒体事件', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    let current = {
+      title: '抖音-记录美好生活',
+      artist: '',
+      album: '',
+      status: 'Playing',
+      positionSeconds: 9,
+      durationSeconds: 15,
+      appId: 'electron.app.douyin',
+    };
+    const internals = world as unknown as {
+      readCurrentMediaForCompanion: () => Promise<typeof current>;
+      captureScreenFrame: () => Promise<unknown>;
+      ocrScreenFrame: () => Promise<string>;
+      recognizeSongFromAudio: () => Promise<null>;
+      pollMediaCompanion: () => Promise<void>;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      lastMediaScreenshotAt: number;
+      clearMediaTimer: () => void;
+      recentMediaTitle: string;
+      recentMediaKey: string;
+      recentMediaVerifiedSong: string;
+      recentMediaLyricHint: string;
+      recentMediaCommentCount: number;
+      recentVisionFrame: unknown;
+      pendingDanmaku: unknown[];
+      mediaSwitchedAt: number;
+      previousMediaTitle: string;
+      desktop: unknown;
+    };
+    internals.readCurrentMediaForCompanion = async () => current;
+    internals.captureScreenFrame = async () => ({
+      bytes: Buffer.from('fake-jpeg'),
+      width: 960,
+      height: 540,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      originX: 0,
+      originY: 0,
+    });
+    internals.ocrScreenFrame = async () => '';
+    internals.recognizeSongFromAudio = async () => null;
+    internals.desktop = {
+      captureSample: async () => ({ width: 4, height: 4, gray: Array.from({ length: 16 }, () => 128) }),
+      readForegroundState: async () => null,
+      close: () => {},
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true });
+    internals.clearMediaTimer();
+    // 第一条事件：建立「旧视频」的上下文
+    await internals.pollMediaCompanion();
+    internals.clearMediaTimer();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(1);
+    internals.recentMediaVerifiedSong = '旧歌 — 旧歌手';
+    internals.recentMediaLyricHint = '旧歌词';
+    internals.recentMediaCommentCount = 5;
+    internals.recentVisionFrame = { bytes: Buffer.from('old'), at: Date.now(), seq: 1 };
+    internals.pendingDanmaku = [{ text: '旧弹幕' }];
+    internals.previousMediaTitle = '';
+    internals.mediaSwitchedAt = 0;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
+    // 同一个抖音标题，进度跳回开头（切到下一个视频），而且距上次截图不到 1 分钟 → 这次不递媒体事件
+    internals.lastMediaScreenshotAt = Date.now();
+    current = { ...current, positionSeconds: 0.3 };
+    await internals.pollMediaCompanion();
+    internals.clearMediaTimer();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(1);
+    // 旧上下文已经作废
+    expect(internals.recentMediaVerifiedSong).toBe('');
+    expect(internals.recentMediaLyricHint).toBe('');
+    expect(internals.recentMediaCommentCount).toBe(0);
+    expect(internals.recentVisionFrame).toBeNull();
+    expect(internals.pendingDanmaku).toEqual([]);
+    // 新内容递出时，提示词明确要求只聊现在这段、别聊上一个视频
+    internals.lastMediaScreenshotAt = Date.now() - 61_000;
+    await internals.pollMediaCompanion();
+    internals.clearMediaTimer();
+    const events = host.events.filter((entry) => entry.type === 'concierge.media');
+    expect(events).toHaveLength(2);
+    expect(events[1].text).toContain('这是新换的内容');
+    expect(events[1].text).toContain('不要提上一个视频');
+    await world.stop();
+  });
+
+  it('听声附图：缓存画面不到 8 秒但屏幕已经变了，也会重新抓一张；白屏不附', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: { captureSample: () => Promise<{ width: number; height: number; gray: number[] }>; close?: () => void };
+      recentVisionFrame: { bytes: Buffer; at: number; seq: number } | null;
+      lastHeardVisionSampleAt: number;
+      lastHeardVisionSample: unknown;
+      captureScreenFrame: () => Promise<unknown>;
+      ensureVisionFrameForHeard: () => Promise<void>;
+    };
+    let captured = 0;
+    internals.captureScreenFrame = async () => {
+      captured += 1;
+      return { bytes: Buffer.from('new-frame'), width: 960, height: 540 };
+    };
+    await world.start(host);
+    internals.recentVisionFrame = { bytes: Buffer.from('old-frame'), at: Date.now(), seq: 1 };
+    internals.lastHeardVisionSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    // 屏幕变了（旧采样全黑 → 现在正常画面）
+    internals.desktop = {
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      close: () => {},
+    };
+    internals.lastHeardVisionSampleAt = 0;
+    await internals.ensureVisionFrameForHeard();
+    expect(captured).toBe(1);
+    // 白屏：不抓新图，并把旧画面作废
+    internals.recentVisionFrame = { bytes: Buffer.from('old-frame'), at: Date.now(), seq: 2 };
+    internals.desktop = {
+      captureSample: async () => ({ width: 4, height: 4, gray: Array.from({ length: 16 }, () => 250) }),
+      close: () => {},
+    };
+    internals.lastHeardVisionSampleAt = 0;
+    await internals.ensureVisionFrameForHeard();
+    expect(captured).toBe(1);
+    expect(internals.recentVisionFrame).toBeNull();
+    await world.stop();
+  });
+
+  it('听声上下文：媒体会话没在播放但有新画面时，明确要求别聊上一个视频、别延续上一条', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      mediaSessionPlaying: boolean;
+      mediaSessionLostAt: number;
+      recentForegroundGame: unknown;
+      heardMediaContextLines: (hasFreshVision?: boolean) => string[];
+    };
+    internals.mediaSessionPlaying = false;
+    internals.mediaSessionLostAt = Date.now() - 5_000;
+    internals.recentForegroundGame = null;
+    const text = internals.heardMediaContextLines(true).join('\n');
+    expect(text).toContain('不要提上一个视频');
+    expect(text).toContain('不要延续上一条回复');
+  });
+
+  it('抖音兜底陪看：白屏帧不递出、旧画面作废；递出时要求只聊当前视频', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: {
+        captureSample: () => Promise<{ width: number; height: number; gray: number[] }>;
+        readForegroundState: () => Promise<{ active: boolean; process: string; title: string }>;
+        captureScreen: () => Promise<unknown>;
+        close: () => void;
+      };
+      recentVisionFrame: unknown;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      pollMediaVisionFallback: () => Promise<void>;
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true });
+    internals.recentVisionFrame = { bytes: Buffer.from('old'), at: Date.now(), seq: 1 };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 61_000;
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
+    const screenFrame = {
+      bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9, 4, 5, 6]),
+      width: 960,
+      height: 540,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      originX: 0,
+      originY: 0,
+    };
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: Array.from({ length: 16 }, () => 250) }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    await internals.pollMediaVisionFallback();
+    expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(0);
+    expect(internals.recentVisionFrame).toBeNull();
+    // 画面正常（新视频）→ 递出，并要求只聊当前视频
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 61_000;
+    await internals.pollMediaVisionFallback();
+    const events = host.events.filter((entry) => entry.type === 'concierge.media');
+    expect(events).toHaveLength(1);
+    expect(events[0].text).toContain('如果画面里已经换成了另一个视频');
+    expect(events[0].text).toContain('不要提上一个视频');
+    await world.stop();
   });
 
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {

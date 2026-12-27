@@ -125,3 +125,23 @@ export function isGameForeground(state: ForegroundState): boolean {
   if (state.state === 3) return true;
   return state.fullscreen && Boolean(process || state.title);
 }
+
+/**
+ * 画面是不是几乎纯色（白屏 / 黑屏 / 加载占位 / 淡入淡出）：
+ * 灰度方差太小就认为没有可看的画面，别拿它当"当前画面"递给 Coo。
+ */
+export function isBlankScreenSample(sample: ScreenSample | null | undefined): boolean {
+  const gray = sample?.gray;
+  if (!gray || gray.length === 0) return false;
+  let sum = 0;
+  let sumSq = 0;
+  for (const value of gray) {
+    sum += value;
+    sumSq += value * value;
+  }
+  const mean = sum / gray.length;
+  const variance = sumSq / gray.length - mean * mean;
+  const std = Math.sqrt(Math.max(0, variance));
+  // 几乎纯色，而且是很亮（白屏/加载占位）或很暗（黑屏/转场）：才算空白画面。
+  return std < 6 && (mean > 225 || mean < 20);
+}

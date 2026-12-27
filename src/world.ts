@@ -94,6 +94,7 @@ import { cleanSpeechText, interruptSpeech, speakText } from './tts.ts';
 import { reviewDocument, reviewMedia } from './review.ts';
 import {
   compareScreenSamples,
+  isBlankScreenSample,
   isGameForeground,
   type ForegroundState,
   type ScreenSample,
@@ -2546,10 +2547,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       if (mediaSwitched) {
         // Same generic title (e.g. a Douyin feed video) but a new clip/song started within it:
         // treat it as new media and don't reuse the previous recognition result.
-        this.lastRecognizeKey = '';
-        this.lastRecognizedSong = null;
-        this.lastRecognizeAt = 0;
         this.lastMediaKey = '';
+      }
+      // 换了内容（换歌/换视频/同标题的下一个片段）：旧的识曲、歌词、重复计数、旧画面缓存、待发弹幕都立刻作废，
+      // 不能等到下一次成功递出媒体事件才更新——否则中途的听声事件还会带着旧视频/旧歌的上下文去接话。
+      if (mediaSwitched || key !== this.recentMediaKey) {
+        this.resetMediaContentContext(Date.now(), key, `${now.title}${now.artist ? ` — ${now.artist}` : ''}`, roughKind);
       }
       // 实时画面分析：视频/直播即使没换内容，画面明显变化（换场景、转场、弹幕大爆发等）也抓一张递给 Coo；
       // 纯音乐不做画面采样（听歌为主，最多每分钟兜底看一眼播放器）。
@@ -2576,6 +2579,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           visualChanged = compareScreenSamples(this.lastMediaVisionSample, visualSample).changed;
         }
       }
+      // 换视频的转场/加载白屏：别把它当当前画面递出去，等真正的画面出现再算变化。
+      if (visualChanged && isBlankScreenSample(visualSample)) return;
       if (!isNew && !visualChanged) return;
       if (this.isConversationBusy()) return;
       if (this.companionCooldownActive('media')) return;
@@ -2710,6 +2715,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       '【陪听陪看】用户正在播放音乐或视频。',
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
+        isNew
+          ? '这是新换的内容（不是同一段视频里的画面变化）：只聊现在这段，不要提上一个视频/上一首歌的人物、画面或情节，也不要延续上一条回复。'
+          : '',
         visualTrigger && !isNew
           ? '这是同一段视频/直播里刚出现明显变化的画面（实时画面分析抓拍，不是换了内容）：根据当前画面和听到的声音自然反应，别当新视频重头介绍，也别重复刚才说过的。'
           : '',
@@ -2795,6 +2803,29 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
   }
 
+  /** 换了内容（换歌/换视频/同标题的下一个片段）：旧识曲、旧歌词、重复计数和缓存的旧画面都作废。 */
+  private resetMediaContentContext(now: number, key: string, label: string, kind: 'live' | 'video' | 'song' | ''): void {
+    this.lastRecognizeKey = '';
+    this.lastRecognizedSong = null;
+    this.lastRecognizeAt = 0;
+    this.recentAudioTexts = [];
+    this.recentMediaCommentCount = 0;
+    this.recentMediaVerifiedSong = '';
+    this.recentMediaLyricHint = '';
+    if (this.recentMediaTitle && this.recentMediaTitle !== label) {
+      this.previousMediaTitle = this.recentMediaTitle;
+      this.mediaSwitchedAt = now;
+    }
+    this.recentMediaKey = key;
+    this.recentMediaTitle = label;
+    this.recentMediaKind = kind;
+    this.recentMediaAt = now;
+    // 旧画面可能还是上一个视频的：作废缓存的实时画面，下一次听声/弹幕需要时再抓新的。
+    this.recentVisionFrame = null;
+    // 还没递出去的旧弹幕候选也别再递了，免得新视频开口还在接旧弹幕。
+    this.pendingDanmaku = [];
+  }
+
   /**
    * 媒体会话没报告播放（抖音等 App 常见）时，仍对前台的视频/直播窗口做实时画面分析：
    * 低分辨率采样画面，明显变化就抓图递给 Coo（两次至少隔约 10 秒）；画面不动约每分钟兜底看一眼。
@@ -2840,6 +2871,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       return;
     }
     const change = compareScreenSamples(this.lastMediaFallbackSample, sample);
+    if (isBlankScreenSample(sample)) {
+      // 白屏/黑屏/加载占位（换视频的转场）：不当作当前画面递出去，也把旧画面作废，免得被当成"当前屏幕"。
+      this.recentVisionFrame = null;
+      return;
+    }
     const fallbackDue = now - this.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
     if (!change.changed && !fallbackDue) return;
     if (now - this.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
@@ -2858,6 +2894,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const lines = [
         `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的当前屏幕画面。`,
         '先看画面判断现在放的是什么：是视频、直播、游戏、音乐播放器/歌曲封面，还是别的桌面内容；再想一下（需要就查一查）。同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐在旁边一起看的朋友：说说你注意到的画面、感受或小吐槽；别做逐帧解说、别播报进度、别编画面里没有的东西，也别猜歌名或把画面里的内容硬说成正在播放的歌曲。',
+        '如果画面里已经换成了另一个视频，只聊现在这个；不要提上一个视频的人物、画面或情节，也不要延续上一条回复。',
         this.replyLanguageRule('media'),
         '不要提这条提醒，也不要说“检测到你在看”。',
       ];
@@ -3982,13 +4019,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   /**
    * 听声前保证有一张实时画面：已有刚抓的共享画面就直接用；
-   * 超过约 8 秒没更新时采一次低分辨率画面，画面变了（或还没有画面）就补抓一张。
+   * 每次先采一次低分辨率画面确认画面没变（抖音/B站切视频时，缓存不到 8 秒也可能已经是旧视频），
+   * 画面变了（或还没有画面）就补抓一张；白屏/黑屏/加载占位不当作当前画面。
    */
   private async ensureVisionFrameForHeard(): Promise<void> {
     if (!this.host || !this.settings.companionScreen || !this.host.modelFacts.accepts('image/jpeg')) return;
     const now = Date.now();
     const cached = this.recentVisionFrame;
-    if (cached && now - cached.at < 8_000) return;
     if (now - this.lastHeardVisionSampleAt < VISION_SAMPLE_INTERVAL_MS) return;
     this.lastHeardVisionSampleAt = now;
     let sample: ScreenSample;
@@ -3999,7 +4036,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     const change = compareScreenSamples(this.lastHeardVisionSample, sample);
     this.lastHeardVisionSample = sample;
-    if (change.changed || !cached) {
+    if (isBlankScreenSample(sample)) {
+      // 换视频/加载中的白屏、黑屏：别把旧画面当当前画面附上，也别把白屏当内容。
+      this.recentVisionFrame = null;
+      return;
+    }
+    if (change.changed || !cached || now - cached.at >= 8_000) {
       try {
         await this.captureScreenFrame(960);
       } catch {
@@ -4032,7 +4074,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (sessionLost) {
       if (hasFreshVision) {
         lines.push(
-          '系统媒体会话没有在播放或没报告内容，但下面附了刚抓的当前屏幕画面（实时画面分析）：先看画面判断用户现在是在看视频、直播、玩游戏、听音乐还是别的（比如桌面），再结合听到的声音自然回应；画面是视频/游戏就聊聊画面里看到的，画面是音乐播放器/歌曲封面就按听歌聊。别猜具体歌名，别把画面里的内容硬说成正在播放的歌曲/视频，也别做逐帧解说。',
+          '系统媒体会话没有在播放或没报告内容，但下面附了刚抓的当前屏幕画面（实时画面分析）：先看画面判断用户现在是在看视频、直播、玩游戏、听音乐还是别的（比如桌面），再结合听到的声音自然回应；画面是视频/游戏就聊聊画面里看到的，画面是音乐播放器/歌曲封面就按听歌聊。别猜具体歌名，别把画面里的内容硬说成正在播放的歌曲/视频，也别做逐帧解说。画面如果已经换成了另一个视频，只聊现在画面里和听到的，不要提上一个视频的人物、画面或情节，也不要延续上一条回复。',
         );
       } else {
         lines.push(
@@ -4099,6 +4141,12 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     }
     try {
       if (!now || !now.title || now.status !== 'Playing') {
+        // 媒体会话没在播放/没报告：之前识曲到的歌和歌词可能已经是上一个视频/上一首歌的，别继续当"当前歌曲"。
+        this.recentMediaVerifiedSong = '';
+        this.recentMediaLyricHint = '';
+        this.lastRecognizedSong = null;
+        this.lastRecognizeKey = '';
+        this.lastRecognizeAt = 0;
         // 媒体会话没在播放/没报告时，听声前顺手看一眼前台：全屏游戏要明确告诉 Coo 这是游戏声音。
         const gameFresh = Boolean(
           this.recentForegroundGame &&
@@ -4119,12 +4167,21 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
       const key = `${now.title}\u0000${now.artist}\u0000${now.album}\u0000${now.appId}`;
       if (key !== this.recentMediaKey) {
-        if (this.recentMediaTitle) this.previousMediaTitle = this.recentMediaTitle;
-        this.mediaSwitchedAt = Date.now();
+        const label = `${now.title}${now.artist ? ` — ${now.artist}` : ''}`;
+        if (this.recentMediaTitle && this.recentMediaTitle !== label) {
+          this.previousMediaTitle = this.recentMediaTitle;
+          this.mediaSwitchedAt = Date.now();
+        }
+        this.recentAudioTexts = [];
         this.recentMediaCommentCount = 0;
         this.recentMediaVerifiedSong = '';
         this.recentMediaLyricHint = '';
+        this.lastRecognizeKey = '';
+        this.lastRecognizedSong = null;
+        this.lastRecognizeAt = 0;
         this.recentMediaKey = key;
+        // 缓存的画面可能还是上一个视频的：作废，下一次听声需要时再抓新的。
+        this.recentVisionFrame = null;
       }
       this.recentMediaTitle = `${now.title}${now.artist ? ` — ${now.artist}` : ''}`;
       this.recentMediaKind = this.nowPlayingKind(now);
