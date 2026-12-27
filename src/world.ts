@@ -1664,6 +1664,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const isBiliApp =
       /哔哩哔哩|bilibili/.test(proc) && !/直播间|直播姬|直播伴侣|桌面端直播/.test(title);
     const browserVideo = isBrowser && /抖音|douyin|tiktok|bilibili|哔哩哔哩|直播|视频/i.test(title);
+    // 浏览器里的 B站视频页（标题含 哔哩哔哩/bilibili 且没有「直播」）：按视频飘屏弹幕处理，哪怕媒体会话误报 live。
+    const isBiliBrowserVideo = isBrowser && /哔哩哔哩|bilibili/i.test(title) && !/直播/.test(title);
     if (!isDouyin && !browserVideo && !isBiliApp) {
       if (this.danmakuPausedAt === 0) this.danmakuPausedAt = Date.now();
       return;
@@ -1671,7 +1673,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     // 绑定了直播窗口时：前台是视频内容（B站主窗口看视频 / 抖音录播 / 浏览器视频）仍允许前台飘屏弹幕；
     // 前台是直播窗口（正在看直播）时交给绑定窗口的评论区，避免同一段直播读两遍。
     const isVideoForeground =
-      isBiliApp || (isDouyin && this.recentMediaKind === 'video') || (browserVideo && this.recentMediaKind !== 'live' && !isDouyin);
+      isBiliApp ||
+      isBiliBrowserVideo ||
+      (isDouyin && this.recentMediaKind === 'video') ||
+      (browserVideo && this.recentMediaKind !== 'live' && !isDouyin);
     if (this.liveWindowActive() && !isVideoForeground) return;
     if (this.danmakuPausedAt > 0) {
       if (Date.now() - this.danmakuPausedAt > 30_000) this.resetDanmakuWatcherState();
@@ -1697,7 +1702,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const keyOf = (text: string) => text.replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').toLowerCase();
       const authorNames = [...this.recentDanmakuAuthors.keys()];
       const candidates = ocr.lines
-        .filter((line) => likelyDanmakuLine(line, { live: !isBiliApp && this.recentMediaKind === 'live' }))
+        .filter((line) =>
+          likelyDanmakuLine(line, { live: !isBiliApp && !isBiliBrowserVideo && this.recentMediaKind === 'live' }),
+        )
         .filter((line) => !authorNames.some((name) => line.text.includes(name)))
         .filter((line) => !this.isSelfSpeechFragment(keyOf(line.text)));
       if (!this.danmakuPrimed) {
@@ -1891,14 +1898,25 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     return '';
   }
 
+  /** 前台是视频内容（B站主窗口看视频 / 浏览器视频 / 抖音录播）时，直播间窗口评论让位给前台视频飘屏弹幕。 */
+  private foregroundIsVideoContent(fg: ForegroundState): boolean {
+    const proc = fg.process.trim().toLowerCase();
+    const title = fg.title || '';
+    if (this.foregroundLiveKey(fg.process, title)) return false;
+    if (/哔哩哔哩|bilibili/.test(proc)) return true;
+    const isBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].some(
+      (name) => proc === name || proc.startsWith(`${name}.`) || proc.startsWith(name),
+    );
+    if (isBrowser && /哔哩哔哩|bilibili|抖音|douyin|视频|video/i.test(title)) return true;
+    if (/douyin/.test(proc) && this.recentMediaKind === 'video') return true;
+    return false;
+  }
+
   /** 傻瓜式跟随：用户切到另一个直播窗口（比如从抖音切到B站直播间）时自动换绑到那个窗口；不是直播窗口就不动。 */
-  private async followForegroundLiveWindow(current: LiveWindowBinding | null): Promise<LiveWindowBinding | null> {
-    let fg: ForegroundState | null = null;
-    try {
-      fg = await readForegroundState();
-    } catch {
-      return null;
-    }
+  private async followForegroundLiveWindow(
+    fg: ForegroundState | null,
+    current: LiveWindowBinding | null,
+  ): Promise<LiveWindowBinding | null> {
     if (!fg || !fg.active) return null;
     const title = fg.title || '';
     if (!this.foregroundLiveKey(fg.process, title)) return null;
@@ -2006,10 +2024,22 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.liveWindowPolling = true;
     try {
       let binding = this.settings.liveWindow;
+      let fg: ForegroundState | null = null;
       if (this.settings.liveAuto) {
+        try {
+          fg = await readForegroundState();
+        } catch {
+          fg = null;
+        }
+        if (fg && fg.active && this.foregroundIsVideoContent(fg)) {
+          this.liveWindowStatus = 'paused';
+          return;
+        }
         // 傻瓜式跟随：切到另一个直播窗口（如从抖音切到B站直播间）时自动换绑。
-        const followed = await this.followForegroundLiveWindow(binding);
-        if (followed) binding = followed;
+        if (fg && fg.active) {
+          const followed = await this.followForegroundLiveWindow(fg, binding);
+          if (followed) binding = followed;
+        }
       }
       // 自动模式下当前绑定如果不是直播窗口（例如之前误绑的 B站主窗口），重新自动挑。
       if (this.settings.liveAuto && binding && !this.liveAutoForceBind && !pickLiveWindowCandidate([binding])) {
