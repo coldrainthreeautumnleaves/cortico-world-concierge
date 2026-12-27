@@ -147,6 +147,8 @@ export interface ConciergeSettings {
   companionIntervalSeconds: number;
   /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
   smartThinking: boolean;
+  /** 久别回来问候：离开电脑超过约 10 分钟，回来动鼠标/键盘时 Coo 主动打个招呼。默认开。 */
+  awayGreeting: boolean;
   /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
   replyLanguage: ReplyLanguage;
   /**
@@ -218,6 +220,7 @@ export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
   gameCompanion: false,
   companionIntervalSeconds: 0,
   smartThinking: true,
+  awayGreeting: true,
   replyLanguage: 'zh',
   liveWindow: null,
   liveEnabled: true,
@@ -545,6 +548,7 @@ export class ConciergeStore {
             ? Math.max(0, Math.min(600, Math.round(parsed.companionIntervalSeconds)))
             : 0,
         smartThinking: parsed.smartThinking !== false,
+        awayGreeting: parsed.awayGreeting !== false,
         replyLanguage:
           parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
         liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
@@ -595,6 +599,7 @@ export class ConciergeStore {
         ? { companionIntervalSeconds: Math.max(0, Math.min(600, Math.round(patch.companionIntervalSeconds))) }
         : {}),
       ...(typeof patch.smartThinking === 'boolean' ? { smartThinking: patch.smartThinking } : {}),
+      ...(typeof patch.awayGreeting === 'boolean' ? { awayGreeting: patch.awayGreeting } : {}),
       ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
         ? { replyLanguage: patch.replyLanguage }
         : {}),

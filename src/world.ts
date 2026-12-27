@@ -179,6 +179,10 @@ const VISION_SAMPLE_INTERVAL_MS = 800;
 const MEDIA_SCREENSHOT_INTERVAL_MS = 60_000;
 /** 游戏画面一直没有明显变化（或灰度采样失败）时，最多约每 1 分钟兜底看一眼。 */
 const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
+/** 久别回来问候：键鼠空闲超过 5 分钟算离开；离开超过 10 分钟才在回来时主动问候（短时间离开不打扰）。 */
+const AWAY_AFTER_MS = 5 * 60_000;
+const AWAY_GREET_AFTER_MS = 10 * 60_000;
+const AWAY_POLL_INTERVAL_MS = 15_000;
 /** 前台游戏状态在这段时间内算新鲜：听声时用它判断听到的是不是游戏声音。 */
 const GAME_CONTEXT_FRESH_MS = 10_000;
 /** 常见音乐播放器 / 视频平台的媒体会话应用标识（只是辅助线索，因机器和安装方式而异）。 */
@@ -678,6 +682,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 上次已判断过的用户消息游标，避免同一批重复判断。 */
   private smartThinkingLastUserCursor = 0;
   private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 久别回来问候：离开检测定时器、这次离开的开始时间（最后一次键鼠输入的時刻）、上次问候时间。 */
+  private awayTimer: ReturnType<typeof setTimeout> | null = null;
+  private awaySince = 0;
+  private lastAwayGreetingAt = 0;
   private gameActiveSeenAt = 0;
   /** 打开着面板页的推送连接；写入后向它们广播最新状态，避免必须切换页面才刷新。 */
   private readonly streamClients = new Set<WorldStreamSocket>();
@@ -876,6 +884,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.scheduleGameCompanion(500);
     // 智能切换思考：默认关闭思考（回复更快）；复杂提问时再临时打开。
     if (this.settings.smartThinking) void this.applyHostThinking(false);
+    this.scheduleAwayWatcher(5_000);
   }
 
   async stop(): Promise<void> {
@@ -889,6 +898,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.stopAudioListening();
     this.clearGameTimer();
     this.clearThinkingTimer();
+    this.clearAwayTimer();
     stopNowPlayingWatch();
     this.host = undefined;
     this.lastScreen = null;
@@ -3048,7 +3058,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    * 自动陪聊回复语言：按「系统」页的「自动陪聊回复语言」设置，给这次自动搭话事件生成语言要求。
    * zh=一律中文（默认）；en=一律英文；auto=跟随内容（听声的全英文片段用英文，其余用中文；陪看/游戏/弹幕按内容判断）。
    */
-  private replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku', englishOnly = false): string {
+  private replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku' | 'welcome', englishOnly = false): string {
     const language = this.settings.replyLanguage;
     if (language === 'en') {
       return '回复语言：请用简短、自然的英文（English）接话，保持 Coo 的语气，不要用中文。';
@@ -3202,6 +3212,84 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       // 宿主本地 API 不可用时静默忽略，不影响陪聊。
     } finally {
       this.smartThinkingBusy = false;
+    }
+  }
+
+  private clearAwayTimer(): void {
+    if (this.awayTimer) {
+      clearTimeout(this.awayTimer);
+      this.awayTimer = null;
+    }
+  }
+
+  private scheduleAwayWatcher(delayMs = AWAY_POLL_INTERVAL_MS): void {
+    this.clearAwayTimer();
+    if (!this.host || !this.settings.awayGreeting) return;
+    const timer = setTimeout(() => {
+      this.awayTimer = null;
+      void this.pollAwayGreeting();
+    }, Math.max(1_000, delayMs));
+    timer.unref?.();
+    this.awayTimer = timer;
+  }
+
+  /**
+   * 久别回来问候：定时读键鼠空闲时长（不记录按键内容）。
+   * 空闲超过 5 分钟记下离开时刻（最后一次键鼠输入）；之后用户回来动了鼠标/键盘、且这次离开超过 10 分钟，
+   * 就递给 Coo 一条「久别回来」事件让它主动打个招呼。短时间离开、正在聊天或陪聊进行中都不打扰。
+   */
+  private async pollAwayGreeting(): Promise<void> {
+    try {
+      if (!this.host || !this.settings.awayGreeting) return;
+      let idleSeconds: number;
+      try {
+        idleSeconds = await this.desktop.idleSeconds();
+      } catch {
+        return;
+      }
+      const idleMs = idleSeconds * 1000;
+      if (idleMs >= AWAY_AFTER_MS) {
+        // 离开中：离开开始时间 = 现在 - 空闲时长（即最后一次键鼠输入的时刻）。
+        if (this.awaySince === 0) this.awaySince = Date.now() - idleMs;
+        return;
+      }
+      if (this.awaySince === 0) return;
+      const awayMs = Date.now() - this.awaySince;
+      this.awaySince = 0;
+      if (awayMs < AWAY_GREET_AFTER_MS) return;
+      if (this.isConversationBusy() || this.preparingKinds.size > 0) return;
+      if (Date.now() - this.lastAwayGreetingAt < 60_000) return;
+      await this.pushAwayGreeting(Math.max(1, Math.round(awayMs / 60_000)));
+    } finally {
+      if (this.host && this.settings.awayGreeting) this.scheduleAwayWatcher(AWAY_POLL_INTERVAL_MS);
+    }
+  }
+
+  private async pushAwayGreeting(awayMinutes: number): Promise<void> {
+    if (!this.host) return;
+    const lines = [
+      `【久别回来】用户离开电脑约 ${awayMinutes} 分钟，刚刚回来（检测到鼠标/键盘活动）。像在旁边等着的朋友一样，自然地打个招呼或关心一句（一两句，简短口语、带点情绪）；不要问“你刚才去哪了”这种审问式的话，也别说“检测到你回来了/系统检测到”。`,
+      '同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。',
+      this.replyLanguageRule('welcome'),
+      '不要提这条提醒。',
+    ];
+    try {
+      await this.host.pushEvent(
+        {
+          type: 'concierge.welcome',
+          ts: new Date().toISOString(),
+          source: this.id,
+          origin: 'internal',
+          ephemeral: true,
+          senderKey: 'concierge.away-greeting',
+          text: lines.join('\n'),
+          meta: { awayMinutes },
+        },
+        { trigger: 'flush' },
+      );
+      this.lastAwayGreetingAt = Date.now();
+    } catch {
+      // Best-effort; the next return will try again.
     }
   }
 
@@ -4817,6 +4905,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
             typeof arg.companionIntervalSeconds === 'number' ? arg.companionIntervalSeconds : undefined,
           smartThinking:
             typeof arg.smartThinking === 'boolean' ? arg.smartThinking : undefined,
+          awayGreeting:
+            typeof arg.awayGreeting === 'boolean' ? arg.awayGreeting : undefined,
         replyLanguage:
           arg.replyLanguage === 'zh' || arg.replyLanguage === 'en' || arg.replyLanguage === 'auto'
             ? arg.replyLanguage
@@ -4841,6 +4931,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           // 刚打开智能切换：立刻把思考关到默认（复杂提问时再临时开）；关掉则不再碰供应商设置。
           this.smartThinkingApplied = null;
           if (this.settings.smartThinking) void this.applyHostThinking(false);
+        }
+        if (typeof arg.awayGreeting === 'boolean') {
+          if (this.settings.awayGreeting) this.scheduleAwayWatcher(1_000);
+          else {
+            this.clearAwayTimer();
+            this.awaySince = 0;
+          }
         }
         if (typeof arg.liveAuto === 'boolean') {
           // 打开傻瓜式：尽快自动找直播窗口；关掉后沿用当前绑定，可手动选窗口/框选。

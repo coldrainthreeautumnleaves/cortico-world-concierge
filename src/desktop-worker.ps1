@@ -17,7 +17,15 @@ public static class ConciergeNative {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  public static uint IdleMilliseconds() {
+    LASTINPUTINFO lii = new LASTINPUTINFO();
+    lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    if (!GetLastInputInfo(ref lii)) return 0;
+    return unchecked((uint)Environment.TickCount - lii.dwTime);
+  }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
   [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -164,6 +172,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           } catch { }
           Write-Reply @{ id = $id; ok = $true; active = $true; process = $procName; title = $titleBuilder.ToString(); fullscreen = $fullscreen; state = $notifyState; width = $width; height = $height }
         }
+      }
+      'idle' {
+        $ms = [ConciergeNative]::IdleMilliseconds()
+        Write-Reply @{ id = $id; ok = $true; idleSeconds = ([double]$ms / 1000.0) }
       }
       'move' {
         $ok = [ConciergeNative]::SetCursorPos([int]$req.x, [int]$req.y)

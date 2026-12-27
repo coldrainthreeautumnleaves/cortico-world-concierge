@@ -196,6 +196,13 @@ export class DesktopController {
     };
   }
 
+  /** 距上次鼠标/键盘输入过了多少秒（Windows GetLastInputInfo，只读空闲时长，不记录按键内容）。 */
+  async idleSeconds(): Promise<number> {
+    const reply = await this.request<{ idleSeconds?: unknown }>({ action: 'idle' }, 8_000);
+    const value = Number(reply.idleSeconds);
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+
   moveMouse(x: number, y: number): Promise<void> {
     return this.request<void>({ action: 'move', x, y }, 10_000);
   }

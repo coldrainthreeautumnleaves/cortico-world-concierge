@@ -68,6 +68,14 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
         },
         trigger: 'flush',
       },
+      {
+        type: 'concierge.welcome',
+        description: {
+          zh: '久别回来问候：用户离开电脑超过约 10 分钟后回来动了鼠标/键盘，递给 Coo 让它主动打个招呼。',
+          en: 'Welcome back: after the user has been away for more than about 10 minutes and returns (mouse/keyboard activity), Coo is asked to greet them.',
+        },
+        trigger: 'flush',
+      },
     ],
   },
 };

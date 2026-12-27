@@ -991,6 +991,52 @@ describe('Concierge World', () => {
     expect((await invoke(reloaded, 'load')).settings.smartThinking).toBe(true);
   });
 
+  it('久别回来问候：离开超过约 10 分钟、回来动键鼠时递一条 welcome 事件；短时间离开不打扰', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      host: FakeHost;
+      settings: { awayGreeting: boolean };
+      desktop: { idleSeconds(): Promise<number> };
+      awaySince: number;
+      pollAwayGreeting(): Promise<void>;
+      clearAwayTimer(): void;
+    };
+    expect(internals.settings.awayGreeting).toBe(true);
+    internals.host = host;
+    let idle = 60;
+    internals.desktop = { idleSeconds: async () => idle };
+    const welcomes = () => host.events.filter((e) => e.type === 'concierge.welcome');
+    try {
+      // 一直在用（空闲 60 秒）：不问候
+      await internals.pollAwayGreeting();
+      internals.clearAwayTimer();
+      expect(welcomes()).toHaveLength(0);
+      // 离开 11 分钟（空闲 660 秒）：记下离开
+      idle = 660;
+      await internals.pollAwayGreeting();
+      internals.clearAwayTimer();
+      expect(welcomes()).toHaveLength(0);
+      // 回来了（空闲 2 秒）：递一条问候
+      idle = 2;
+      await internals.pollAwayGreeting();
+      internals.clearAwayTimer();
+      expect(welcomes()).toHaveLength(1);
+      expect(welcomes()[0]?.text).toContain('久别回来');
+      expect(welcomes()[0]?.meta).toMatchObject({ awayMinutes: 11 });
+      // 只离开 6 分钟：回来不问候
+      idle = 360;
+      await internals.pollAwayGreeting();
+      internals.clearAwayTimer();
+      idle = 1;
+      await internals.pollAwayGreeting();
+      internals.clearAwayTimer();
+      expect(welcomes()).toHaveLength(1);
+    } finally {
+      internals.clearAwayTimer();
+    }
+  });
+
   it('听声优先：听声事件带当前媒体标题；换歌时清掉上次识曲与歌词参考', async () => {
     const world = makeWorld();
     const internals = world as unknown as {

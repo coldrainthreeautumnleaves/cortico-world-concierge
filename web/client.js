@@ -156,6 +156,8 @@ const ZH = {
   mediaAudioDesc: "听系统声音转文字陪聊；听声事件附最近画面，帮 Coo 分清游戏/视频/音乐。",
   smartThinkingLabel: "智能切换思考",
   smartThinkingDesc: "默认关闭思考（回复更快）；你提出需要分析、写代码或推理的问题时临时打开，回答完自动关回去。陪聊事件始终关闭思考。",
+  awayGreetingLabel: "久别回来问候",
+  awayGreetingDesc: "离开电脑超过约 10 分钟，回来动鼠标或键盘时，Coo 会主动打个招呼、关心一句。",
   mediaAdvancedTitle: "高级设置（听声转写 / 直播窗口评论）",
   asrTitle: '听声转写（语音识别）',
   asrDesc: "Qwen3-ASR-1.7B；留空用默认接口与模型，密钥只存本机。",
@@ -424,6 +426,8 @@ const EN = {
   mediaAudioDesc: "Transcribes system audio and chats with Coo; heard events carry the latest frame to tell games/videos/music apart.",
   smartThinkingLabel: "Smart thinking",
   smartThinkingDesc: "Thinking stays off by default for faster replies; it turns on temporarily for complex questions (analysis, code, reasoning) and switches back off after the answer. Companion events always use thinking off.",
+  awayGreetingLabel: "Welcome back greeting",
+  awayGreetingDesc: "After you have been away for about 10 minutes, Coo greets you when you come back and move the mouse or type.",
   mediaAdvancedTitle: "Advanced (speech recognition / live comments)",
   asrTitle: 'Hearing transcription (speech recognition)',
   asrDesc: "Qwen3-ASR-1.7B; leave blank for the default endpoint and model. The key stays on this computer.",
@@ -1842,6 +1846,7 @@ function mountMedia(ctx) {
     { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
     { key: 'audioListening', label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
     { key: 'smartThinking', label: S.smartThinkingLabel, desc: S.smartThinkingDesc },
+    { key: 'awayGreeting', label: S.awayGreetingLabel, desc: S.awayGreetingDesc },
   ];
   const boxes = {};
   for (const item of rows) {
