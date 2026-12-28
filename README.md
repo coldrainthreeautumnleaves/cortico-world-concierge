@@ -1,6 +1,6 @@
 # Concierge
 
-A growing toolbox for the Coopanion desktop pet. The first module is a shared **Memory** for the whole of Coopanion, with no per-session copies.
+A toolbox for the Coopanion desktop pet: a shared local **memory & knowledge base**, sound-first listen/watch companionship (system-audio hearing, song recognition, lyrics, live comments & Bilibili danmaku), screen OCR, game companionship, proactive companionship (moods, daily rhythm, speaking up after quiet time), and bubble TTS. Data stays on this computer.
 
 - **Memories**: the only source of truth, kept one entry at a time.
 - **Knowledge base**: a local `concierge-knowledge.md` derived automatically from all memories; it is never edited separately. Deleting a memory removes only its derived section.
