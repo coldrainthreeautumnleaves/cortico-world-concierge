@@ -690,9 +690,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 当前主循环阶段；非 idle 时自动陪聊让路，先把用户这一轮聊完。 */
   private runPhaseState: RunPhase['state'] = 'idle';
   /** 朗读队列：按气泡出现顺序念，最多排 4 条；积压超过 4 条才丢掉最旧的待播条目，正常气泡不再被覆盖。 */
-  private voicePending: Array<{ text: string; voiceName: string; volume: number; speed: number }> = [];
+  private voicePending: Array<{ text: string; voiceName: string; volume: number; speed: number; auto: boolean }> = [];
   private voiceRunning: Promise<void> | null = null;
   private voiceStartedAt = 0;
+  /** 当前正在读的是不是自动陪聊（音视频/游戏/听声/弹幕）的回复：自动陪聊不能打断正常互动的朗读。 */
+  private voiceCurrentAuto = false;
   /** 每个自动陪聊功能各自上次开口的时间：听声 / 陪看(含实时画面) / 游戏 / 自动弹幕各管各的冷却，互不共用。 */
   private lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number> = { audio: 0, media: 0, game: 0, danmaku: 0 };
   /** 每个功能正在准备/推送中的标记（各自一把锁，互不阻塞）。 */
@@ -2486,8 +2488,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   /** 换视频时把旧回复的朗读清掉（队列 + 正在播的），别让旧内容的声音在新视频里继续冒出来。 */
   private dropStaleSpeechForSwitch(): void {
-    this.voicePending = [];
-    interruptSpeech();
+    // 只丢自动陪聊的旧朗读；正常互动（用户聊天、戳一戳等）的朗读不动。
+    this.voicePending = this.voicePending.filter((item) => !item.auto);
+    if (this.voiceCurrentAuto) interruptSpeech();
   }
 
   /** 换歌/换视频时主动把标题、进度和当前歌词递给 Coo，让它像有情绪的朋友一样开口。 */
@@ -3172,7 +3175,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (typeof args.script !== 'string') return;
     const text = cleanSpeechText(args.script);
     if (!text) return;
-    this.enqueueVoice(text, this.settings.voiceName);
+    // 有自动陪聊事件在等这一轮回应 → 这是自动陪聊的回复（优先级低）；否则是正常互动。
+    const auto = this.pendingAutoRemarks.size > 0;
+    this.enqueueVoice(text, this.settings.voiceName, this.settings.voiceVolume, this.settings.voiceSpeed, auto);
   }
 
   private enqueueVoice(
@@ -3180,13 +3185,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     voiceName = this.settings.voiceName,
     volume = this.settings.voiceVolume,
     speed = this.settings.voiceSpeed,
+    auto = false,
   ): Promise<void> {
-    this.voicePending.push({ text, voiceName, volume, speed });
-    while (this.voicePending.length > 4) this.voicePending.shift();
+    this.voicePending.push({ text, voiceName, volume, speed, auto });
+    // 队列最多留 4 条；超了先丢最旧的自动陪聊条，正常互动的朗读尽量保住。
+    while (this.voicePending.length > 4) {
+      const idx = this.voicePending.findIndex((item) => item.auto);
+      this.voicePending.splice(idx >= 0 ? idx : 0, 1);
+    }
     if (this.voiceRunning) {
-      // A newer bubble preempts an ongoing line (but not one that literally just started, so
-      // multiple bubbles emitted back-to-back still get their first moments heard).
-      if (Date.now() - this.voiceStartedAt > 1_200) interruptSpeech();
+      // 正常互动的朗读可以打断自动陪聊；自动陪聊不能打断正常互动；同级的按 1.2 秒规则互相打断。
+      const canPreempt = auto ? !this.voiceCurrentAuto : true;
+      if (canPreempt && Date.now() - this.voiceStartedAt > 1_200) interruptSpeech();
     } else {
       this.voiceRunning = this.drainVoiceQueue();
     }
@@ -3199,6 +3209,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       while (this.voicePending.length > 0) {
         const item = this.voicePending.shift()!;
         this.voiceSpeaking = true;
+        this.voiceCurrentAuto = item.auto;
         this.voiceStartedAt = Date.now();
         // Don't let the microphone (system loopback) hear Coo's own TTS and loop forever.
         this.audioChunks = [];
@@ -3230,6 +3241,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
     } finally {
       this.voiceSpeaking = false;
+      this.voiceCurrentAuto = false;
       this.voiceRunning = null;
       if (this.voicePending.length > 0) this.voiceRunning = this.drainVoiceQueue();
     }

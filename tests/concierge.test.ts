@@ -1933,6 +1933,39 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('朗读优先级：自动陪聊不会打断正常互动，换视频只清自动陪聊的旧朗读', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      voicePending: Array<{ text: string; auto: boolean }>;
+      voiceRunning: Promise<void> | null;
+      voiceStartedAt: number;
+      voiceCurrentAuto: boolean;
+      enqueueVoice: (text: string, voiceName?: string, volume?: number, speed?: number, auto?: boolean) => Promise<void>;
+      dropStaleSpeechForSwitch: () => void;
+    };
+    // 正在读正常互动，自动陪聊的朗读只能排队
+    internals.voiceRunning = new Promise<void>(() => {});
+    internals.voiceStartedAt = Date.now() - 5_000;
+    internals.voiceCurrentAuto = false;
+    void internals.enqueueVoice('自动陪聊的话', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['自动陪聊的话']);
+    void internals.enqueueVoice('正常回复', undefined, undefined, undefined, false);
+    expect(internals.voicePending.some((item) => item.text === '正常回复')).toBe(true);
+    // 换视频只丢自动陪聊的旧朗读，正常互动的不动
+    internals.voicePending = [
+      { text: 'a', auto: true } as never,
+      { text: 'n', auto: false } as never,
+    ];
+    internals.voiceCurrentAuto = false;
+    internals.dropStaleSpeechForSwitch();
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['n']);
+    // 队列满 4 条且全是正常互动时，新来的自动陪聊条被丢掉，正常互动全部保留
+    internals.voicePending = [];
+    for (let i = 0; i < 4; i += 1) internals.voicePending.push({ text: `n${i}`, auto: false } as never);
+    void internals.enqueueVoice('auto', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['n0', 'n1', 'n2', 'n3']);
+  });
+
   it('气泡朗读：清理舞台说明，并由「朗读」开关控制', async () => {
     expect(cleanSpeechText('【微笑】你好呀！<look>今天也要开心。')).toBe('你好呀！ 今天也要开心。');
     const world = makeWorld();
@@ -2582,6 +2615,7 @@ describe('Concierge World', () => {
         }>;
       };
       readCurrentMediaForCompanion(): Promise<Record<string, unknown>>;
+      recognizeSongFromAudio(): Promise<null>;
       lastRecognizeKey: string;
       lastRecognizeAt: number;
       lastRecognizedSong: unknown;
@@ -2615,6 +2649,7 @@ describe('Concierge World', () => {
     internals.lastRecognizeAt = Date.now();
     internals.lastRecognizedSong = null;
     internals.readCurrentMediaForCompanion = async () => ({ ...nowPlaying });
+    internals.recognizeSongFromAudio = async () => null;
     internals.ocrScreenFrame = async () => '';
     let gray = Array(32 * 18).fill(40);
     let captures = 0;
