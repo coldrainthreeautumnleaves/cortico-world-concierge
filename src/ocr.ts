@@ -1,5 +1,5 @@
 /** 本地屏幕文字识别：用 Windows 自带 OCR（中文 zh-Hans-CN），图片只在本机处理。 */
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,142 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const OCR_SCRIPT = fileURLToPath(new URL('./ocr.ps1', import.meta.url));
+const OCR_WORKER_SCRIPT = fileURLToPath(new URL('./ocr-worker.ps1', import.meta.url));
+
+interface WorkerReply extends RawOcrResult {
+  id?: unknown;
+}
+
+/**
+ * 常驻 OCR 进程：Windows OCR 引擎只加载一次，之后每张图约 0.2–0.3 秒；
+ * 每次新起 PowerShell 要 1.1–1.4 秒。进程起不来或挂掉时 ocrImageBytes 会退回一次性脚本。
+ */
+class OcrWorker {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<
+    number,
+    { resolve: (value: WorkerReply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private buffer = '';
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private ensure(): ChildProcessWithoutNullStreams {
+    if (this.child && this.child.exitCode === null) return this.child;
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', OCR_WORKER_SCRIPT],
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    this.child = child;
+    this.buffer = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => this.onData(chunk));
+    child.stderr.on('data', () => {});
+    child.on('error', (error) => this.failAll(error));
+    child.on('exit', () => {
+      if (this.child === child) this.child = null;
+      this.failAll(new Error('OCR 常驻进程已退出'));
+    });
+    return child;
+  }
+
+  private onData(chunk: string): void {
+    this.buffer += chunk;
+    let index = this.buffer.indexOf('\n');
+    while (index >= 0) {
+      const line = this.buffer.slice(0, index).trim().replace(/^\uFEFF/, '');
+      this.buffer = this.buffer.slice(index + 1);
+      index = this.buffer.indexOf('\n');
+      if (!line) continue;
+      let reply: WorkerReply;
+      try {
+        reply = JSON.parse(line) as WorkerReply;
+      } catch {
+        continue;
+      }
+      const id = Number(reply.id);
+      const pending = this.pending.get(id);
+      if (!pending) continue;
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      pending.resolve(reply);
+    }
+  }
+
+  private failAll(error: Error): void {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  private request(path: string): Promise<WorkerReply> {
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = this.ensure();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    const id = this.nextId++;
+    return new Promise<WorkerReply>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('OCR 超时。'));
+        this.kill();
+      }, 25_000);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        child.stdin.write(`${JSON.stringify({ id, path })}\n`, 'utf8');
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  /** 串行排队：同一时间只让常驻进程处理一张图。 */
+  run(path: string): Promise<WorkerReply> {
+    const task = this.chain.then(() => this.request(path));
+    this.chain = task.catch(() => undefined);
+    return task;
+  }
+
+  private kill(): void {
+    const child = this.child;
+    this.child = null;
+    try {
+      child?.kill();
+    } catch {
+      // Already gone.
+    }
+    this.failAll(new Error('OCR 常驻进程已停止'));
+  }
+
+  reset(): void {
+    this.kill();
+  }
+}
+
+const ocrWorker = new OcrWorker();
+
+/** 每次新起一个 PowerShell 做 OCR（慢，作常驻进程不可用时的兜底）。 */
+async function ocrOnce(path: string): Promise<RawOcrResult> {
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT, path],
+    { timeout: 25_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
+  );
+  const rawLine = String(stdout ?? '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter(Boolean).pop();
+  if (!rawLine) throw new Error('OCR 没有返回结果。');
+  try {
+    return JSON.parse(rawLine) as RawOcrResult;
+  } catch {
+    throw new Error('OCR 返回的不是 JSON。');
+  }
+}
 
 export interface OcrLine {
   text: string;
@@ -175,18 +311,12 @@ export async function ocrImageBytes(bytes: Buffer, extension = 'jpg'): Promise<O
   const temp = join(tmpdir(), `concierge-ocr-${randomBytes(6).toString('hex')}.${extension}`);
   await writeFile(temp, bytes);
   try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT, temp],
-      { timeout: 25_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
-    );
-    const rawLine = String(stdout ?? '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter(Boolean).pop();
-    if (!rawLine) throw new Error('OCR 没有返回结果。');
     let parsed: RawOcrResult;
     try {
-      parsed = JSON.parse(rawLine) as RawOcrResult;
+      parsed = await ocrWorker.run(temp);
     } catch {
-      throw new Error('OCR 返回的不是 JSON。');
+      // 常驻进程起不来 / 挂了：退回每次新起 PowerShell（慢但能用）。
+      parsed = await ocrOnce(temp);
     }
     if (parsed.ok !== true) throw new Error(String(parsed.error ?? 'OCR 识别失败。'));
     const width = Number(parsed.imageWidth) || 0;
