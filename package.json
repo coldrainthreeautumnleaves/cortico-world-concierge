@@ -55,11 +55,13 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "describe": "tsx scripts/describe.ts"
+    "describe": "tsx scripts/describe.ts",
+    "build:client": "node scripts/build-client.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "cortico": "^0.2.22",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

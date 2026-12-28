@@ -46,9 +46,10 @@ npm install
 npm test
 npm run typecheck
 npm run describe
+npm run build:client
 ```
 
-Contract version: `cortico.api` 6. Entry point: `src/definition.ts`. Panel: `web/client.js`.
+Contract version: `cortico.api` 6. Entry point: `src/definition.ts`. Panel: `web/client.js`（预构建产物；源码在 `web/src/`，改完运行 `npm run build:client` 重新打包）。
 
 ## Data
 

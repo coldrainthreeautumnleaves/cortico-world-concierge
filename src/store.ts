@@ -2,8 +2,11 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { LIVE_WEIGHT_DEFAULTS, normalizeLiveWeights, type LiveWeights } from './live-comments.ts';
-import { EMOTION_AXES, initialEmotion, normalizeClock, type EmotionAxis, type EmotionState } from './proactive.ts';
+import { EMOTION_AXES, initialEmotion, type EmotionAxis, type EmotionState } from './proactive.ts';
+import { applySettingsPatch, parseSettings, type ConciergeSettings } from './settings.ts';
+
+export { CONCIERGE_DEFAULT_SETTINGS, normalizeLiveWindowBinding } from './settings.ts';
+export type { ConciergeSettings, LiveWindowBinding, ReplyLanguage } from './settings.ts';
 
 export interface MemoryEntry {
   id: string;
@@ -12,19 +15,9 @@ export interface MemoryEntry {
   updatedAt: string;
 }
 
-export interface KnowledgeDoc {
-  id: string;
-  title: string;
-  content: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export const MEMORY_MAX_CHARS = 2000;
 export const DOC_TITLE_MAX_CHARS = 120;
 export const DOC_CONTENT_MAX_CHARS = 200_000;
-export const KNOWLEDGE_FILE_MAX_CHARS = 500_000;
-export const KNOWLEDGE_DOC_ID = 'knowledge-file';
 export const KNOWLEDGE_DERIVED_MARKER = '<!-- generated-from-memories -->';
 
 function readList<T>(file: string): T[] {
@@ -82,187 +75,11 @@ export function splitForMemory(value: unknown): string[] {
   return chunks;
 }
 
-function cleanDocContent(value: unknown): string {
-  const content = String(value ?? '').replace(/\r\n/g, '\n').trim();
-  if (!content) throw new Error('资料正文不能为空。');
-  if (content.length > DOC_CONTENT_MAX_CHARS) throw new Error(`一份资料最多 ${DOC_CONTENT_MAX_CHARS} 个字符。`);
-  return content;
-}
-
-function cleanDocTitle(value: unknown, content: string): string {
-  let title = String(value ?? '').replace(/\s+/g, ' ').trim();
-  if (!title) {
-    title = content.split('\n').map((line) => line.trim()).find(Boolean) ?? '未命名';
-  }
-  title = Array.from(title).slice(0, DOC_TITLE_MAX_CHARS).join('');
-  return title || '未命名';
-}
-
 export interface AddResult<T> {
   item: T;
   duplicate: boolean;
   count: number;
 }
-
-/** 自动陪聊回复语言：zh=一律中文（默认）；en=一律英文；auto=英文内容用英文、其余中文。 */
-export type ReplyLanguage = 'zh' | 'en' | 'auto';
-
-export interface ConciergeSettings {
-  /** 每轮结束后，用最后一句用户消息预取相关记忆/资料，搭下一批投递。 */
-  autoRecall: boolean;
-  /** 开启后，把用户明确说「记住…」的话自动存进记忆。默认关。 */
-  autoMemory: boolean;
-  /** 可选：OpenAI 兼容的 embeddings 接口，用来做语义检索。 */
-  embeddingEnabled: boolean;
-  embeddingUrl: string;
-  embeddingModel: string;
-  /** 听声（系统环回）语音转写的接口；留空用 embedding 同源的 /audio/transcriptions 或默认硅基流动。 */
-  asrUrl: string;
-  /** 听声转写模型；留空默认 Qwen/Qwen3-ASR-1.7B（免费可用 FunAudioLLM/SenseVoiceSmall）。 */
-  asrModel: string;
-  /** 陪看能力开关：看屏幕 / 看图片视频 / 查本地文件 / 操控鼠标键盘。 */
-  companionScreen: boolean;
-  companionMedia: boolean;
-  companionFiles: boolean;
-  /** 最高风险的系统级操作：修改/移动/删除文件、卸载应用、清理临时文件。默认关，开启需红色确认。 */
-  systemAdmin: boolean;
-  /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
-  companionControl: boolean;
-  /** 允许 Coo 在会话里搜歌、解析音乐链接、取歌词、读取正在播放。 */
-  mediaEnabled: boolean;
-  /** 换歌时主动把当前歌曲和歌词交给 Coo，让它像朋友一样有情绪地陪听。 */
-  mediaCompanion: boolean;
-  /** 把 Coo 的气泡文字用本机中文语音实时读出来。 */
-  voiceEnabled: boolean;
-  /** 朗读用的音色；Edge 神经语音名，或 local 表示本机 SAPI。 */
-  voiceName: string;
-  /** 朗读音量 0–100。 */
-  voiceVolume: number;
-  /** 朗读语速倍率 0.5–2.0（1=原速）。 */
-  voiceSpeed: number;
-  /** 用 WASAPI 环回真正听系统声音，转成文字后交给 Coo 陪听。默认关。 */
-  audioListening: boolean;
-  /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
-  gameCompanion: boolean;
-  /** 自动搭话最短间隔（秒）：每个自动陪聊功能各自冷却；默认 0（不等待），可在面板改。 */
-  companionIntervalSeconds: number;
-  /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
-  smartThinking: boolean;
-  /** 久别回来问候：离开电脑超过约 10 分钟，回来动鼠标/键盘时 Coo 主动打个招呼。默认开。 */
-  awayGreeting: boolean;
-  /** 戳一戳回应：用户戳、摸、扔或拎起桌宠时，Coo 用一两句话抱怨/撒娇/回应（不只做动作不说话）。默认开。 */
-  touchReply: boolean;
-  /** 主动搭话（自主发言）：安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口。默认开。 */
-  proactiveEnabled: boolean;
-  /** 主动搭话的安静间隔（分钟，1–240）：安静够这么久才叫醒一次。默认 15。 */
-  proactiveIntervalMinutes: number;
-  /** 主动搭话的命中概率（%，0–100）：到点按这个概率叫醒，没命中就不打扰。默认 60。 */
-  proactiveProbability: number;
-  /** 主动搭话时顺手看一眼屏幕（附当前截图）。默认开。 */
-  proactiveScreen: boolean;
-  /** 主动搭话的自定义提示词（可用 {time} / {quiet} / {round} 占位符）；留空用内置提示。 */
-  proactivePrompt: string;
-  /** 勿扰时段起止（HH:MM）：这段时间不主动搭话。 */
-  proactiveQuietStart: string;
-  proactiveQuietEnd: string;
-  /** 作息：按睡觉时段睡觉、做梦、醒来；睡觉时不主动搭话。默认开。 */
-  rhythmEnabled: boolean;
-  rhythmSleepStart: string;
-  rhythmSleepEnd: string;
-  /** 情绪：自己的十二条情绪轴和精力，会随时间回落、随互动变化，并在提示词里告诉 Coo。默认开。 */
-  emotionEnabled: boolean;
-  /** 自动陪聊回复语言：听声 / 陪看 / 游戏 / 自动弹幕共用；默认 zh（中文）。 */
-  replyLanguage: ReplyLanguage;
-  /**
-   * 绑定的直播窗口（抖音/抖音直播伴侣/B站直播姬等）：抓这个窗口的评论区做 OCR，窗口被遮挡也能读。
-   * 没绑定时自动弹幕观察仍走前台抖音整屏截图。
-   */
-  liveWindow: LiveWindowBinding | null;
-  /** 绑定窗口的直播评论采集开关（关掉只暂停抓窗口，不影响整屏弹幕）。 */
-  liveEnabled: boolean;
-  /** 傻瓜式：自动找直播窗口（抖音 / 直播伴侣 / 直播姬）、自动绑定与默认评论区；窗口重开自动重绑。默认开。 */
-  liveAuto: boolean;
-  /** 是否把抓到的新评论交给 Coo 自己挑着回复（关掉只记记忆，不让 Coo 开口）。 */
-  liveReplyEnabled: boolean;
-  /** 自己的直播间昵称（逗号分隔）：识别到这些人的发言不投喂、不记记忆（避免接自己的话）。 */
-  liveSelfNames: string;
-  /** 按评论类型设置的回复权重：0–10，0 表示只看不投喂。 */
-  liveWeights: LiveWeights;
-}
-
-export interface LiveWindowBinding {
-  hwnd: string;
-  pid: number;
-  processName: string;
-  title: string;
-  startTime: string;
-  /** 评论区在窗口客户区里的相对位置（0–1）。 */
-  crop: { x: number; y: number; width: number; height: number };
-}
-
-export function normalizeLiveWindowBinding(input: unknown): LiveWindowBinding | null {
-  if (!input || typeof input !== 'object') return null;
-  const raw = input as Record<string, unknown>;
-  const hwnd = String(raw.hwnd ?? '').trim();
-  const pid = typeof raw.pid === 'number' && Number.isFinite(raw.pid) ? Math.round(raw.pid) : 0;
-  const processName = typeof raw.processName === 'string' ? raw.processName.trim() : '';
-  const startTime = typeof raw.startTime === 'string' ? raw.startTime.trim() : '';
-  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
-  if (!hwnd || pid <= 0 || !processName || !startTime) return null;
-  const cropRaw = (raw.crop && typeof raw.crop === 'object' ? raw.crop : {}) as Record<string, unknown>;
-  const num = (value: unknown, fallback: number) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  const x = Math.max(0, Math.min(0.95, num(cropRaw.x, 0.78)));
-  const y = Math.max(0, Math.min(0.95, num(cropRaw.y, 0.3)));
-  const width = Math.max(0.02, Math.min(1 - x, num(cropRaw.width, 0.17)));
-  const height = Math.max(0.02, Math.min(1 - y, num(cropRaw.height, 0.63)));
-  return { hwnd, pid, processName, title, startTime, crop: { x, y, width, height } };
-}
-
-export const CONCIERGE_DEFAULT_SETTINGS: ConciergeSettings = {
-  autoRecall: true,
-  autoMemory: false,
-  embeddingEnabled: false,
-  embeddingUrl: '',
-  embeddingModel: '',
-  asrUrl: '',
-  asrModel: '',
-  companionScreen: true,
-  companionMedia: true,
-  companionFiles: true,
-  systemAdmin: false,
-  companionControl: false,
-  mediaEnabled: true,
-  mediaCompanion: false,
-  voiceEnabled: true,
-  voiceName: 'zh-CN-XiaoxiaoNeural',
-  voiceVolume: 100,
-  voiceSpeed: 1.5,
-  audioListening: false,
-  gameCompanion: false,
-  companionIntervalSeconds: 0,
-  smartThinking: true,
-  awayGreeting: true,
-  touchReply: true,
-  proactiveEnabled: true,
-  proactiveIntervalMinutes: 15,
-  proactiveProbability: 60,
-  proactiveScreen: true,
-  proactivePrompt: '',
-  proactiveQuietStart: '23:00',
-  proactiveQuietEnd: '08:00',
-  rhythmEnabled: true,
-  rhythmSleepStart: '23:00',
-  rhythmSleepEnd: '07:00',
-  emotionEnabled: true,
-  replyLanguage: 'zh',
-  liveWindow: null,
-  liveEnabled: true,
-  liveAuto: true,
-  liveReplyEnabled: true,
-  liveSelfNames: '',
-  liveWeights: { ...LIVE_WEIGHT_DEFAULTS },
-};
 
 export interface VectorIndexData {
   url: string;
@@ -356,7 +173,7 @@ export class ConciergeStore {
   private migrateLegacyKnowledge(): void {
     if (existsSync(this.knowledgeFile) || !existsSync(this.legacyKnowledgeFile)) return;
     try {
-      const legacy = readList<KnowledgeDoc>(this.legacyKnowledgeFile);
+      const legacy = readList<{ title: string; content: string }>(this.legacyKnowledgeFile);
       if (legacy.length === 0) return;
       const content = legacy.map((doc) => `## ${doc.title}\n${doc.content}`).join('\n\n---\n\n');
       this.writeKnowledgeContent(`${content}\n`);
@@ -438,15 +255,6 @@ export class ConciergeStore {
     return { path: this.knowledgeFile, content, chars: Array.from(content).length, updatedAt };
   }
 
-  writeKnowledgeFile(rawContent: unknown): void {
-    const content = String(rawContent ?? '').replace(/\r\n/g, '\n');
-    if (content.includes('\u0000')) throw new Error('知识库文件不能包含二进制内容。');
-    if (content.length > KNOWLEDGE_FILE_MAX_CHARS) {
-      throw new Error(`知识库文件最多 ${KNOWLEDGE_FILE_MAX_CHARS} 个字符。`);
-    }
-    this.writeKnowledgeContent(content);
-  }
-
   /** 内部用的缓存数组（不要直接交给外部修改）。 */
   private loadMemories(): MemoryEntry[] {
     if (!this.memoriesCache) this.memoriesCache = readList<MemoryEntry>(this.memoryFile);
@@ -460,18 +268,6 @@ export class ConciergeStore {
 
   listMemories(): MemoryEntry[] {
     return this.loadMemories().map((entry) => ({ ...entry }));
-  }
-
-  listDocs(): KnowledgeDoc[] {
-    const content = this.readKnowledgeContent();
-    if (!content.trim()) return [];
-    let updatedAt = new Date().toISOString();
-    try {
-      updatedAt = statSync(this.knowledgeFile).mtime.toISOString();
-    } catch {
-      // keep the fallback timestamp
-    }
-    return [{ id: KNOWLEDGE_DOC_ID, title: '记忆知识库', content, createdAt: updatedAt, updatedAt }];
   }
 
   addMemory(value: unknown): AddResult<MemoryEntry> {
@@ -508,49 +304,6 @@ export class ConciergeStore {
 
   clearMemories(): void {
     this.writeMemories([]);
-  }
-
-  addDoc(rawTitle: unknown, rawContent: unknown): AddResult<KnowledgeDoc> {
-    const content = cleanDocContent(rawContent);
-    const existing = this.readKnowledgeContent();
-    if (existing.includes(content)) {
-      const item = this.listDocs()[0];
-      if (item) return { item, duplicate: true, count: 1 };
-    }
-    const title = cleanDocTitle(rawTitle, content);
-    const now = new Date().toISOString();
-    const hasTitle = String(rawTitle ?? '').trim() !== '';
-    const piece = `${hasTitle ? `## ${title}\n` : ''}${content}`.trimEnd();
-    const next = existing.trim() ? `${existing.trimEnd()}\n\n---\n\n${piece}\n` : `${piece}\n`;
-    this.writeKnowledgeContent(next);
-    const doc: KnowledgeDoc = { id: KNOWLEDGE_DOC_ID, title, content: next, createdAt: now, updatedAt: now };
-    return { item: doc, duplicate: false, count: 1 };
-  }
-
-  getDoc(id: string): KnowledgeDoc {
-    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
-    const doc = this.listDocs()[0];
-    if (!doc) throw new Error('知识库文件还是空的。');
-    return doc;
-  }
-
-  updateDoc(id: string, _rawTitle: unknown, rawContent: unknown): KnowledgeDoc {
-    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
-    const content = cleanDocContent(rawContent);
-    this.writeKnowledgeContent(`${content}\n`);
-    const doc = this.listDocs()[0];
-    if (!doc) throw new Error('知识库文件写入后读不出来。');
-    return doc;
-  }
-
-  removeDoc(id: string): void {
-    if (id !== KNOWLEDGE_DOC_ID) throw new Error('知识库现在是一个本地文件，没有单独的资料条目。');
-    if (this.listDocs().length === 0) throw new Error('知识库文件还是空的。');
-    this.writeKnowledgeContent('');
-  }
-
-  clearDocs(): void {
-    this.writeKnowledgeContent('');
   }
 
   readAutoMemoryState(): AutoMemoryState {
@@ -688,78 +441,16 @@ export class ConciergeStore {
   readSettings(): ConciergeSettings {
     if (this.settingsCache) return this.cloneSettings(this.settingsCache);
     try {
-      const parsed = JSON.parse(readFileSync(this.settingsFile, 'utf8')) as Partial<ConciergeSettings>;
-      const settings: ConciergeSettings = {
-        autoRecall: parsed.autoRecall !== false,
-        autoMemory: parsed.autoMemory === true,
-        embeddingEnabled: parsed.embeddingEnabled === true,
-        embeddingUrl: typeof parsed.embeddingUrl === 'string' ? parsed.embeddingUrl.trim() : '',
-        embeddingModel: typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
-        asrUrl: typeof parsed.asrUrl === 'string' ? parsed.asrUrl.trim() : '',
-        asrModel: typeof parsed.asrModel === 'string' ? parsed.asrModel.trim() : '',
-        companionScreen: parsed.companionScreen !== false,
-        companionMedia: parsed.companionMedia !== false,
-        companionFiles: parsed.companionFiles !== false,
-        systemAdmin: parsed.systemAdmin === true,
-        companionControl: parsed.companionControl === true,
-        mediaEnabled: parsed.mediaEnabled !== false,
-        mediaCompanion: parsed.mediaCompanion === true,
-        voiceEnabled: parsed.voiceEnabled !== false,
-        voiceName:
-          typeof parsed.voiceName === 'string' && parsed.voiceName.trim()
-            ? parsed.voiceName.trim()
-            : 'zh-CN-XiaoxiaoNeural',
-        voiceVolume:
-          typeof parsed.voiceVolume === 'number' && Number.isFinite(parsed.voiceVolume)
-            ? Math.max(0, Math.min(100, Math.round(parsed.voiceVolume)))
-            : 100,
-        voiceSpeed:
-          typeof parsed.voiceSpeed === 'number' && Number.isFinite(parsed.voiceSpeed)
-            ? Math.max(0.5, Math.min(2, parsed.voiceSpeed))
-            : 1.5,
-        audioListening: parsed.audioListening === true,
-        gameCompanion: parsed.gameCompanion === true,
-        companionIntervalSeconds:
-          typeof parsed.companionIntervalSeconds === 'number' && Number.isFinite(parsed.companionIntervalSeconds)
-            ? Math.max(0, Math.min(600, Math.round(parsed.companionIntervalSeconds)))
-            : 0,
-        smartThinking: parsed.smartThinking !== false,
-        awayGreeting: parsed.awayGreeting !== false,
-        touchReply: parsed.touchReply !== false,
-        proactiveEnabled: parsed.proactiveEnabled !== false,
-        proactiveIntervalMinutes:
-          typeof parsed.proactiveIntervalMinutes === 'number' && Number.isFinite(parsed.proactiveIntervalMinutes)
-            ? Math.max(1, Math.min(240, Math.round(parsed.proactiveIntervalMinutes)))
-            : 15,
-        proactiveProbability:
-          typeof parsed.proactiveProbability === 'number' && Number.isFinite(parsed.proactiveProbability)
-            ? Math.max(0, Math.min(100, Math.round(parsed.proactiveProbability)))
-            : 60,
-        proactiveScreen: parsed.proactiveScreen !== false,
-        proactivePrompt: typeof parsed.proactivePrompt === 'string' ? parsed.proactivePrompt : '',
-        proactiveQuietStart: normalizeClock(parsed.proactiveQuietStart, '23:00'),
-        proactiveQuietEnd: normalizeClock(parsed.proactiveQuietEnd, '08:00'),
-        rhythmEnabled: parsed.rhythmEnabled !== false,
-        rhythmSleepStart: normalizeClock(parsed.rhythmSleepStart, '23:00'),
-        rhythmSleepEnd: normalizeClock(parsed.rhythmSleepEnd, '07:00'),
-        emotionEnabled: parsed.emotionEnabled !== false,
-        replyLanguage:
-          parsed.replyLanguage === 'en' || parsed.replyLanguage === 'auto' ? parsed.replyLanguage : 'zh',
-        liveWindow: normalizeLiveWindowBinding(parsed.liveWindow),
-        liveEnabled: parsed.liveEnabled !== false,
-        liveAuto: parsed.liveAuto !== false,
-        liveReplyEnabled: parsed.liveReplyEnabled !== false,
-        liveSelfNames: typeof parsed.liveSelfNames === 'string' ? parsed.liveSelfNames.trim() : '',
-        liveWeights: normalizeLiveWeights(parsed.liveWeights),
-      };
+      const settings = parseSettings(JSON.parse(readFileSync(this.settingsFile, 'utf8')));
       this.settingsCache = settings;
       return this.cloneSettings(settings);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // A broken settings file falls back to the defaults instead of blocking the panel.
       }
-      this.settingsCache = { ...CONCIERGE_DEFAULT_SETTINGS };
-      return this.cloneSettings(this.settingsCache);
+      const settings = parseSettings({});
+      this.settingsCache = settings;
+      return this.cloneSettings(settings);
     }
   }
 
@@ -773,76 +464,8 @@ export class ConciergeStore {
     };
   }
 
-  writeSettings(patch: Partial<ConciergeSettings>): ConciergeSettings {
-    const next: ConciergeSettings = {
-      ...this.readSettings(),
-      ...(typeof patch.autoRecall === 'boolean' ? { autoRecall: patch.autoRecall } : {}),
-      ...(typeof patch.autoMemory === 'boolean' ? { autoMemory: patch.autoMemory } : {}),
-      ...(typeof patch.embeddingEnabled === 'boolean' ? { embeddingEnabled: patch.embeddingEnabled } : {}),
-      ...(typeof patch.embeddingUrl === 'string' ? { embeddingUrl: patch.embeddingUrl.trim() } : {}),
-      ...(typeof patch.embeddingModel === 'string' ? { embeddingModel: patch.embeddingModel.trim() } : {}),
-      ...(typeof patch.asrUrl === 'string' ? { asrUrl: patch.asrUrl.trim() } : {}),
-      ...(typeof patch.asrModel === 'string' ? { asrModel: patch.asrModel.trim() } : {}),
-      ...(typeof patch.companionScreen === 'boolean' ? { companionScreen: patch.companionScreen } : {}),
-      ...(typeof patch.companionMedia === 'boolean' ? { companionMedia: patch.companionMedia } : {}),
-      ...(typeof patch.companionFiles === 'boolean' ? { companionFiles: patch.companionFiles } : {}),
-      ...(typeof patch.systemAdmin === 'boolean' ? { systemAdmin: patch.systemAdmin } : {}),
-      ...(typeof patch.companionControl === 'boolean' ? { companionControl: patch.companionControl } : {}),
-      ...(typeof patch.mediaEnabled === 'boolean' ? { mediaEnabled: patch.mediaEnabled } : {}),
-      ...(typeof patch.mediaCompanion === 'boolean' ? { mediaCompanion: patch.mediaCompanion } : {}),
-      ...(typeof patch.voiceEnabled === 'boolean' ? { voiceEnabled: patch.voiceEnabled } : {}),
-      ...(typeof patch.voiceName === 'string' && patch.voiceName.trim()
-        ? { voiceName: patch.voiceName.trim() }
-        : {}),
-      ...(typeof patch.voiceVolume === 'number' && Number.isFinite(patch.voiceVolume)
-        ? { voiceVolume: Math.max(0, Math.min(100, Math.round(patch.voiceVolume))) }
-        : {}),
-      ...(typeof patch.voiceSpeed === 'number' && Number.isFinite(patch.voiceSpeed)
-        ? { voiceSpeed: Math.max(0.5, Math.min(2, patch.voiceSpeed)) }
-        : {}),
-      ...(typeof patch.audioListening === 'boolean' ? { audioListening: patch.audioListening } : {}),
-      ...(typeof patch.gameCompanion === 'boolean' ? { gameCompanion: patch.gameCompanion } : {}),
-      ...(typeof patch.companionIntervalSeconds === 'number' && Number.isFinite(patch.companionIntervalSeconds)
-        ? { companionIntervalSeconds: Math.max(0, Math.min(600, Math.round(patch.companionIntervalSeconds))) }
-        : {}),
-      ...(typeof patch.smartThinking === 'boolean' ? { smartThinking: patch.smartThinking } : {}),
-      ...(typeof patch.awayGreeting === 'boolean' ? { awayGreeting: patch.awayGreeting } : {}),
-      ...(typeof patch.touchReply === 'boolean' ? { touchReply: patch.touchReply } : {}),
-      ...(typeof patch.proactiveEnabled === 'boolean' ? { proactiveEnabled: patch.proactiveEnabled } : {}),
-      ...(typeof patch.proactiveIntervalMinutes === 'number' && Number.isFinite(patch.proactiveIntervalMinutes)
-        ? { proactiveIntervalMinutes: Math.max(1, Math.min(240, Math.round(patch.proactiveIntervalMinutes))) }
-        : {}),
-      ...(typeof patch.proactiveProbability === 'number' && Number.isFinite(patch.proactiveProbability)
-        ? { proactiveProbability: Math.max(0, Math.min(100, Math.round(patch.proactiveProbability))) }
-        : {}),
-      ...(typeof patch.proactiveScreen === 'boolean' ? { proactiveScreen: patch.proactiveScreen } : {}),
-      ...(typeof patch.proactivePrompt === 'string' ? { proactivePrompt: patch.proactivePrompt } : {}),
-      ...(typeof patch.proactiveQuietStart === 'string'
-        ? { proactiveQuietStart: normalizeClock(patch.proactiveQuietStart, '23:00') }
-        : {}),
-      ...(typeof patch.proactiveQuietEnd === 'string'
-        ? { proactiveQuietEnd: normalizeClock(patch.proactiveQuietEnd, '08:00') }
-        : {}),
-      ...(typeof patch.rhythmEnabled === 'boolean' ? { rhythmEnabled: patch.rhythmEnabled } : {}),
-      ...(typeof patch.rhythmSleepStart === 'string'
-        ? { rhythmSleepStart: normalizeClock(patch.rhythmSleepStart, '23:00') }
-        : {}),
-      ...(typeof patch.rhythmSleepEnd === 'string'
-        ? { rhythmSleepEnd: normalizeClock(patch.rhythmSleepEnd, '07:00') }
-        : {}),
-      ...(typeof patch.emotionEnabled === 'boolean' ? { emotionEnabled: patch.emotionEnabled } : {}),
-      ...(patch.replyLanguage === 'zh' || patch.replyLanguage === 'en' || patch.replyLanguage === 'auto'
-        ? { replyLanguage: patch.replyLanguage }
-        : {}),
-      ...('liveWindow' in patch
-        ? { liveWindow: patch.liveWindow ? normalizeLiveWindowBinding(patch.liveWindow) : null }
-        : {}),
-      ...(typeof patch.liveEnabled === 'boolean' ? { liveEnabled: patch.liveEnabled } : {}),
-      ...(typeof patch.liveAuto === 'boolean' ? { liveAuto: patch.liveAuto } : {}),
-      ...(typeof patch.liveReplyEnabled === 'boolean' ? { liveReplyEnabled: patch.liveReplyEnabled } : {}),
-      ...(typeof patch.liveSelfNames === 'string' ? { liveSelfNames: patch.liveSelfNames.trim() } : {}),
-      ...(patch.liveWeights !== undefined ? { liveWeights: normalizeLiveWeights(patch.liveWeights) } : {}),
-    };
+  writeSettings(patch: unknown): ConciergeSettings {
+    const next = applySettingsPatch(this.readSettings(), patch);
     writeJson(this.settingsFile, next);
     this.settingsCache = next;
     return this.cloneSettings(next);
