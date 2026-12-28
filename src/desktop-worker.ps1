@@ -4,8 +4,10 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type @"
+Add-Type -ReferencedAssemblies System.Drawing @"
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class ConciergeNative {
@@ -25,6 +27,36 @@ public static class ConciergeNative {
     lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
     if (!GetLastInputInfo(ref lii)) return 0;
     return unchecked((uint)Environment.TickCount - lii.dwTime);
+  }
+  /** 缩到 width×height 后取每格灰度（Rec.601）；用 LockBits 一次拷完像素，比 PowerShell 里逐像素 GetPixel 快得多。 */
+  public static int[] SampleGray(Bitmap source, int width, int height) {
+    int[] gray = new int[width * height];
+    using (Bitmap small = new Bitmap(width, height, PixelFormat.Format24bppRgb)) {
+      using (Graphics g = Graphics.FromImage(small)) {
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        g.DrawImage(source, 0, 0, width, height);
+      }
+      Rectangle rect = new Rectangle(0, 0, width, height);
+      BitmapData data = small.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+      try {
+        int stride = data.Stride;
+        byte[] buffer = new byte[stride * height];
+        Marshal.Copy(data.Scan0, buffer, 0, buffer.Length);
+        int i = 0;
+        for (int y = 0; y < height; y++) {
+          int row = y * stride;
+          for (int x = 0; x < width; x++) {
+            int b = buffer[row + x * 3];
+            int g2 = buffer[row + x * 3 + 1];
+            int r = buffer[row + x * 3 + 2];
+            gray[i++] = (int)Math.Round(0.299 * r + 0.587 * g2 + 0.114 * b);
+          }
+        }
+      } finally {
+        small.UnlockBits(data);
+      }
+    }
+    return gray;
   }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
   [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
@@ -127,23 +159,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         if ($sw -le 0) { $sw = 32 }
         $sw = [Math]::Min($sw, [Math]::Max(1, $bounds.Width))
         $sh = [int][Math]::Max(1, [Math]::Round($bounds.Height * ($sw / [double]$bounds.Width)))
-        $small = New-Object System.Drawing.Bitmap $sw, $sh
-        $g2 = [System.Drawing.Graphics]::FromImage($small)
-        $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $g2.DrawImage($bmp, 0, 0, $sw, $sh)
-        $g2.Dispose()
+        $gray = [ConciergeNative]::SampleGray($bmp, $sw, $sh)
         $bmp.Dispose()
-        $gray = [int[]]::new($sw * $sh)
-        $i = 0
-        for ($y = 0; $y -lt $sh; $y++) {
-          for ($x = 0; $x -lt $sw; $x++) {
-            $c = $small.GetPixel($x, $y)
-            $gray[$i] = [int][Math]::Round(0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)
-            $i++
-          }
-        }
-        $small.Dispose()
-        Write-Reply @{ id = $id; ok = $true; width = $sw; height = $sh; gray = $gray }
+        # 直接拼 JSON，省掉 ConvertTo-Json 逐元素序列化几百个灰度的开销。
+        [Console]::Out.WriteLine('{"id":' + $id + ',"ok":true,"width":' + $sw + ',"height":' + $sh + ',"gray":[' + ($gray -join ',') + ']}')
+        [Console]::Out.Flush()
       }
       'gameState' {
         $hwnd = [ConciergeNative]::GetForegroundWindow()
