@@ -25,11 +25,13 @@ export function speakBubbleFromTapImpl(self: ConciergeWorld, event: unknown): vo
     if (!text) return;
     // 有自动陪聊事件在等这一轮回应 → 这是自动陪聊的回复（优先级低）；否则是正常互动。
     self.prunePendingAutoRemarks();
-    const auto = self.pendingAutoRemarks.size > 0;
+    const auto = self.pendingAutoRemarks.size > 0 && self.turnIsAuto();
     self.enqueueVoice(text, self.settings.voiceName, self.settings.voiceVolume, self.settings.voiceSpeed, auto);
   }
 
 export function enqueueVoiceImpl(self: ConciergeWorld, text: string, voiceName = self.settings.voiceName, volume = self.settings.voiceVolume, speed = self.settings.voiceSpeed, auto = false): Promise<void> {
+    // 正常互动的新气泡优先：把还没读的旧自动陪聊朗读丢掉，别让用户先听到旧的自动陪聊再听到自己的回复。
+    if (!auto) self.voicePending = self.voicePending.filter((item) => !item.auto);
     self.voicePending.push({ text, voiceName, volume, speed, auto });
     // 队列最多留 4 条；超了先丢最旧的自动陪聊条，正常互动的朗读尽量保住。
     while (self.voicePending.length > 4) {

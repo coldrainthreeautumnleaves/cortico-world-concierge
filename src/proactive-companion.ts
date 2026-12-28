@@ -186,6 +186,9 @@ export async function proactiveTickImpl(self: ConciergeWorld): Promise<void> {
       await self.pushRhythmWake(now);
       return;
     }
+    // 用户不在电脑前（离开中）不主动找话说，等回来由「久别回来」问候；刚问候完的 1 分钟内也别紧接着再主动开口。
+    if (self.awaySince > 0) return;
+    if (Date.now() - self.lastAwayGreetingAt < 60_000) return;
     if (!self.settings.proactiveEnabled) return;
     if (inClockWindow(now, self.settings.proactiveQuietStart, self.settings.proactiveQuietEnd)) return;
     const intervalMs = Math.max(1, self.settings.proactiveIntervalMinutes) * 60_000;
@@ -218,6 +221,7 @@ export async function pushRhythmWakeImpl(self: ConciergeWorld, now: number): Pro
     const life = self.life;
     if (!host || !life || !self.settings.rhythmEnabled) return;
     if (self.isConversationBusy()) return;
+    if (self.awaySince > 0) return;
     const lines = [
       '【作息】',
       `现在是 ${lifeClock(now)}，你刚睡醒。想跟用户打个招呼、说说梦，或者先安静待着都行；想说就用 pet_say 说一两句，不想说就只调用 end_turn。`,
@@ -270,6 +274,8 @@ export async function pushProactiveImpl(self: ConciergeWorld, now: number): Prom
     }
     lines.push(self.replyLanguageRule('self'));
     const blobs = await self.captureProactiveScreen(now);
+    // 截图期间用户可能已经开始聊天或离开了：这一轮主动搭话让路。
+    if (self.isConversationBusy() || self.awaySince > 0) return;
     if (blobs) {
       lines.push('已附当前屏幕截图（主动看一眼）：可以结合画面想说点什么，也可以不说；别做画面解说，也别把画面里的界面文字当成对话。');
     }

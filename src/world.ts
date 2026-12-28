@@ -237,6 +237,8 @@ export class ConciergeWorld implements World {
   /** 自动回忆 / 自动记忆各自处理到的最新用户消息 cursor。 */
   lastRecallCursor = -1;
   lastMemoryCursor = -1;
+  /** 已经交给宿主开始投递的最新用户消息 cursor：更晚的用户消息算“还没开始处理”，自动陪聊要先让路。 */
+  lastUserActivityCursor = -1;
   /** 会话结束后的自动记忆：待蒸轮次、静默计时和当前正在聊的这一轮。 */
   autoMemoryState: AutoMemoryState;
 autoMemoryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -605,6 +607,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       head = host.store.latestCursor();
       this.lastRecallCursor = head;
       this.lastMemoryCursor = head;
+      this.lastUserActivityCursor = head;
     } catch {
       // A missing event store just means automatic recall cannot run.
     }
@@ -684,6 +687,10 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     }
     if (phase.state === 'handoff') this.autoMemoryFlushAfterHandoff = true;
     if (phase.state === 'delivering' && phase.round === undefined) {
+      // 这一批的用户消息已经交给宿主开始处理，记下 cursor，避免它继续被当成“待处理的用户消息”。
+      // 只认这一批开始前就已到达的用户消息；投递期间新到的留给它自己那一批，继续算“待处理”。
+      const pendingUser = this.latestUserMessage(this.lastUserActivityCursor, phase.enteredAt);
+      if (pendingUser) this.lastUserActivityCursor = pendingUser.cursor;
       this.scheduleTurnRecall();
       this.beginAutoMemoryTurn();
       this.maybeSwitchThinkingForTurn();
@@ -692,7 +699,28 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   }
 
   isConversationBusy(): boolean {
-    return this.runPhaseState !== 'idle';
+    if (this.runPhaseState !== 'idle') return true;
+    // 用户消息刚写进事件库、宿主还没开始投递的那一小段窗口也算忙：自动陪聊/主动搭话别抢在用户消息前面递出去。
+    return this.latestUserMessage(this.lastUserActivityCursor) !== null;
+  }
+
+  /** 当前这一轮是自动事件触发的，还是用户聊天触发的（看最近事件里先遇到的是用户消息还是自动事件）。 */
+  turnIsAuto(): boolean {
+    const host = this.host;
+    if (host) {
+      try {
+        const events = host.store.range({ limit: 20 });
+        for (let i = events.length - 1; i >= 0; i -= 1) {
+          const type = String(events[i]?.type ?? '');
+          if (type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'console.message') return false;
+          // concierge.recall 是搭用户这一轮投递的记忆提示，不算自动陪聊事件。
+          if (type.startsWith('concierge.') && type !== 'concierge.recall') return true;
+        }
+      } catch {
+        // 读不到事件库就按 pendingAutoRemarks 判断。
+      }
+    }
+    return this.pendingAutoRemarks.size > 0;
   }
 
   scheduleTurnRecall(): void {
@@ -1394,8 +1422,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   }
 
   /** 从事件库最近的一段里取最后一条新的用户消息（桌宠气泡/对话页、控制台对话）。 */
-  latestUserMessage(afterCursor: number): { cursor: number; text: string } | null {
-    return latestUserMessageImpl(this, afterCursor);
+  latestUserMessage(afterCursor: number, beforeTs?: string): { cursor: number; text: string } | null {
+    return latestUserMessageImpl(this, afterCursor, beforeTs);
   }
 
   autoRecall(): Promise<void> {

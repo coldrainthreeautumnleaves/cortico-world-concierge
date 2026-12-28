@@ -113,6 +113,8 @@ export function trackAutoRemarkFromTapImpl(self: ConciergeWorld, event: unknown)
     const now = Date.now();
     self.prunePendingAutoRemarks(now);
     if (self.pendingAutoRemarks.size === 0) return;
+    // 用户在聊天：这一轮的 pet_say / end_turn 属于用户，不要算到之前自动陪聊的头上。
+    if (!self.turnIsAuto()) return;
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
       for (const [kind, pending] of self.pendingAutoRemarks) {
         pending.spoke = true;

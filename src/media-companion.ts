@@ -430,17 +430,7 @@ export function inFlightAutoTurnImpl(self: ConciergeWorld): boolean {
     if (!self.isConversationBusy()) return false;
     self.prunePendingAutoRemarks();
     if (self.pendingAutoRemarks.size === 0) return false;
-    try {
-      const events = self.host?.store.range({ limit: 20 }) ?? [];
-      for (let i = events.length - 1; i >= 0; i -= 1) {
-        const type = String(events[i]?.type ?? '');
-        if (type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'console.message') return false;
-        if (type.startsWith('concierge.')) return true;
-      }
-    } catch {
-      // 读不到事件库就按保守处理：当作自动轮（pendingAutoRemarks 里有记录）。
-    }
-    return true;
+    return self.turnIsAuto();
   }
 
 export function dropStaleSpeechForSwitchImpl(self: ConciergeWorld): void {
@@ -731,7 +721,8 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       prompt,
         '不要提这条提醒，也不要说“检测到你在听/看”。',
       ].filter(Boolean);
-      if (self.isConversationBusy() && !preempt) return;
+      // 截图/OCR/识曲期间用户可能已经开始聊天：即使用了 preempt，也只允许打断仍在进行的自动轮，绝不抢用户这一轮。
+      if (self.isConversationBusy() && !(preempt && self.inFlightAutoTurn())) return;
       // 新内容（换歌/换视频）：旧内容的音频还在缓冲或转写就作废，别按旧内容接话。
       if (isNew) self.dropAudioForContentSwitch();
       try {
@@ -901,6 +892,8 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
       } catch {
         return;
       }
+      // 抓图期间用户可能已经开始聊天：自动陪聊让路（仍在进行的自动轮才允许被 preempt 重问）。
+      if (self.isConversationBusy() && !(preempt && self.inFlightAutoTurn())) return;
       const trigger = change.changed ? 'visual-change' : 'fallback';
       const appLabel = title || fg.process || '前台窗口';
       const lines = [

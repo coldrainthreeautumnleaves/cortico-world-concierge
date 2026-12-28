@@ -294,7 +294,7 @@ export async function hybridSearchImpl(self: ConciergeWorld, query: string, limi
     };
   }
 
-export function latestUserMessageImpl(self: ConciergeWorld, afterCursor: number): { cursor: number; text: string } | null {
+export function latestUserMessageImpl(self: ConciergeWorld, afterCursor: number, beforeTs?: string): { cursor: number; text: string } | null {
     const host = self.host;
     if (!host) return null;
     let events;
@@ -306,6 +306,8 @@ export function latestUserMessageImpl(self: ConciergeWorld, afterCursor: number)
     let latest: { cursor: number; text: string } | null = null;
     for (const event of events) {
       if (event.cursor <= afterCursor) continue;
+      // 只取某个时刻之前到达的事件（投递期间新到的用户消息不属于当前这一批）。
+      if (beforeTs !== undefined && typeof event.ts === 'string' && event.ts > beforeTs) continue;
       let text = '';
       if (event.type === 'desktop-pet.message' || event.type === 'desktop-pet.speech') {
         if (typeof event.meta?.text === 'string') text = event.meta.text;
@@ -321,6 +323,8 @@ export function latestUserMessageImpl(self: ConciergeWorld, afterCursor: number)
 export async function autoRecallImpl(self: ConciergeWorld): Promise<void> {
     const host = self.host;
     if (!host) return;
+    // 只在这一批用户消息刚投递、模型还没开始回答时补进去；晚到就放弃，避免变成回复之后的另一轮。
+    if (self.runPhaseState !== 'delivering') return;
     const message = self.latestUserMessage(self.lastRecallCursor);
     if (!message) return;
     self.lastRecallCursor = message.cursor;

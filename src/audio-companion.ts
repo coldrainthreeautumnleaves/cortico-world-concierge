@@ -225,6 +225,8 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
         await self.ensureVisionFrameForHeard();
         // 刷新上下文时发现换了内容（或等待期间画面变了）：这段听声已经不对应当前内容，丢弃。
         if (audioEpoch !== self.audioContentEpoch) return;
+        // 刷新上下文/抓图期间用户可能已经开始聊天：这条听声晚到就让路，别插进用户这一轮。
+        if (self.isConversationBusy()) return;
         const visionFrame =
           self.recentVisionFrame &&
           self.recentVisionFrame.seq !== self.lastVisionSeqForHeard &&

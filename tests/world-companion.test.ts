@@ -726,3 +726,106 @@ describe('Concierge World', () => {
     }
   });
 });
+
+describe('聊天顺序：自动陪聊不混进用户这一轮', () => {
+  it('用户轮里的 pet_say 不当成自动陪聊，也不结算之前挂着的自动事件', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      host: FakeHost;
+      runPhaseState: string;
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      lastRemarkAt: Record<string, number>;
+      speakBubbleFromTap(event: unknown): void;
+      trackAutoRemarkFromTap(event: unknown): void;
+      enqueueVoice: (text: string, voiceName?: string, volume?: number, speed?: number, auto?: boolean) => Promise<void>;
+    };
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 9,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'external',
+      text: '用户：你好',
+      meta: { text: '你好' },
+    }];
+    internals.host = host;
+    internals.runPhaseState = 'model';
+    internals.pendingAutoRemarks.set('media', { pushedAt: Date.now(), spoke: false });
+    internals.lastRemarkAt.media = 0;
+    let autoFlag: boolean | null = null;
+    internals.enqueueVoice = async (_text, _voiceName, _volume, _speed, auto = false) => {
+      autoFlag = auto;
+    };
+    internals.speakBubbleFromTap({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'pet_say', arguments: JSON.stringify({ script: '你好呀' }) },
+    });
+    expect(autoFlag).toBe(false);
+    internals.trackAutoRemarkFromTap({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'pet_say' },
+    });
+    expect(internals.lastRemarkAt.media).toBe(0);
+    expect(internals.pendingAutoRemarks.has('media')).toBe(true);
+  });
+
+  it('正常回复到来时丢掉还没读的旧自动陪聊朗读，不会先读旧的', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      voicePending: Array<{ text: string; auto: boolean }>;
+      voiceRunning: Promise<void> | null;
+      voiceStartedAt: number;
+      voiceCurrentAuto: boolean;
+      enqueueVoice: (text: string, voiceName?: string, volume?: number, speed?: number, auto?: boolean) => Promise<void>;
+    };
+    internals.voiceRunning = new Promise<void>(() => {});
+    internals.voiceStartedAt = Date.now() - 5_000;
+    internals.voiceCurrentAuto = true;
+    void internals.enqueueVoice('旧的自动陪聊', undefined, undefined, undefined, true);
+    void internals.enqueueVoice('更旧的自动陪聊', undefined, undefined, undefined, true);
+    void internals.enqueueVoice('正常回复', undefined, undefined, undefined, false);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['正常回复']);
+  });
+
+  it('用户离开时不主动搭话，刚问候回来 1 分钟内也不接着发', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      host: FakeHost;
+      life: any;
+      settings: Record<string, any>;
+      store: { readLifeState(): any };
+      awaySince: number;
+      lastAwayGreetingAt: number;
+      proactiveTick(): Promise<void>;
+    };
+    internals.host = host;
+    internals.life = internals.store.readLifeState();
+    const now = Date.now();
+    Object.assign(internals.settings, {
+      proactiveEnabled: true,
+      proactiveIntervalMinutes: 15,
+      proactiveProbability: 100,
+      proactiveScreen: false,
+      rhythmEnabled: false,
+      proactiveQuietStart: '00:00',
+      proactiveQuietEnd: '00:01',
+      smartThinking: false,
+    });
+    internals.life.lastInteractionAt = now - 20 * 60_000;
+    internals.life.firstSeenAt = now - 60 * 60_000;
+    const self = () => host.events.filter((event: any) => event.type === 'concierge.self');
+    internals.awaySince = now - 60_000;
+    internals.lastAwayGreetingAt = 0;
+    await internals.proactiveTick();
+    expect(self()).toHaveLength(0);
+    internals.awaySince = 0;
+    internals.lastAwayGreetingAt = Date.now() - 1_000;
+    await internals.proactiveTick();
+    expect(self()).toHaveLength(0);
+    internals.lastAwayGreetingAt = 0;
+    await internals.proactiveTick();
+    expect(self()).toHaveLength(1);
+  });
+});

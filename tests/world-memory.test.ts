@@ -886,3 +886,36 @@ describe('Concierge World', () => {
     expect(frames).toHaveLength(countBeforeClose);
   });
 });
+
+describe('聊天顺序：自动回忆不晚到', () => {
+  it('已不在 delivering 阶段就不补发回忆事件；在 delivering 时正常补进这一轮', async () => {
+    const world = makeWorld();
+    await tool(world, 'concierge_remember').handler({ text: '记住这条测试记忆' }, call);
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 11,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'external',
+      text: '用户：你好',
+      meta: { text: '你好' },
+    }];
+    const internals = world as unknown as {
+      lastRecallCursor: number;
+      runPhaseState: string;
+      autoRecall(): Promise<void>;
+    };
+    await world.start(host);
+    internals.runPhaseState = 'idle';
+    await internals.autoRecall();
+    expect(host.events.filter((event: any) => event.type === 'concierge.recall')).toHaveLength(0);
+    expect(internals.lastRecallCursor).toBe(0);
+    internals.runPhaseState = 'delivering';
+    await internals.autoRecall();
+    const recalls = host.events.filter((event: any) => event.type === 'concierge.recall');
+    expect(recalls).toHaveLength(1);
+    expect(recalls[0]?.text).toContain('记住这条测试记忆');
+    await world.stop();
+  });
+});

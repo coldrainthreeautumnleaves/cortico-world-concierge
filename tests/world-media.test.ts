@@ -1068,3 +1068,53 @@ describe('Concierge World', () => {
     }
   });
 });
+
+describe('聊天顺序：用户消息先到，自动陪看让路', () => {
+  it('用户消息已入库但宿主还没开始投递时，自动陪看不抢先递事件', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 7,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'external',
+      text: '用户：你好',
+      meta: { text: '你好' },
+    }];
+    await world.start(host);
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      pollMediaVisionFallback(): Promise<void>;
+      isConversationBusy(): boolean;
+      clearMediaTimer(): void;
+    };
+    internals.clearMediaTimer();
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true });
+    internals.clearMediaTimer();
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      captureScreen: async () => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 }),
+      close: () => {},
+    };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 5_000;
+    expect(internals.isConversationBusy()).toBe(true);
+    await internals.pollMediaVisionFallback();
+    expect(host.events.filter((event: any) => event.type === 'concierge.media')).toHaveLength(0);
+    // 宿主开始投递这一批用户消息后，这一句就算正在处理；回到 idle 且没有新用户消息，才重新允许自动陪看。
+    world.onRunPhase({ state: 'delivering', running: [], enteredAt: new Date().toISOString() });
+    expect(internals.isConversationBusy()).toBe(true);
+    world.onRunPhase({ state: 'idle', running: [], enteredAt: new Date().toISOString() });
+    expect(internals.isConversationBusy()).toBe(false);
+    await world.stop();
+  });
+});
