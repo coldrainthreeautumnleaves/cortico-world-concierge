@@ -39,6 +39,12 @@ export class DesktopController {
   private stdoutBuffer = '';
   private stderrTail = '';
   private captureSeq = 0;
+  /** 前台窗口快照：陪看/游戏/弹幕/直播几路轮询共用，300ms 内不重复问 worker。 */
+  private foregroundCache: { at: number; value: ForegroundState | null } | null = null;
+  private foregroundInFlight: Promise<ForegroundState | null> | null = null;
+  /** 低分辨率采样短缓存：同一采样宽度 250ms 内复用，避免几路轮询同一帧重复问 worker。 */
+  private sampleCache = new Map<number, { at: number; value: ScreenSample }>();
+  private sampleInFlight = new Map<number, Promise<ScreenSample>>();
 
   private ensureWorker(): ChildProcessWithoutNullStreams {
     if (this.child && this.child.exitCode === null) return this.child;
@@ -159,23 +165,40 @@ export class DesktopController {
 
   /** 抓一帧低分辨率灰度采样，用来判断画面有没有明显变化（不写图片文件）。 */
   async captureSample(sampleWidth = 32): Promise<ScreenSample> {
-    const reply = await this.request<{ width?: unknown; height?: unknown; gray?: unknown }>(
+    const cached = this.sampleCache.get(sampleWidth);
+    if (cached && Date.now() - cached.at < 250) return cached.value;
+    const inFlight = this.sampleInFlight.get(sampleWidth);
+    if (inFlight) return inFlight;
+    const task = this.request<{ width?: unknown; height?: unknown; gray?: unknown }>(
       { action: 'sample', sampleWidth },
       15_000,
-    );
-    const gray = Array.isArray(reply.gray)
-      ? reply.gray.map((value) => Number(value)).filter((value) => Number.isFinite(value))
-      : [];
-    return {
-      width: Number(reply.width ?? 0),
-      height: Number(reply.height ?? 0),
-      gray,
-    };
+    )
+      .then((reply) => {
+        const gray = Array.isArray(reply.gray)
+          ? reply.gray.map((value) => Number(value)).filter((value) => Number.isFinite(value))
+          : [];
+        const sample: ScreenSample = {
+          width: Number(reply.width ?? 0),
+          height: Number(reply.height ?? 0),
+          gray,
+        };
+        this.sampleCache.set(sampleWidth, { at: Date.now(), value: sample });
+        return sample;
+      })
+      .finally(() => {
+        if (this.sampleInFlight.get(sampleWidth) === task) this.sampleInFlight.delete(sampleWidth);
+      });
+    this.sampleInFlight.set(sampleWidth, task);
+    return task;
   }
 
   /** 通过常驻桌面桥读当前前台窗口，避免每次轮询都新起一个 PowerShell。 */
   async readForegroundState(): Promise<ForegroundState | null> {
-    const reply = await this.request<{
+    if (this.foregroundCache && Date.now() - this.foregroundCache.at < 300) {
+      return this.foregroundCache.value;
+    }
+    if (this.foregroundInFlight) return this.foregroundInFlight;
+    const task = this.request<{
       active?: unknown;
       process?: unknown;
       title?: unknown;
@@ -183,17 +206,28 @@ export class DesktopController {
       state?: unknown;
       width?: unknown;
       height?: unknown;
-    }>({ action: 'gameState' }, 8_000);
-    if (reply.active !== true) return null;
-    return {
-      active: true,
-      process: typeof reply.process === 'string' ? reply.process : '',
-      title: typeof reply.title === 'string' ? reply.title : '',
-      fullscreen: reply.fullscreen === true,
-      state: typeof reply.state === 'number' ? reply.state : 0,
-      width: Number(reply.width ?? 0),
-      height: Number(reply.height ?? 0),
-    };
+    }>({ action: 'gameState' }, 8_000)
+      .then((reply) => {
+        const value: ForegroundState | null =
+          reply.active !== true
+            ? null
+            : {
+                active: true,
+                process: typeof reply.process === 'string' ? reply.process : '',
+                title: typeof reply.title === 'string' ? reply.title : '',
+                fullscreen: reply.fullscreen === true,
+                state: typeof reply.state === 'number' ? reply.state : 0,
+                width: Number(reply.width ?? 0),
+                height: Number(reply.height ?? 0),
+              };
+        this.foregroundCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        if (this.foregroundInFlight === task) this.foregroundInFlight = null;
+      });
+    this.foregroundInFlight = task;
+    return task;
   }
 
   /** 距上次鼠标/键盘输入过了多少秒（Windows GetLastInputInfo，只读空闲时长，不记录按键内容）。 */
@@ -230,6 +264,8 @@ export class DesktopController {
   close(): void {
     const child = this.child;
     this.child = null;
+    this.foregroundCache = null;
+    this.sampleCache.clear();
     this.failAll(new Error('桌面桥已关闭。'));
     if (child && child.exitCode === null) {
       try {

@@ -394,6 +394,54 @@ describe('Concierge World', () => {
     expect(host.pushOpts[idx]?.trigger).toBe('preempt');
   });
 
+  it('自动回忆只带记忆，不再做一次用不上的检索', async () => {
+    const world = makeWorld();
+    await tool(world, 'concierge_remember').handler({ text: '我喜欢美式咖啡，不加糖。' }, call);
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 5,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'internal',
+      text: '用户：今天想喝咖啡',
+      meta: { text: '今天想喝咖啡', via: 'chat' },
+    }];
+    const internals = world as unknown as { hybridSearch: (...args: unknown[]) => Promise<unknown> };
+    let searched = 0;
+    internals.hybridSearch = async () => {
+      searched += 1;
+      return { memories: [], docs: [] };
+    };
+    await world.start(host);
+    world.onRunPhase({ state: 'delivering', running: [], enteredAt: new Date().toISOString() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(searched).toBe(0);
+    const recall = host.events.find((event) => event.type === 'concierge.recall');
+    expect(recall?.text).toContain('美式咖啡');
+    await world.stop();
+  });
+
+  it('自动事件的等待记录过期后不再把正常气泡当成自动陪聊', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      speakBubbleFromTap: (event: unknown) => void;
+      enqueueVoice: (text: string, voiceName?: string, volume?: number, speed?: number, auto?: boolean) => Promise<void>;
+    };
+    let autoFlag: boolean | null = null;
+    internals.enqueueVoice = async (_text, _voiceName, _volume, _speed, auto = false) => {
+      autoFlag = auto;
+    };
+    internals.pendingAutoRemarks.set('media', { pushedAt: Date.now() - 60_000, spoke: false });
+    internals.speakBubbleFromTap({
+      type: 'response.output_item.done',
+      item: { type: 'function_call', name: 'pet_say', arguments: JSON.stringify({ script: '你好呀' }) },
+    });
+    expect(autoFlag).toBe(false);
+    expect(internals.pendingAutoRemarks.size).toBe(0);
+  });
+
   it('自动记忆：开启后把「记住…」整句自动存成记忆，默认关', async () => {
     const world = makeWorld();
     const host = new FakeHost();
@@ -3118,7 +3166,8 @@ describe('Concierge World', () => {
           index: { autoStatus: string; autoError: string };
         };
       };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+    // 自动索引有 120ms 防抖：等它跑完 indexing → idle 再断言。
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
     await tool(world, 'concierge_remember').handler({ text: '从聊天写入' }, call);
     await settle();

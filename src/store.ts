@@ -327,18 +327,22 @@ export class ConciergeStore {
   readonly memoryFile: string;
   readonly knowledgeFile: string;
   readonly legacyKnowledgeFile: string;
-  readonly indexFile: string;
   readonly settingsFile: string;
   readonly vectorsFile: string;
   readonly autoMemoryFile: string;
   readonly lifeFile: string;
   readonly archiveDir: string;
+  /** 进程内缓存：这些文件只由本 store 写，读多写少，避免每次访问都整份同步读盘。 */
+  private memoriesCache: MemoryEntry[] | null = null;
+  private knowledgeCache: string | null = null;
+  private settingsCache: ConciergeSettings | null = null;
+  private vectorsCache: VectorIndexData | null | undefined = undefined;
+  private autoMemoryCache: AutoMemoryState | null = null;
 
   constructor(readonly dataDir: string) {
     this.memoryFile = join(dataDir, 'concierge-memory.json');
     this.knowledgeFile = join(dataDir, 'concierge-knowledge.md');
     this.legacyKnowledgeFile = join(dataDir, 'concierge-knowledge.json');
-    this.indexFile = join(dataDir, 'concierge-index.json');
     this.settingsFile = join(dataDir, 'concierge-settings.json');
     this.vectorsFile = join(dataDir, 'concierge-vectors.json');
     this.autoMemoryFile = join(dataDir, 'concierge-auto-memory.json');
@@ -386,7 +390,7 @@ export class ConciergeStore {
         seen.add(chunk);
       }
     }
-    if (list.length > 0) writeList(this.memoryFile, list);
+    if (list.length > 0) this.writeMemories(list);
     this.syncKnowledgeFromMemories(list);
   }
 
@@ -402,10 +406,15 @@ export class ConciergeStore {
   }
 
   private readKnowledgeContent(): string {
+    if (this.knowledgeCache !== null) return this.knowledgeCache;
     try {
-      return readFileSync(this.knowledgeFile, 'utf8');
+      this.knowledgeCache = readFileSync(this.knowledgeFile, 'utf8');
+      return this.knowledgeCache;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.knowledgeCache = '';
+        return '';
+      }
       throw error;
     }
   }
@@ -415,6 +424,7 @@ export class ConciergeStore {
     const tmp = `${this.knowledgeFile}.tmp`;
     writeFileSync(tmp, content, 'utf8');
     renameSync(tmp, this.knowledgeFile);
+    this.knowledgeCache = content;
   }
 
   readKnowledgeFile(): { path: string; content: string; chars: number; updatedAt: string } {
@@ -437,8 +447,19 @@ export class ConciergeStore {
     this.writeKnowledgeContent(content);
   }
 
+  /** 内部用的缓存数组（不要直接交给外部修改）。 */
+  private loadMemories(): MemoryEntry[] {
+    if (!this.memoriesCache) this.memoriesCache = readList<MemoryEntry>(this.memoryFile);
+    return this.memoriesCache;
+  }
+
+  private writeMemories(list: MemoryEntry[]): void {
+    writeList(this.memoryFile, list);
+    this.memoriesCache = list.map((entry) => ({ ...entry }));
+  }
+
   listMemories(): MemoryEntry[] {
-    return readList<MemoryEntry>(this.memoryFile);
+    return this.loadMemories().map((entry) => ({ ...entry }));
   }
 
   listDocs(): KnowledgeDoc[] {
@@ -455,38 +476,38 @@ export class ConciergeStore {
 
   addMemory(value: unknown): AddResult<MemoryEntry> {
     const text = cleanMemoryText(value);
-    const list = this.listMemories();
+    const list = this.loadMemories();
     const existing = list.find((entry) => entry.text === text);
     if (existing) return { item: existing, duplicate: true, count: list.length };
     const now = new Date().toISOString();
     const entry: MemoryEntry = { id: randomUUID(), text, createdAt: now, updatedAt: now };
     list.push(entry);
-    writeList(this.memoryFile, list);
+    this.writeMemories(list);
     return { item: entry, duplicate: false, count: list.length };
   }
 
   updateMemory(id: string, value: unknown): MemoryEntry {
     const text = cleanMemoryText(value);
-    const list = this.listMemories();
+    const list = this.loadMemories();
     const entry = list.find((one) => one.id === id);
     if (!entry) throw new Error('找不到这条记忆，可能已经被删掉了。');
     if (entry.text !== text) {
       entry.text = text;
       entry.updatedAt = new Date().toISOString();
-      writeList(this.memoryFile, list);
+      this.writeMemories(list);
     }
     return entry;
   }
 
   removeMemory(id: string): void {
-    const list = this.listMemories();
+    const list = this.loadMemories();
     const next = list.filter((one) => one.id !== id);
     if (next.length === list.length) throw new Error('找不到这条记忆，可能已经被删掉了。');
-    writeList(this.memoryFile, next);
+    this.writeMemories(next);
   }
 
   clearMemories(): void {
-    writeList(this.memoryFile, []);
+    this.writeMemories([]);
   }
 
   addDoc(rawTitle: unknown, rawContent: unknown): AddResult<KnowledgeDoc> {
@@ -533,6 +554,12 @@ export class ConciergeStore {
   }
 
   readAutoMemoryState(): AutoMemoryState {
+    if (this.autoMemoryCache) {
+      return {
+        ...this.autoMemoryCache,
+        pendingTurns: this.autoMemoryCache.pendingTurns.map((turn) => ({ ...turn })),
+      };
+    }
     const fallback: AutoMemoryState = {
       pendingTurns: [],
       lastUserCursor: -1,
@@ -544,7 +571,7 @@ export class ConciergeStore {
     try {
       const raw = JSON.parse(readFileSync(this.autoMemoryFile, 'utf8')) as Partial<AutoMemoryState>;
       const turns = Array.isArray(raw.pendingTurns) ? raw.pendingTurns : [];
-      return {
+      const state: AutoMemoryState = {
         pendingTurns: turns
           .filter((entry): entry is PendingMemoryTurn => Boolean(entry && typeof entry === 'object'))
           .map((entry) => ({
@@ -560,16 +587,29 @@ export class ConciergeStore {
         lastResult: typeof raw.lastResult === 'string' ? raw.lastResult : '',
         lastError: typeof raw.lastError === 'string' ? raw.lastError : '',
       };
+      this.autoMemoryCache = state;
+      return {
+        ...state,
+        pendingTurns: state.pendingTurns.map((turn) => ({ ...turn })),
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // A damaged state file should not block the panel; the pending queue starts over.
       }
-      return fallback;
+      this.autoMemoryCache = fallback;
+      return {
+        ...fallback,
+        pendingTurns: fallback.pendingTurns.map((turn) => ({ ...turn })),
+      };
     }
   }
 
   writeAutoMemoryState(state: AutoMemoryState): void {
     writeJson(this.autoMemoryFile, state);
+    this.autoMemoryCache = {
+      ...state,
+      pendingTurns: state.pendingTurns.map((turn) => ({ ...turn })),
+    };
   }
 
   readLifeState(): LifeState {
@@ -646,9 +686,10 @@ export class ConciergeStore {
   }
 
   readSettings(): ConciergeSettings {
+    if (this.settingsCache) return this.cloneSettings(this.settingsCache);
     try {
       const parsed = JSON.parse(readFileSync(this.settingsFile, 'utf8')) as Partial<ConciergeSettings>;
-      return {
+      const settings: ConciergeSettings = {
         autoRecall: parsed.autoRecall !== false,
         autoMemory: parsed.autoMemory === true,
         embeddingEnabled: parsed.embeddingEnabled === true,
@@ -711,12 +752,25 @@ export class ConciergeStore {
         liveSelfNames: typeof parsed.liveSelfNames === 'string' ? parsed.liveSelfNames.trim() : '',
         liveWeights: normalizeLiveWeights(parsed.liveWeights),
       };
+      this.settingsCache = settings;
+      return this.cloneSettings(settings);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         // A broken settings file falls back to the defaults instead of blocking the panel.
       }
-      return { ...CONCIERGE_DEFAULT_SETTINGS };
+      this.settingsCache = { ...CONCIERGE_DEFAULT_SETTINGS };
+      return this.cloneSettings(this.settingsCache);
     }
+  }
+
+  private cloneSettings(settings: ConciergeSettings): ConciergeSettings {
+    return {
+      ...settings,
+      liveWindow: settings.liveWindow
+        ? { ...settings.liveWindow, crop: { ...settings.liveWindow.crop } }
+        : null,
+      liveWeights: { ...settings.liveWeights },
+    };
   }
 
   writeSettings(patch: Partial<ConciergeSettings>): ConciergeSettings {
@@ -790,24 +844,27 @@ export class ConciergeStore {
       ...(patch.liveWeights !== undefined ? { liveWeights: normalizeLiveWeights(patch.liveWeights) } : {}),
     };
     writeJson(this.settingsFile, next);
-    return next;
-  }
-
-  writeIndex(index: unknown): void {
-    writeJson(this.indexFile, index);
+    this.settingsCache = next;
+    return this.cloneSettings(next);
   }
 
   readVectors(): VectorIndexData | null {
+    if (this.vectorsCache !== undefined) return this.vectorsCache;
     try {
       const parsed = JSON.parse(readFileSync(this.vectorsFile, 'utf8')) as VectorIndexData;
-      if (parsed && typeof parsed === 'object' && parsed.vectors && typeof parsed.vectors === 'object') return parsed;
+      if (parsed && typeof parsed === 'object' && parsed.vectors && typeof parsed.vectors === 'object') {
+        this.vectorsCache = parsed;
+        return parsed;
+      }
     } catch {
       // No vector index yet (or it is unreadable): it will be rebuilt when needed.
     }
+    this.vectorsCache = null;
     return null;
   }
 
   writeVectors(data: VectorIndexData): void {
     writeJson(this.vectorsFile, data);
+    this.vectorsCache = data;
   }
 }

@@ -46,17 +46,24 @@ function Read-Ocr($img) {
     $script:engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
     if ($null -eq $script:engine) { throw 'OCR_LANGUAGE: Simplified Chinese OCR is not installed' }
   }
-  $bytes = [Convert]::FromBase64String($img.data)
-  $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
-  $writer = New-Object Windows.Storage.Streams.DataWriter($stream)
   $bitmap = $null
+  $writer = $null
+  $stream = $null
   try {
-    $writer.WriteBytes($bytes)
-    $null = Await-Result ($writer.StoreAsync()) ([UInt32])
-    $null = $writer.DetachStream()
-    $stream.Seek(0)
-    $decoder = Await-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $bitmap = Await-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    if ($null -ne $img.pixels) {
+      # OCR-only: build SoftwareBitmap straight from raw BGRA pixels (no PNG/base64 round-trip).
+      $bitmap = [LiveCapture.Bridge]::ToSoftwareBitmap([byte[]]$img.pixels, [int]$img.width, [int]$img.height)
+    } else {
+      $bytes = [Convert]::FromBase64String($img.data)
+      $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+      $writer = New-Object Windows.Storage.Streams.DataWriter($stream)
+      $writer.WriteBytes($bytes)
+      $null = Await-Result ($writer.StoreAsync()) ([UInt32])
+      $null = $writer.DetachStream()
+      $stream.Seek(0)
+      $decoder = Await-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $bitmap = Await-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    }
     $result = Await-Result ($script:engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
     $rows = @($result.Lines | ForEach-Object {
       $words = @($_.Words)
@@ -80,8 +87,8 @@ function Read-Ocr($img) {
     return @{ lines = @($rows); language = $script:engine.RecognizerLanguage.LanguageTag }
   } finally {
     if ($null -ne $bitmap) { $bitmap.Dispose() }
-    $writer.Dispose()
-    $stream.Dispose()
+    if ($null -ne $writer) { $writer.Dispose() }
+    if ($null -ne $stream) { $stream.Dispose() }
   }
 }
 
@@ -112,7 +119,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         if ($null -ne $a.crop) {
           $x = [double]$a.crop.x; $y = [double]$a.crop.y; $w = [double]$a.crop.width; $ht = [double]$a.crop.height
         }
-        $img = [LiveCapture.Bridge]::Render($t.hwnd, [int]$t.pid, $t.processName, $t.startTime, $frame.pixels, $frame.width, $frame.height, $x, $y, $w, $ht, [bool]$a.full)
+        $img = [LiveCapture.Bridge]::Render($t.hwnd, [int]$t.pid, $t.processName, $t.startTime, $frame.pixels, $frame.width, $frame.height, $x, $y, $w, $ht, [bool]$a.full, [bool]$a.preview, [bool]$a.ocr)
         $result = @{ width = $img.width; height = $img.height; mime = $img.mime; variance = $img.variance }
         if ($a.preview) { $result.data = $img.data }
         if ($a.ocr) { $result.ocr = Read-Ocr $img }

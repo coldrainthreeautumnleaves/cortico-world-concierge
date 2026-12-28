@@ -705,6 +705,8 @@ function mountNotebook(ctx) {
   let editingMemoryId = null;
   let openDoc = null;
   let knowledgeDirty = false;
+  /** 上次渲染记忆列表时的内容签名：状态推送里记忆没变就不重建整列 DOM。 */
+  let lastMemoryListKey = '';
 
   const shell = node('div', 'concierge-shell');
 
@@ -1231,12 +1233,15 @@ function mountNotebook(ctx) {
     searchSummary.hidden = inDoc || query.length === 0;
     if (inDoc) return;
 
-    const knowledgeContent = state.knowledgeFile?.content ?? '';
-    if (!knowledgeDirty && document.activeElement !== knowledgeInput && knowledgeInput.value !== knowledgeContent) {
-      knowledgeInput.value = knowledgeContent;
+    // 知识库卡片已不挂进页面（只保留给旧代码引用）：脱离文档时不再重复写这些 DOM。
+    if (knowledgeCard.isConnected) {
+      const knowledgeContent = state.knowledgeFile?.content ?? '';
+      if (!knowledgeDirty && document.activeElement !== knowledgeInput && knowledgeInput.value !== knowledgeContent) {
+        knowledgeInput.value = knowledgeContent;
+      }
+      if (!knowledgeDirty) knowledgeChars.textContent = S.chars(Array.from(knowledgeInput.value).length);
+      knowledgePath.textContent = state.knowledgeFile?.path ? S.knowledgeFilePath(state.knowledgeFile.path) : '';
     }
-    if (!knowledgeDirty) knowledgeChars.textContent = S.chars(Array.from(knowledgeInput.value).length);
-    knowledgePath.textContent = state.knowledgeFile?.path ? S.knowledgeFilePath(state.knowledgeFile.path) : '';
 
     clearSearchButton.hidden = query.length === 0;
     if (query.length > 0) {
@@ -1250,24 +1255,32 @@ function mountNotebook(ctx) {
     knowledgeEditor.hidden = searching;
     docList.hidden = !searching;
 
-    memoryList.replaceChildren();
-    if (searching) {
-      if (!searchResult) memoryList.append(emptyState(S.searching, '', 'search'));
-      else if (searchResult.memories.length === 0) {
-        memoryList.append(emptyState(S.noHitMemory, S.noHitMemoryHint, 'search'));
-      } else {
-        for (const hit of searchResult.memories) {
-          const hitRow = node('div', 'concierge-item concierge-memory-item is-search-hit');
-          const hitText = node('div', 'concierge-text');
-          appendHighlighted(hitText, hit.text, searchResult.terms ?? []);
-          hitRow.append(hitText);
-          memoryList.append(hitRow);
+    const memoryKey = searching
+      ? ''
+      : `${editingMemoryId ?? ''}|${state.memories
+          .map((memory) => `${memory.id}:${memory.updatedAt ?? ''}:${memory.text.length}`)
+          .join('|')}`;
+    if (searching || memoryKey !== lastMemoryListKey) {
+      memoryList.replaceChildren();
+      if (searching) {
+        if (!searchResult) memoryList.append(emptyState(S.searching, '', 'search'));
+        else if (searchResult.memories.length === 0) {
+          memoryList.append(emptyState(S.noHitMemory, S.noHitMemoryHint, 'search'));
+        } else {
+          for (const hit of searchResult.memories) {
+            const hitRow = node('div', 'concierge-item concierge-memory-item is-search-hit');
+            const hitText = node('div', 'concierge-text');
+            appendHighlighted(hitText, hit.text, searchResult.terms ?? []);
+            hitRow.append(hitText);
+            memoryList.append(hitRow);
+          }
         }
+      } else if (state.memories.length === 0) {
+        memoryList.append(emptyState(S.emptyMemory, S.emptyMemoryHint, 'spark'));
+      } else {
+        for (const memory of state.memories) memoryList.append(memoryRow(memory));
       }
-    } else if (state.memories.length === 0) {
-      memoryList.append(emptyState(S.emptyMemory, S.emptyMemoryHint, 'spark'));
-    } else {
-      for (const memory of state.memories) memoryList.append(memoryRow(memory));
+      lastMemoryListKey = memoryKey;
     }
 
     docList.replaceChildren();

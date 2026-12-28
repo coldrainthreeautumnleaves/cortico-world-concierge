@@ -460,13 +460,32 @@ interface NowPlayingWatch {
 }
 
 let nowPlayingWatch: NowPlayingWatch | null = null;
+/** 陪听陪看是否要求探测常驻：进程意外退出后按这个标记自动重启，而不是每次轮询新起 PowerShell。 */
+let nowPlayingWanted = false;
+let nowPlayingRestartTimer: ReturnType<typeof setTimeout> | null = null;
+const NOW_PLAYING_RESTART_MS = 1_500;
+
+function scheduleNowPlayingRestart(): void {
+  if (!nowPlayingWanted || nowPlayingRestartTimer) return;
+  const timer = setTimeout(() => {
+    nowPlayingRestartTimer = null;
+    if (nowPlayingWanted) startNowPlayingWatch();
+  }, NOW_PLAYING_RESTART_MS);
+  timer.unref?.();
+  nowPlayingRestartTimer = timer;
+}
 
 /**
  * 常驻探测：每约 0.4 秒读一次系统媒体会话并通过 stdout 输出 JSON 行。
  * 一次 PowerShell 启动约 1 秒，之前每轮陪看轮询都要重新启动，既慢又费 CPU；常驻后读取几乎是瞬时的。
  */
 export function startNowPlayingWatch(): void {
+  nowPlayingWanted = true;
   if (process.platform !== 'win32' || nowPlayingWatch) return;
+  if (nowPlayingRestartTimer) {
+    clearTimeout(nowPlayingRestartTimer);
+    nowPlayingRestartTimer = null;
+  }
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(
@@ -475,6 +494,7 @@ export function startNowPlayingWatch(): void {
       { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
     );
   } catch {
+    scheduleNowPlayingRestart();
     return;
   }
   const state: NowPlayingWatch = { child, latest: null, latestAt: 0, ready: false, buffer: '', waiters: [] };
@@ -501,6 +521,8 @@ export function startNowPlayingWatch(): void {
     if (nowPlayingWatch !== state) return;
     nowPlayingWatch = null;
     for (const waiter of state.waiters.splice(0)) waiter(false);
+    // 常驻进程意外退出时自动拉起来；否则 readNowPlaying 会退化成每次轮询都新起一个 PowerShell。
+    scheduleNowPlayingRestart();
   };
   child.on('exit', fail);
   child.on('error', fail);
@@ -509,6 +531,11 @@ export function startNowPlayingWatch(): void {
 
 /** 停掉常驻探测进程（扩展停止或关掉陪听陪看时调用）。 */
 export function stopNowPlayingWatch(): void {
+  nowPlayingWanted = false;
+  if (nowPlayingRestartTimer) {
+    clearTimeout(nowPlayingRestartTimer);
+    nowPlayingRestartTimer = null;
+  }
   const state = nowPlayingWatch;
   nowPlayingWatch = null;
   if (!state) return;

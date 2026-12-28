@@ -29,6 +29,7 @@ import {
   type ConciergeSettings,
   type LifeState,
   type LiveWindowBinding,
+  type MemoryEntry,
   type PendingMemoryTurn,
   type VectorIndexData,
 } from './store.ts';
@@ -150,7 +151,6 @@ const PROACTIVE_PANEL_ID = 'proactive';
 /** 主动陪伴（主动搭话 / 作息）的检查节奏（毫秒）。 */
 const PROACTIVE_TICK_MS = 30_000;
 const SEARCH_LIMIT = 5;
-const AUTO_RECALL_LIMIT = 3;
 const EMBEDDING_KEY_NAME = 'CONCIERGE_EMBEDDING_KEY';
 const ASR_KEY_NAME = 'CONCIERGE_ASR_KEY';
 const SEMANTIC_MIN = 0.25;
@@ -158,6 +158,8 @@ const EMBEDDING_BATCH = 32;
 const AUTO_MEMORY_MAX_TURNS = 40;
 const AUTO_MEMORY_MAX_CHARS = 24_000;
 const AUTO_MEMORY_IDLE_MINUTES = 30;
+/** 记忆写入后的自动索引防抖：连续写入合并成一轮重建。 */
+const AUTO_INDEX_DEBOUNCE_MS = 120;
 const MEDIA_POLL_INTERVAL_MS = 800;
 /** 抖音等标题固定的媒体：识曲结果每隔多久重新核对一次，避免换歌后还拿旧歌词套。 */
 const MEDIA_RECOGNIZE_REFRESH_MS = 25_000;
@@ -449,6 +451,11 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   },
 ];
 
+/** 按工具名取声明，避免依赖数组下标（改顺序就不会错位）。 */
+const TOOL_DECL_BY_NAME: Readonly<Record<string, Omit<ToolDef, 'handler'>>> = Object.fromEntries(
+  CONCIERGE_TOOL_DECLS.map((decl) => [decl.name, decl]),
+);
+
 function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
@@ -704,6 +711,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 智能切换思考：当前是否已把宿主的当前供应商 thinking 切成开/关（null = 未知，需读一次）。 */
   private smartThinkingApplied: boolean | null = null;
   private smartThinkingBusy = false;
+  /** 宿主 web 端口缓存：不用每次切换思考都读 config.json。 */
+  private smartThinkingPortCache: { port: number | null; at: number } | null = null;
+  /** 最近一次拿到的当前供应商名，省掉一次 /api/providers 列表请求。 */
+  private smartThinkingProvider: string | null = null;
   /** 上次已判断过的用户消息游标，避免同一批重复判断。 */
   private smartThinkingLastUserCursor = 0;
   private smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
@@ -727,6 +738,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   private autoIndexError = '';
   private autoIndexTask: Promise<void> | null = null;
   private autoIndexQueued = false;
+  private autoIndexTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoIndexTimerDone: Promise<void> | null = null;
+  private autoIndexTimerResolve: (() => void) | null = null;
+  /** 上次写入派生知识库时的记忆签名；记忆没变就不重写整个文件。 */
+  private knowledgeSignature = '';
+  /** 面板状态广播合并：同一轮事件循环里多次写入只推一次最新状态。 */
+  private broadcastQueued: Record<string, unknown> | null | undefined = undefined;
+  private broadcastScheduled = false;
   private recallTask: Promise<void> | null = null;
   private recallQueued = false;
   /** 模型调用 pet_say 时拿到的气泡脚本；用来兜底它口头说“记小本本/记下了”却没调用记忆工具的情况。 */
@@ -806,7 +825,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private webSearchTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[9],
+      ...TOOL_DECL_BY_NAME.concierge_web_search,
       handler: async (args) => {
         const arg = recordOf(args);
         const query = typeof arg.query === 'string' ? arg.query.trim() : '';
@@ -962,6 +981,9 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   async stop(): Promise<void> {
     this.finishAutoMemoryTurn();
     this.clearAutoMemoryTimer();
+    this.clearAutoIndexTimer();
+    this.voicePending = [];
+    interruptSpeech();
     this.clearMediaTimer();
     this.clearDanmakuTimer();
     this.clearLiveWindowTimer();
@@ -1524,7 +1546,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private mediaTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[7],
+      ...TOOL_DECL_BY_NAME.concierge_media,
       handler: async (args) => {
         this.requireMedia();
         const arg = recordOf(args);
@@ -1682,7 +1704,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private reviewTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[8],
+      ...TOOL_DECL_BY_NAME.concierge_review,
       handler: async (args) => {
         this.requireCompanion('files');
         const arg = recordOf(args);
@@ -1801,6 +1823,13 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    * 每个功能各自算“真的开口”：自动事件递出去后，Coo 调了 pet_say/pet_ask 才把该功能的冷却从说话时算起；
    * 只 end_turn 沉默的兜底看屏不占该功能的间隔。多个功能同时递事件时各自独立结算，互不影响。
    */
+  /** 自动事件等待回应的记录：超过 45 秒还没结算（报错/被打断/没输出）就作废，避免影响后续正常轮次。 */
+  private prunePendingAutoRemarks(now = Date.now()): void {
+    for (const [kind, pending] of [...this.pendingAutoRemarks]) {
+      if (now - pending.pushedAt > 45_000) this.pendingAutoRemarks.delete(kind);
+    }
+  }
+
   private trackAutoRemarkFromTap(event: unknown): void {
     if (this.pendingAutoRemarks.size === 0) return;
     const streamEvent = event as {
@@ -1811,9 +1840,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const item = streamEvent.item;
     if (!item || item.type !== 'function_call') return;
     const now = Date.now();
-    for (const [kind, pending] of [...this.pendingAutoRemarks]) {
-      if (now - pending.pushedAt > 45_000) this.pendingAutoRemarks.delete(kind);
-    }
+    this.prunePendingAutoRemarks(now);
     if (this.pendingAutoRemarks.size === 0) return;
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
       for (const [kind, pending] of this.pendingAutoRemarks) {
@@ -2472,6 +2499,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
    */
   private inFlightAutoTurn(): boolean {
     if (!this.isConversationBusy()) return false;
+    this.prunePendingAutoRemarks();
     if (this.pendingAutoRemarks.size === 0) return false;
     try {
       const events = this.host?.store.range({ limit: 20 }) ?? [];
@@ -3176,6 +3204,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     const text = cleanSpeechText(args.script);
     if (!text) return;
     // 有自动陪聊事件在等这一轮回应 → 这是自动陪聊的回复（优先级低）；否则是正常互动。
+    this.prunePendingAutoRemarks();
     const auto = this.pendingAutoRemarks.size > 0;
     this.enqueueVoice(text, this.settings.voiceName, this.settings.voiceVolume, this.settings.voiceSpeed, auto);
   }
@@ -3534,6 +3563,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       },
       { trigger: 'flush' },
     );
+    this.prunePendingAutoRemarks(now);
     this.pendingAutoRemarks.set('self', { pushedAt: now, spoke: false });
     if (this.settings.smartThinking) void this.applyHostThinking(false);
   }
@@ -3600,6 +3630,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** 某个功能的自动事件刚递给 Coo：记下这个功能自己的冷却，并等这一轮 pet_say / end_turn 判定是否真的开口。 */
   private markCompanionEventPushed(kind: 'audio' | 'media' | 'game' | 'danmaku'): void {
     const now = Date.now();
+    this.prunePendingAutoRemarks(now);
     this.lastRemarkAt[kind] = now;
     this.pendingAutoRemarks.set(kind, { pushedAt: now, spoke: false });
     // 主动陪伴：一起听/看/玩/弹幕会改变心情，也记进「最近一起做的事」。
@@ -3681,16 +3712,22 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   }
 
   private smartThinkingPort(): number | null {
+    const now = Date.now();
+    if (this.smartThinkingPortCache && now - this.smartThinkingPortCache.at < 60_000) {
+      return this.smartThinkingPortCache.port;
+    }
+    let port: number | null = null;
     try {
       const cfg = JSON.parse(readFileSync(resolve(this.store.dataDir, '..', 'config.json'), 'utf8')) as {
         web?: { port?: unknown };
       };
-      const port = Number(cfg.web?.port);
-      if (Number.isInteger(port) && port > 0) return port;
+      const value = Number(cfg.web?.port);
+      if (Number.isInteger(value) && value > 0) port = value;
     } catch {
       // 读不到宿主配置（比如测试环境）就不动宿主设置。
     }
-    return null;
+    this.smartThinkingPortCache = { port, at: now };
+    return port;
   }
 
   /**
@@ -3705,16 +3742,24 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       const port = this.smartThinkingPort();
       if (port === null) return;
       const base = `http://127.0.0.1:${port}`;
-      const listRes = await fetch(`${base}/api/providers`, { signal: AbortSignal.timeout(3_000) });
-      if (!listRes.ok) return;
-      const list = (await listRes.json()) as { active?: unknown };
-      const name = typeof list.active === 'string' ? list.active : '';
+      let name = this.smartThinkingProvider ?? '';
+      if (!name) {
+        const listRes = await fetch(`${base}/api/providers`, { signal: AbortSignal.timeout(3_000) });
+        if (!listRes.ok) return;
+        const list = (await listRes.json()) as { active?: unknown };
+        name = typeof list.active === 'string' ? list.active : '';
+        if (name) this.smartThinkingProvider = name;
+      }
       if (!name) return;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const detailRes = await fetch(`${base}/api/providers/${encodeURIComponent(name)}`, {
           signal: AbortSignal.timeout(3_000),
         });
-        if (!detailRes.ok) return;
+        if (!detailRes.ok) {
+          // 供应商可能被改名/删除：下次重新读当前激活的供应商。
+          this.smartThinkingProvider = null;
+          return;
+        }
         const detail = (await detailRes.json()) as {
           entry?: { kind?: unknown; spec?: { thinking?: unknown; reasoningEffort?: unknown } };
           revision?: unknown;
@@ -4355,8 +4400,18 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private broadcastState(state?: Record<string, unknown>): void {
     if (this.streamClients.size === 0) return;
-    const frame = JSON.stringify({ type: 'state', state: state ?? this.panelState() });
-    for (const socket of [...this.streamClients]) this.sendState(socket, frame);
+    // 同一轮事件循环里的多次写入合并成一次推送；显式传入的状态优先，否则推送时再算最新状态。
+    this.broadcastQueued = state ?? null;
+    if (this.broadcastScheduled) return;
+    this.broadcastScheduled = true;
+    queueMicrotask(() => {
+      this.broadcastScheduled = false;
+      const queued = this.broadcastQueued;
+      this.broadcastQueued = undefined;
+      if (this.streamClients.size === 0) return;
+      const frame = JSON.stringify({ type: 'state', state: queued ?? this.panelState() });
+      for (const socket of [...this.streamClients]) this.sendState(socket, frame);
+    });
   }
 
   private panelStateAndBroadcast(): Record<string, unknown> {
@@ -4367,9 +4422,40 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   /**
    * 自动增量索引：写入后重建关键词索引；配了 embedding 就补算缺少的向量。
-   * 同时只跑一份任务；期间又有写入就等这一轮跑完再补一轮。
+   * 写入先做短防抖（连续写入合并成一轮）；同时只跑一份任务，期间又有写入就等这一轮跑完再补一轮。
    */
   private scheduleAutoIndex(): void {
+    if (this.autoIndexTask) {
+      this.autoIndexQueued = true;
+      return;
+    }
+    if (this.autoIndexTimer) return;
+    this.autoIndexTimerDone = new Promise((resolve) => {
+      this.autoIndexTimerResolve = resolve;
+    });
+    const timer = setTimeout(() => {
+      this.autoIndexTimer = null;
+      const resolve = this.autoIndexTimerResolve;
+      this.autoIndexTimerResolve = null;
+      this.autoIndexTimerDone = null;
+      resolve?.();
+      void this.runAutoIndexTask();
+    }, AUTO_INDEX_DEBOUNCE_MS);
+    timer.unref?.();
+    this.autoIndexTimer = timer;
+  }
+
+  private clearAutoIndexTimer(): void {
+    if (this.autoIndexTimer) {
+      clearTimeout(this.autoIndexTimer);
+      this.autoIndexTimer = null;
+    }
+    this.autoIndexTimerResolve?.();
+    this.autoIndexTimerResolve = null;
+    this.autoIndexTimerDone = null;
+  }
+
+  private async runAutoIndexTask(): Promise<void> {
     if (this.autoIndexTask) {
       this.autoIndexQueued = true;
       return;
@@ -4381,8 +4467,10 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
           this.autoIndexStatus = 'indexing';
           this.autoIndexError = '';
           try {
-            const index = this.ensureIndex(true);
+            const index = this.ensureIndex();
             this.broadcastState();
+            // 让合并广播先把 indexing 这一帧推出去，再继续同步的收尾（没有 embedding 时不会自然让出）。
+            await Promise.resolve();
             if (this.embeddingConfig()) await this.syncVectorIndex(index);
             this.autoIndexStatus = 'idle';
           } catch (error) {
@@ -4397,27 +4485,29 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       }
     });
     this.autoIndexTask = task;
+    await task;
   }
 
   private async waitForAutoIndex(): Promise<void> {
-    while (this.autoIndexTask) {
-      await this.autoIndexTask.catch(() => {});
+    while (this.autoIndexTimer || this.autoIndexTask) {
+      const pending = this.autoIndexTask ?? this.autoIndexTimerDone;
+      if (!pending) break;
+      await pending.catch(() => {});
     }
   }
 
   private ensureIndex(force = false): ConciergeIndex {
     if (!force && !this.indexDirty && this.index) return this.index;
     const memories = this.store.listMemories();
-    // 知识库不是独立数据：每次重建索引时都从全部记忆重新生成单文件，删除/修改也会同步。
-    this.store.syncKnowledgeFromMemories(memories);
+    // 知识库不是独立数据：从全部记忆重新生成单文件；记忆没变就不重写整个文件。
+    const signature = textDigest(JSON.stringify(memories.map((entry) => [entry.id, entry.updatedAt, entry.text])));
+    if (force || signature !== this.knowledgeSignature || !existsSync(this.store.knowledgeFile)) {
+      this.store.syncKnowledgeFromMemories(memories);
+      this.knowledgeSignature = signature;
+    }
     const index = buildIndex(memories, []);
     this.index = index;
     this.indexDirty = false;
-    try {
-      this.store.writeIndex(index);
-    } catch {
-      // The index can always be rebuilt from the data files.
-    }
     return index;
   }
 
@@ -4466,13 +4556,14 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
   /** Refresh the local vector cache for the current chunks/memories; embeddings come only from the user's endpoint. */
   private async syncVectorIndex(
     index: ConciergeIndex,
+    memories?: MemoryEntry[],
   ): Promise<{ data: VectorIndexData; config: EmbeddingConfig } | null> {
     const config = this.embeddingConfig();
     if (!config) return null;
     const needed = new Map<string, { text: string; hash: string }>();
     const addNeeded = (key: string, text: string) => needed.set(key, { text, hash: textDigest(text) });
     for (const chunk of index.chunks) addNeeded(`c:${chunk.docId}:${chunk.seq}`, chunk.text);
-    const memoryTexts = new Map(this.store.listMemories().map((memory) => [memory.id, memory.text]));
+    const memoryTexts = new Map((memories ?? this.store.listMemories()).map((memory) => [memory.id, memory.text]));
     for (const entry of index.memories) addNeeded(`m:${entry.id}`, memoryTexts.get(entry.id) ?? '');
     const saved = this.store.readVectors();
     const sameConfig = saved && saved.url === config.url && saved.model === config.model;
@@ -4499,6 +4590,11 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     for (const [key, entry] of needed) {
       if (vectors[key]) hashes[key] = entry.hash;
     }
+    const savedCount = saved ? Object.keys(saved.vectors).length : 0;
+    const changed =
+      !saved || !sameConfig || missing.length > 0 || savedCount !== Object.keys(vectors).length;
+    // 没变化就不重写整个向量文件（查询时每次都会走到这里）。
+    if (!changed && saved) return { data: saved, config };
     const data: VectorIndexData = {
       url: config.url,
       model: config.model,
@@ -4520,7 +4616,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     if (!this.embeddingConfig()) return keyword;
     let semantic: SearchHits | null = null;
     try {
-      const synced = await this.syncVectorIndex(index);
+      const synced = await this.syncVectorIndex(index, memories);
       if (!synced) return keyword;
       const [queryVec] = await embedTexts(synced.config, [query]);
       if (!queryVec) return keyword;
@@ -4627,9 +4723,8 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
     this.lastRecallCursor = message.cursor;
     const query = message.text.slice(0, 300).trim();
     if (query.length < 2) return;
-    const hits = await this
-      .hybridSearch(query, AUTO_RECALL_LIMIT)
-      .catch(() => ({ memories: [], docs: [] }));
+    // 自动回忆带的是全部记忆（按更新时间排序，最多 40 条 / 5000 字）；
+    // 不再顺带做一次用不上的检索（检索结果原本只取了恒为空的 docs）。
     const allMemories = this.store
       .listMemories()
       .slice()
@@ -4642,8 +4737,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       shownMemories.push({ id: memory.id, text });
       budget += text.length;
     }
-    const docs = hits.docs.slice(0, AUTO_RECALL_LIMIT);
-    if (shownMemories.length === 0 && docs.length === 0) return;
+    if (shownMemories.length === 0) return;
 
     const lines = [
       '【自动回忆 · 仅供参考】下面是根据用户刚才这条消息自动带上的记忆和资料。和当前话题相关就自然用上；无关就忽略，别当清单念。',
@@ -4653,12 +4747,6 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
       for (const memory of shownMemories) lines.push(`- ${memory.text}`);
       const hiddenCount = allMemories.length - shownMemories.length;
       if (hiddenCount > 0) lines.push(`- 还有 ${hiddenCount} 条记忆没展开；需要时用 concierge_search 查。`);
-    }
-    if (docs.length > 0) {
-      lines.push('可能相关的资料：');
-      for (const hit of docs) {
-        lines.push(`- 《${hit.doc.title}》：${clip(hit.snippet.replace(/\s+/g, ' '), 220)}`);
-      }
     }
     await host.pushEvent(
       {
@@ -4671,7 +4759,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
         meta: {
           query: query.slice(0, 120),
           memoryIds: shownMemories.map((memory) => memory.id),
-          docIds: docs.map((hit) => hit.doc.id),
+          docIds: [],
         },
       },
       { trigger: 'preempt' },
@@ -4704,7 +4792,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private searchTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[0],
+      ...TOOL_DECL_BY_NAME.concierge_search,
       handler: async (args) => {
         const query = typeof args.query === 'string' ? args.query.trim() : '';
         if (!query) throw new Error('query 不能为空。');
@@ -4716,7 +4804,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private rememberTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[1],
+      ...TOOL_DECL_BY_NAME.concierge_remember,
       handler: async (args) => {
         const result = this.store.addMemory(args.text);
         if (result.duplicate) return '这条已经记过了，没有重复记。';
@@ -4730,7 +4818,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private addKnowledgeTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[2],
+      ...TOOL_DECL_BY_NAME.concierge_add_knowledge,
       handler: async (args) => {
         const title = String(args.title ?? '').replace(/\s+/g, ' ').trim().slice(0, DOC_TITLE_MAX_CHARS);
         const chunks = splitForMemory(args.content);
@@ -4776,7 +4864,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private lookTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[3],
+      ...TOOL_DECL_BY_NAME.concierge_look,
       handler: async (args) => {
         if (args.target === 'file') {
           return this.lookAtFile(String(args.path ?? ''), Number(args.at ?? 0));
@@ -4797,7 +4885,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private filesTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[4],
+      ...TOOL_DECL_BY_NAME.concierge_files,
       handler: async (args) => {
         this.requireCompanion('files');
         const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
@@ -4811,7 +4899,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private controlTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[5],
+      ...TOOL_DECL_BY_NAME.concierge_control,
       handler: async (args) => {
         this.requireCompanion('control');
         const action = String(args.action ?? '');
@@ -5136,7 +5224,7 @@ private currentMemoryTurn: { user: string; assistant: string[]; at: string } | n
 
   private systemTool(): ToolDef {
     return {
-      ...CONCIERGE_TOOL_DECLS[6],
+      ...TOOL_DECL_BY_NAME.concierge_system,
       handler: async (args) => {
         this.requireSystemAdmin();
         const action = String(args.action ?? '');
