@@ -142,6 +142,7 @@ import {
   markCompanionEventPushedImpl,
   holdRemainingMsImpl,
   companionCooldownActiveImpl,
+  companionGapMsImpl,
   setCompanionPreparingImpl,
 } from './proactive-companion.ts';
 import {
@@ -1139,6 +1140,11 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   /** 每个自动陪聊功能各自的最短间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
   companionIntervalMs(): number {
     return companionIntervalMsImpl(this);
+  }
+
+  /** 每句自动陪聊之间的共用间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）。 */
+  companionGapMs(): number {
+    return companionGapMsImpl(this);
   }
 
   // ───────── 主动陪伴（主动搭话 / 作息 / 情绪 / 最近一起） ─────────

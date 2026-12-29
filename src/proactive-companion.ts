@@ -9,7 +9,7 @@ import type { BlobInput } from 'cortico/core/types.ts';
 
 import { applyEmotionEvent, clockLabel as lifeClock, decayEmotion, dreamLine, emotionSummary, formatRecentMoments, inClockWindow, proactiveBackoffFactor, proactiveDue } from './proactive.ts';
 
-import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
+import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, DEFAULT_COMPANION_GAP_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function proactivityImpl(self: ConciergeWorld): 'eager' | 'default' | 'quiet' {
     const now = Date.now();
@@ -43,6 +43,14 @@ export function companionIntervalMsImpl(self: ConciergeWorld): number {
     const seconds = Number.isFinite(value)
       ? Math.max(0, Math.min(600, Math.round(value)))
       : DEFAULT_COMPANION_INTERVAL_SECONDS;
+    return seconds * 1000;
+  }
+
+export function companionGapMsImpl(self: ConciergeWorld): number {
+    const value = self.settings.companionGapSeconds;
+    const seconds = Number.isFinite(value)
+      ? Math.max(0, Math.min(600, Math.round(value)))
+      : DEFAULT_COMPANION_GAP_SECONDS;
     return seconds * 1000;
   }
 
@@ -379,12 +387,20 @@ export function markCompanionEventPushedImpl(self: ConciergeWorld, kind: 'audio'
 
 export function holdRemainingMsImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', now = Date.now()): number {
     if (self.proactivity() === 'quiet') return PROACTIVITY_QUIET_MS;
-    return self.effectiveCompanionIntervalMs() - (now - self.lastRemarkAt[kind]);
+    const own = self.effectiveCompanionIntervalMs() - (now - self.lastRemarkAt[kind]);
+    // 每句自动陪聊之间的共用间隔：任意一个功能刚递过/刚开口，所有功能都要等够这个间隔。
+    const lastAny = Math.max(0, ...Object.values(self.lastRemarkAt));
+    const gap = self.companionGapMs() - (now - lastAny);
+    return Math.max(own, gap);
   }
 
 export function companionCooldownActiveImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku'): boolean {
     if (self.proactivity() === 'quiet') return true;
-    return self.preparingKinds.has(kind) || Date.now() - self.lastRemarkAt[kind] < self.effectiveCompanionIntervalMs();
+    if (self.preparingKinds.has(kind)) return true;
+    const now = Date.now();
+    if (now - self.lastRemarkAt[kind] < self.effectiveCompanionIntervalMs()) return true;
+    const lastAny = Math.max(0, ...Object.values(self.lastRemarkAt));
+    return now - lastAny < self.companionGapMs();
   }
 
 export function setCompanionPreparingImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {

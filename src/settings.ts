@@ -73,6 +73,8 @@ export interface ConciergeSettings {
   gameCompanion: boolean;
   /** 自动搭话最短间隔（秒）：每个自动陪聊功能各自冷却；默认 0（不等待），可在面板改。 */
   companionIntervalSeconds: number;
+  /** 自动陪聊对话间隔（秒）：Coo 每次自动陪聊开口后，所有自动陪聊（听声 / 陪看 / 游戏 / 弹幕）都至少等这么久才递下一条；默认 0（不等待）。 */
+  companionGapSeconds: number;
   /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
   smartThinking: boolean;
   /** 久别回来问候：离开电脑超过约 10 分钟，回来动鼠标/键盘时 Coo 主动打个招呼。默认开。 */
@@ -175,6 +177,7 @@ const SETTINGS_SCHEMA = {
   audioListening: bool(false),
   gameCompanion: bool(false),
   companionIntervalSeconds: numberIn(0, 0, 600, true),
+  companionGapSeconds: numberIn(0, 0, 600, true),
   smartThinking: bool(true),
   awayGreeting: bool(true),
   touchReply: bool(true),

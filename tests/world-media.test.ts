@@ -251,6 +251,44 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('自动轮已经开口后不再算在途：新画面不会再用 preempt 打断已说出的回复', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      pollMediaVisionFallback: () => Promise<void>;
+      clearMediaTimer: () => void;
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, companionIntervalSeconds: 0, companionGapSeconds: 0 });
+    internals.clearMediaTimer();
+    const screenFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 };
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 20_000;
+    internals.lastRemarkAt.media = 0;
+    world.onRunPhase({ state: 'model', running: [], enteredAt: new Date().toISOString() });
+    internals.pendingAutoRemarks.set('media', { pushedAt: Date.now(), spoke: true });
+    await internals.pollMediaVisionFallback();
+    internals.clearMediaTimer();
+    expect(host.events.filter((entry: any) => entry.type === 'concierge.media')).toHaveLength(0);
+    await world.stop();
+  });
+
   it('切视频：旧视频还在缓冲/转写的音频立刻作废，不再按旧内容接话', async () => {
     const world = makeWorld();
     const host = new FakeHost();

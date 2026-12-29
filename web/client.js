@@ -234,6 +234,11 @@ var ZH = {
   paceSave: "保存间隔",
   paceSaved: "自动搭话间隔已保存。",
   paceHint: "每个自动陪聊功能各自按此间隔冷却（听声 / 陪看 / 游戏 / 弹幕互不影响、互不等待）；跟着 Coopanion 桌宠的「回应模式」走：积极 = 按此间隔，默认 = 间隔×3（至少 10 秒，少一些），安静 = 不再主动搭话（听声 / 陪看 / 游戏 / 弹幕都不主动开口）。",
+  gapLabel: "自动陪聊对话间隔",
+  gapUnit: "秒（默认 0 = 不等待）",
+  gapSave: "保存间隔",
+  gapSaved: "自动陪聊对话间隔已保存。",
+  gapHint: "Coo 每次自动陪聊（听声 / 陪看 / 游戏 / 弹幕）开口后，所有自动陪聊都至少等这么久才会再递下一条，避免不同功能轮流接着说、气泡连着排队；0 = 不等待。",
   voiceTitle: "朗读",
   voiceSub: "气泡实时朗读：可选神经音色或本机离线语音。",
   voiceSwitchesTitle: "开关",
@@ -540,6 +545,11 @@ var EN = {
   paceSave: "Save interval",
   paceSaved: "Automatic remark interval saved.",
   paceHint: "Each automatic companion feature uses this interval for its own cooldown independently (hearing / watch-along / games / danmaku never block each other). It follows the desktop pet's response mode: eager = this interval, default = ×3 (at least 10 s, calmer), quiet = no proactive remarks at all (hearing / watch-along / games / danmaku stay silent).",
+  gapLabel: "Gap between automatic remarks",
+  gapUnit: "seconds (default 0 = no wait)",
+  gapSave: "Save gap",
+  gapSaved: "Automatic remark gap saved.",
+  gapHint: "After Coo speaks an automatic remark (hearing / watch-along / games / danmaku), every automatic feature waits at least this long before the next one is delivered, so different features don't keep talking back to back; 0 = no wait.",
   voiceTitle: "Voice",
   voiceSub: "Read reply bubbles aloud: pick a neural voice or the local offline voice.",
   voiceSwitchesTitle: "Switches",
@@ -1519,6 +1529,25 @@ function mountMedia(ctx) {
   paceRow.append(paceLabel, paceInput, paceUnit, paceButton);
   const paceHint = node("p", "concierge-switch-desc concierge-pace-hint", S.paceHint);
   list.append(paceRow, paceHint);
+  const gapRow = node("div", "concierge-voice-picker-row concierge-pace-row");
+  const gapLabel = node("label", "concierge-voice-picker-label", S.gapLabel);
+  const gapInput = node("input", "concierge-live-weight-input");
+  gapInput.type = "number";
+  gapInput.min = "0";
+  gapInput.max = "600";
+  gapInput.step = "1";
+  gapInput.setAttribute("aria-label", S.gapLabel);
+  gapInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void saveGap();
+    }
+  });
+  const gapUnit = node("span", "concierge-pace-unit", S.gapUnit);
+  const gapButton = ui.button(S.gapSave, { size: "sm", onClick: () => void saveGap() });
+  gapRow.append(gapLabel, gapInput, gapUnit, gapButton);
+  const gapHint = node("p", "concierge-switch-desc concierge-pace-hint", S.gapHint);
+  list.append(gapRow, gapHint);
   card.append(head, list);
   const asrCard = node("section", "concierge-card concierge-asr-card");
   const asrHead = node("div", "concierge-card-head");
@@ -1679,6 +1708,9 @@ function mountMedia(ctx) {
     if (paceInput && document.activeElement !== paceInput) {
       paceInput.value = String(state.settings?.companionIntervalSeconds ?? 0);
     }
+    if (gapInput && document.activeElement !== gapInput) {
+      gapInput.value = String(state.settings?.companionGapSeconds ?? 0);
+    }
   }
   function syncReplyLanguage() {
     replyLanguageSelect.value = state.settings?.replyLanguage ?? "zh";
@@ -1703,6 +1735,20 @@ function mountMedia(ctx) {
       state = await ctx.invoke("saveSettings", [{ companionIntervalSeconds: Math.round(value) }]);
       syncPaceForm();
       setStatus(S.paceSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+  async function saveGap() {
+    const value = Number(gapInput.value);
+    if (!Number.isFinite(value) || value < 0 || value > 600) {
+      setStatus(S.opError + S.gapLabel + " (0–600)", true);
+      return;
+    }
+    try {
+      state = await ctx.invoke("saveSettings", [{ companionGapSeconds: Math.round(value) }]);
+      syncPaceForm();
+      setStatus(S.gapSaved);
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }

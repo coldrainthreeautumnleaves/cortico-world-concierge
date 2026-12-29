@@ -130,6 +130,35 @@ describe('Concierge World', () => {
     expect(internals.companionIntervalMs()).toBe(600_000);
   });
 
+  it('自动陪聊对话间隔：默认 0；任意功能刚开口后，所有功能都等够这个共用间隔再递下一条（0–600 秒）', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      settings: { companionGapSeconds: number; companionIntervalSeconds: number };
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      companionGapMs: () => number;
+      companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
+      holdRemainingMs: (kind: 'audio' | 'media' | 'game' | 'danmaku') => number;
+    };
+    expect(internals.settings.companionGapSeconds).toBe(0);
+    expect(internals.companionGapMs()).toBe(0);
+    internals.settings.companionGapSeconds = 15;
+    expect(internals.companionGapMs()).toBe(15_000);
+    // 听声刚开口：陪看/游戏/弹幕也要等够 15 秒
+    internals.lastRemarkAt.audio = Date.now();
+    expect(internals.holdRemainingMs('media')).toBeGreaterThan(0);
+    expect(internals.companionCooldownActive('media')).toBe(true);
+    expect(internals.companionCooldownActive('game')).toBe(true);
+    expect(internals.companionCooldownActive('danmaku')).toBe(true);
+    // 超过 15 秒后其他功能恢复
+    internals.lastRemarkAt.audio = Date.now() - 16_000;
+    expect(internals.companionCooldownActive('media')).toBe(false);
+    // 超出 0–600 秒会被夹住
+    internals.settings.companionGapSeconds = -3;
+    expect(internals.companionGapMs()).toBe(0);
+    internals.settings.companionGapSeconds = 9_999;
+    expect(internals.companionGapMs()).toBe(600_000);
+  });
+
   it('自动搭话间隔只算真的开口：只 end_turn 不占该功能的间隔，开口后从说话时算满间隔（各功能独立）', async () => {
     const world = makeWorld();
     await world.start(new FakeHost());
@@ -487,6 +516,13 @@ describe('Concierge World', () => {
     expect(clampedHigh.settings.companionIntervalSeconds).toBe(600);
     const reloaded = await invoke(world, 'load');
     expect(reloaded.settings.companionIntervalSeconds).toBe(600);
+    expect(reloaded.settings.companionGapSeconds).toBe(0);
+    const savedGap = await invoke(world, 'saveSettings', { companionGapSeconds: 20 });
+    expect(savedGap.settings.companionGapSeconds).toBe(20);
+    const clampedGapLow = await invoke(world, 'saveSettings', { companionGapSeconds: -5 });
+    expect(clampedGapLow.settings.companionGapSeconds).toBe(0);
+    const clampedGapHigh = await invoke(world, 'saveSettings', { companionGapSeconds: 9_999 });
+    expect(clampedGapHigh.settings.companionGapSeconds).toBe(600);
   });
 
   it('自动陪聊回复语言：默认中文，可在设置里切换（中文 / English / 跟随内容）并持久化', async () => {

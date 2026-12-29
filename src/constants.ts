@@ -33,6 +33,8 @@ export const DANMAKU_PUSH_MAX = 6;
 export const DANMAKU_FRESH_MS = 8_000;
 /** 每个自动陪聊功能各自的最短间隔默认 0（不等待，有新的动静就马上递）；可在音视频面板调大当“安静模式”。 */
 export const DEFAULT_COMPANION_INTERVAL_SECONDS = 0;
+/** 每句自动陪聊之间的共用间隔默认 0（不等待）；可在音视频面板调大，避免听声/陪看/游戏/弹幕轮流接着说。 */
+export const DEFAULT_COMPANION_GAP_SECONDS = 0;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 export const DANMAKU_MOTION_STEP = 15;
 export const DANMAKU_MOTION_PREV_TTL_MS = 8_000;

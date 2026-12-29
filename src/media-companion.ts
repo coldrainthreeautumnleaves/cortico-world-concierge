@@ -430,6 +430,8 @@ export function inFlightAutoTurnImpl(self: ConciergeWorld): boolean {
     if (!self.isConversationBusy()) return false;
     self.prunePendingAutoRemarks();
     if (self.pendingAutoRemarks.size === 0) return false;
+    // 这一轮已经开口（pet_say 已发出）就不再算“在途”：preempt 取消不了已外化的输出，别把它当还能打断的旧轮。
+    if (![...self.pendingAutoRemarks.values()].some((pending) => !pending.spoke)) return false;
     return self.turnIsAuto();
   }
 
@@ -563,7 +565,11 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       if (visualChanged && isBlankScreenSample(visualSample)) return;
       if (!isNew && !visualChanged) return;
       // 自动轮在途 + 换内容/画面明显变化（新歌/新视频）：打断旧一轮，带着新内容重新问，别让旧视频的回复冒出来。
-      const preempt = autoRound && (isNew || visualChanged) && Date.now() - self.lastMediaPreemptAt >= 4_000;
+      const preempt =
+        autoRound &&
+        (isNew || visualChanged) &&
+        Date.now() - self.lastMediaPreemptAt >= 4_000 &&
+        self.holdRemainingMs('media') <= 0;
       if (busy && !preempt) return;
       if (!preempt) {
         if (self.companionCooldownActive('media')) return;
@@ -878,7 +884,7 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
     if (!change.changed && !fallbackDue) return;
     if (busy && !change.changed) return;
     // 自动轮在途 + 画面明显变化（换视频/换场景）：打断旧一轮，带着新画面重新问，避免旧视频的回复冒出来。
-    const preempt = autoRound && change.changed && now - self.lastMediaPreemptAt >= 4_000;
+    const preempt = autoRound && change.changed && now - self.lastMediaPreemptAt >= 4_000 && self.holdRemainingMs('media') <= 0;
     if (!preempt) {
       if (now - self.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
       if (self.preparingKinds.has('media')) return;

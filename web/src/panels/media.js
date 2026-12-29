@@ -91,6 +91,26 @@ function mountMedia(ctx) {
   paceRow.append(paceLabel, paceInput, paceUnit, paceButton);
   const paceHint = node('p', 'concierge-switch-desc concierge-pace-hint', S.paceHint);
   list.append(paceRow, paceHint);
+
+  const gapRow = node('div', 'concierge-voice-picker-row concierge-pace-row');
+  const gapLabel = node('label', 'concierge-voice-picker-label', S.gapLabel);
+  const gapInput = node('input', 'concierge-live-weight-input');
+  gapInput.type = 'number';
+  gapInput.min = '0';
+  gapInput.max = '600';
+  gapInput.step = '1';
+  gapInput.setAttribute('aria-label', S.gapLabel);
+  gapInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void saveGap();
+    }
+  });
+  const gapUnit = node('span', 'concierge-pace-unit', S.gapUnit);
+  const gapButton = ui.button(S.gapSave, { size: 'sm', onClick: () => void saveGap() });
+  gapRow.append(gapLabel, gapInput, gapUnit, gapButton);
+  const gapHint = node('p', 'concierge-switch-desc concierge-pace-hint', S.gapHint);
+  list.append(gapRow, gapHint);
   card.append(head, list);
 
   const asrCard = node('section', 'concierge-card concierge-asr-card');
@@ -262,6 +282,9 @@ function mountMedia(ctx) {
     if (paceInput && document.activeElement !== paceInput) {
       paceInput.value = String(state.settings?.companionIntervalSeconds ?? 0);
     }
+    if (gapInput && document.activeElement !== gapInput) {
+      gapInput.value = String(state.settings?.companionGapSeconds ?? 0);
+    }
   }
 
   function syncReplyLanguage() {
@@ -289,6 +312,21 @@ function mountMedia(ctx) {
       state = await ctx.invoke('saveSettings', [{ companionIntervalSeconds: Math.round(value) }]);
       syncPaceForm();
       setStatus(S.paceSaved);
+    } catch (error) {
+      setStatus(S.opError + errorText(error), true);
+    }
+  }
+
+  async function saveGap() {
+    const value = Number(gapInput.value);
+    if (!Number.isFinite(value) || value < 0 || value > 600) {
+      setStatus(S.opError + S.gapLabel + ' (0–600)', true);
+      return;
+    }
+    try {
+      state = await ctx.invoke('saveSettings', [{ companionGapSeconds: Math.round(value) }]);
+      syncPaceForm();
+      setStatus(S.gapSaved);
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }
