@@ -214,7 +214,7 @@ describe('Concierge World', () => {
       clearMediaTimer: () => void;
     };
     await world.start(host);
-    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, autoRemarkIntervalSeconds: 0 });
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, companionIntervalSeconds: 0 });
     internals.clearMediaTimer();
     const screenFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 };
     internals.desktop = {
@@ -267,7 +267,7 @@ describe('Concierge World', () => {
       clearMediaTimer: () => void;
     };
     await world.start(host);
-    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, autoRemarkIntervalSeconds: 0 });
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, companionIntervalSeconds: 0 });
     internals.clearMediaTimer();
     const screenFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 };
     internals.desktop = {
@@ -855,12 +855,12 @@ describe('Concierge World', () => {
   it('自动弹幕时效：待发弹幕按设定的自动搭话间隔调度，超过约 8 秒的旧候选不补回', () => {
     const world = makeWorld();
     const internals = world as unknown as {
-      settings: { autoRemarkIntervalSeconds: number };
+      settings: { companionIntervalSeconds: number };
       pendingDanmaku: Array<{ text: string; zone: string; lastSeen: number }>;
       lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       danmakuNextDelayMs: () => number;
     };
-    internals.settings.autoRemarkIntervalSeconds = 45;
+    internals.settings.companionIntervalSeconds = 45;
     internals.lastRemarkAt.danmaku = Date.now() - 2_000;
     internals.pendingDanmaku = [{ text: '主播好厉害', zone: '上部', lastSeen: Date.now() }];
     const wait = internals.danmakuNextDelayMs();
@@ -882,7 +882,7 @@ describe('Concierge World', () => {
         mediaCompanion: boolean;
         companionScreen: boolean;
         audioListening: boolean;
-        autoRemarkIntervalSeconds: number;
+        companionIntervalSeconds: number;
       };
       desktop: {
         captureSample(width?: number): Promise<{ width: number; height: number; gray: number[] }>;
@@ -916,7 +916,7 @@ describe('Concierge World', () => {
     internals.settings.mediaCompanion = true;
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
-    internals.settings.autoRemarkIntervalSeconds = 0;
+    internals.settings.companionIntervalSeconds = 0;
     Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     const nowPlaying = {
       title: '测试视频',
@@ -1002,7 +1002,7 @@ describe('Concierge World', () => {
         mediaCompanion: boolean;
         companionScreen: boolean;
         audioListening: boolean;
-        autoRemarkIntervalSeconds: number;
+        companionIntervalSeconds: number;
       };
       desktop: {
         readForegroundState(): Promise<{
@@ -1038,7 +1038,7 @@ describe('Concierge World', () => {
     internals.settings.mediaCompanion = true;
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
-    internals.settings.autoRemarkIntervalSeconds = 0;
+    internals.settings.companionIntervalSeconds = 0;
     Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     internals.lastMediaScreenshotAt = 0;
     internals.readCurrentMediaForCompanion = async () => null;

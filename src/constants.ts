@@ -31,8 +31,10 @@ export const DANMAKU_PENDING_MAX = 12;
 export const DANMAKU_PUSH_MAX = 6;
 /** 弹幕要刚出现/还在屏幕上才接：最后一次在屏幕上看到超过 8 秒的旧候选直接丢掉，不事后补回。 */
 export const DANMAKU_FRESH_MS = 8_000;
-/** 自动搭话间隔（秒）：自动陪聊（听声/陪看/游戏/弹幕）和主动搭话共用的唯一间隔设置；默认 30 秒，0 = 不等待。 */
-export const DEFAULT_AUTO_REMARK_INTERVAL_SECONDS = 30;
+/** 自动陪聊间隔（秒）：听声 / 陪看 / 游戏 / 弹幕（抖音、游戏、音乐）共用；默认 10 秒，0 = 不等待。 */
+export const DEFAULT_COMPANION_INTERVAL_SECONDS = 10;
+/** 主动搭话（正常互动）的安静间隔（分钟）：默认 15 分钟。 */
+export const DEFAULT_PROACTIVE_INTERVAL_MINUTES = 15;
 /** 视频飘屏弹幕必须连续两帧间位置明显移动才算（字幕/PPT/界面字不动，会被丢掉）。 */
 export const DANMAKU_MOTION_STEP = 15;
 export const DANMAKU_MOTION_PREV_TTL_MS = 8_000;

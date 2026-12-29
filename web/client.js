@@ -229,11 +229,11 @@ var ZH = {
   liveFiltered: "只有界面字/没有评论",
   liveEnded: "直播已结束/复盘页，已暂停",
   liveEndedWarn: "当前是直播复盘/结束页，没有实时评论；请切回直播画面后再预览并框选评论区。",
-  paceLabel: "自动搭话间隔",
-  paceUnit: "秒（默认 30；0 = 不等待）",
+  paceLabel: "自动陪聊间隔",
+  paceUnit: "秒（默认 10；0 = 不等待）",
   paceSave: "保存间隔",
-  paceSaved: "自动搭话间隔已保存。",
-  paceHint: "所有自动搭话（听声 / 陪看 / 游戏 / 弹幕，以及安静后的主动搭话）共用这一个间隔：任意一次自动搭话后至少等这么久才会再开口；主动搭话也会等用户安静这么久。跟着 Coopanion 桌宠的「回应模式」走：积极 = 按此间隔，默认 = 间隔×3（至少 10 秒），安静 = 不再主动搭话。0 = 不等待（自动陪聊有动静就递；主动搭话不会主动开口）。",
+  paceSaved: "自动陪聊间隔已保存。",
+  paceHint: "抖音 / 游戏 / 音乐等自动陪聊（听声 / 陪看 / 游戏 / 弹幕）共用这一个间隔：任意一次自动陪聊后至少等这么久才会再递下一条。跟着 Coopanion 桌宠的「回应模式」走：积极 = 按此间隔，默认 = 间隔×3（至少 10 秒），安静 = 不再主动搭话。0 = 不等待。主动搭话（正常互动）的间隔在「主动陪伴」页单独设置。",
   voiceTitle: "朗读",
   voiceSub: "气泡实时朗读：可选神经音色或本机离线语音。",
   voiceSwitchesTitle: "开关",
@@ -274,6 +274,7 @@ var ZH = {
   proactiveSwitchesTitle: "主动陪伴",
   proactiveSwitchesDesc: "由 Coo 自己决定开不开口；没命中、勿扰或睡觉时不打扰。",
   proactiveEnabledLabel: "主动搭话",
+  proactiveIntervalLabel: "安静多久后主动搭话",
   proactiveEnabledDesc: "安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口；连续没开口会自动等更久（退避）。",
   proactiveScreenLabel: "主动看一眼屏幕",
   proactiveScreenDesc: "主动搭话时附一张当前屏幕截图（需要「系统」页的看屏幕开着）。",
@@ -534,11 +535,11 @@ var EN = {
   liveFiltered: "only UI text / no comments",
   liveEnded: "live ended / recap page — paused",
   liveEndedWarn: "This is the post-live recap page with no live comments; switch back to the live picture, then preview and select the comments area again.",
-  paceLabel: "Interval between automatic remarks",
-  paceUnit: "seconds (default 30; 0 = no wait)",
+  paceLabel: "Companion remark interval",
+  paceUnit: "seconds (default 10; 0 = no wait)",
   paceSave: "Save interval",
-  paceSaved: "Automatic remark interval saved.",
-  paceHint: "All automatic remarks (hearing / watch-along / games / danmaku, plus proactive remarks after quiet time) share this one interval: after any automatic remark, wait at least this long before speaking again; proactive remarks also wait for the user to be quiet this long. It follows the desktop pet's response mode: eager = this interval, default = ×3 (at least 10 s), quiet = no proactive remarks at all. 0 = no wait (companion remarks fire right away; proactive remarks stay off).",
+  paceSaved: "Companion remark interval saved.",
+  paceHint: "Automatic companion remarks (hearing / watch-along / games / danmaku — Douyin, games, music) share this interval: after any companion remark, wait at least this long before delivering the next one. It follows the desktop pet's response mode: eager = this interval, default = ×3 (at least 10 s), quiet = no proactive remarks. 0 = no wait. The proactive remark (normal interaction) interval is set separately on the Proactive page.",
   voiceTitle: "Voice",
   voiceSub: "Read reply bubbles aloud: pick a neural voice or the local offline voice.",
   voiceSwitchesTitle: "Switches",
@@ -579,6 +580,7 @@ var EN = {
   proactiveSwitchesTitle: "Proactive companionship",
   proactiveSwitchesDesc: "Coo decides whether to speak; a missed roll, quiet hours or sleep means no interruption.",
   proactiveEnabledLabel: "Speak up after quiet time",
+  proactiveIntervalLabel: "Quiet time before speaking up",
   proactiveEnabledDesc: "After a quiet stretch, wakes Coo for a screen glance and lets it decide whether to speak; consecutive silent rounds make it wait longer (backoff).",
   proactiveScreenLabel: "Glance at the screen",
   proactiveScreenDesc: "Attaches a current screenshot when speaking up (requires 「See the screen」 in System).",
@@ -1675,7 +1677,7 @@ function mountMedia(ctx) {
   }
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
-      paceInput.value = String(state.settings?.autoRemarkIntervalSeconds ?? 30);
+      paceInput.value = String(state.settings?.companionIntervalSeconds ?? 10);
     }
   }
   function syncReplyLanguage() {
@@ -1698,7 +1700,7 @@ function mountMedia(ctx) {
       return;
     }
     try {
-      state = await ctx.invoke("saveSettings", [{ autoRemarkIntervalSeconds: Math.round(value) }]);
+      state = await ctx.invoke("saveSettings", [{ companionIntervalSeconds: Math.round(value) }]);
       syncPaceForm();
       setStatus(S.paceSaved);
     } catch (error) {
@@ -2418,6 +2420,7 @@ function mountProactive(ctx) {
     setList.append(row);
     return input;
   }
+  const intervalInput = numberRow(S.proactiveIntervalLabel, "分钟", 1, 240);
   const probabilityInput = numberRow(S.proactiveProbabilityLabel, "%", 0, 100);
   function timeRow(label) {
     const row = node("div", "concierge-voice-picker-row concierge-pace-row");
@@ -2495,6 +2498,7 @@ function mountProactive(ctx) {
   function sync() {
     const settings = state.settings ?? {};
     for (const item of rows) boxes[item.key].setChecked(Boolean(settings[item.key]));
+    intervalInput.value = String(settings.proactiveIntervalMinutes ?? 15);
     probabilityInput.value = String(settings.proactiveProbability ?? 60);
     quietRange.from.value = settings.proactiveQuietStart ?? "23:00";
     quietRange.to.value = settings.proactiveQuietEnd ?? "08:00";
@@ -2528,13 +2532,15 @@ function mountProactive(ctx) {
     }
   }
   async function saveAll() {
+    const interval = Number(intervalInput.value);
     const probability = Number(probabilityInput.value);
-    if (!Number.isFinite(probability) || probability < 0 || probability > 100) {
+    if (!Number.isFinite(interval) || interval < 1 || interval > 240 || !Number.isFinite(probability) || probability < 0 || probability > 100) {
       setStatus(S.opError + S.proactiveRangeError, true);
       return;
     }
     try {
       state = await ctx.invoke("saveSettings", [{
+        proactiveIntervalMinutes: Math.round(interval),
         proactiveProbability: Math.round(probability),
         proactiveQuietStart: quietRange.from.value,
         proactiveQuietEnd: quietRange.to.value,

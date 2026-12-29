@@ -85,18 +85,21 @@ async function invoke(world: ConciergeWorld, method: string, arg?: unknown): Pro
 }
 
 describe('Concierge World', () => {
-  it('自动搭话间隔：默认 30 秒，所有自动陪聊与主动搭话共用一个间隔（0–86400 秒）', () => {
+  it('自动陪聊间隔：默认 10 秒，听声/陪看/游戏/弹幕共用；主动搭话的间隔单独设置（默认 15 分钟）', () => {
     const world = makeWorld();
     const internals = world as unknown as {
-      settings: { autoRemarkIntervalSeconds: number };
-      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku' | 'self', number>;
+      settings: { companionIntervalSeconds: number; proactiveIntervalMinutes: number };
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       preparingKinds: Set<'audio' | 'media' | 'game' | 'danmaku'>;
-      autoRemarkIntervalMs: () => number;
+      companionIntervalMs: () => number;
+      proactiveIntervalMs: () => number;
       holdRemainingMs: (kind: 'audio' | 'media' | 'game' | 'danmaku', now?: number) => number;
       companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
     };
-    expect(internals.settings.autoRemarkIntervalSeconds).toBe(30);
-    expect(internals.autoRemarkIntervalMs()).toBe(30_000);
+    expect(internals.settings.companionIntervalSeconds).toBe(10);
+    expect(internals.companionIntervalMs()).toBe(10_000);
+    expect(internals.settings.proactiveIntervalMinutes).toBe(15);
+    expect(internals.proactiveIntervalMs()).toBe(900_000);
     // 任意一个功能刚开口：所有自动陪聊都要等够这个共用间隔
     internals.lastRemarkAt.audio = Date.now();
     expect(internals.holdRemainingMs('audio')).toBeGreaterThan(0);
@@ -104,47 +107,44 @@ describe('Concierge World', () => {
     expect(internals.companionCooldownActive('media')).toBe(true);
     expect(internals.companionCooldownActive('game')).toBe(true);
     expect(internals.companionCooldownActive('danmaku')).toBe(true);
-    internals.lastRemarkAt.audio = Date.now() - 31_000;
+    internals.lastRemarkAt.audio = Date.now() - 11_000;
     expect(internals.companionCooldownActive('media')).toBe(false);
-    // 主动搭话刚递出也算一次自动搭话：其他功能也要等
-    internals.lastRemarkAt.self = Date.now();
-    expect(internals.companionCooldownActive('media')).toBe(true);
-    internals.lastRemarkAt.self = 0;
+    internals.lastRemarkAt.audio = 0;
     // 某个功能在准备中（如陪看在转写/截图）只锁它自己，不阻塞其他功能。
     internals.preparingKinds.add('game');
     expect(internals.companionCooldownActive('game')).toBe(true);
     expect(internals.companionCooldownActive('media')).toBe(false);
     internals.preparingKinds.delete('game');
     // 改成 30 秒后按 30 秒生效。
-    internals.settings.autoRemarkIntervalSeconds = 30;
-    expect(internals.autoRemarkIntervalMs()).toBe(30_000);
+    internals.settings.companionIntervalSeconds = 30;
+    expect(internals.companionIntervalMs()).toBe(30_000);
     internals.lastRemarkAt.danmaku = Date.now() - 31_000;
     expect(internals.companionCooldownActive('danmaku')).toBe(false);
     internals.lastRemarkAt.danmaku = Date.now() - 29_000;
     expect(internals.companionCooldownActive('danmaku')).toBe(true);
     internals.lastRemarkAt.danmaku = 0;
     // 超出 0–86400 秒会被夹住。
-    internals.settings.autoRemarkIntervalSeconds = -5;
-    expect(internals.autoRemarkIntervalMs()).toBe(0);
-    internals.settings.autoRemarkIntervalSeconds = 99_999;
-    expect(internals.autoRemarkIntervalMs()).toBe(86_400_000);
+    internals.settings.companionIntervalSeconds = -5;
+    expect(internals.companionIntervalMs()).toBe(0);
+    internals.settings.companionIntervalSeconds = 99_999;
+    expect(internals.companionIntervalMs()).toBe(86_400_000);
   });
 
-  it('自动搭话间隔只算真的开口：只 end_turn 不占间隔，开口后从说话时算满（所有功能共用）', async () => {
+  it('自动陪聊间隔只算真的开口：只 end_turn 不占间隔，开口后从说话时算满（所有自动陪聊共用）', async () => {
     const world = makeWorld();
     await world.start(new FakeHost());
     const tap = world.outputTap();
     expect(tap).toBeTruthy();
     const internals = world as unknown as {
-      settings: { autoRemarkIntervalSeconds: number };
+      settings: { companionIntervalSeconds: number };
       lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku' | 'self', number>;
-      autoRemarkIntervalMs: () => number;
+      companionIntervalMs: () => number;
       companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
       markCompanionEventPushed: (kind: 'audio' | 'media' | 'game' | 'danmaku') => void;
     };
-    internals.settings.autoRemarkIntervalSeconds = 45;
+    internals.settings.companionIntervalSeconds = 45;
     const remaining = (kind: 'audio' | 'media' | 'game' | 'danmaku') =>
-      internals.autoRemarkIntervalMs() - (Date.now() - Math.max(0, ...Object.values(internals.lastRemarkAt)));
+      internals.companionIntervalMs() - (Date.now() - Math.max(0, ...Object.values(internals.lastRemarkAt)));
     // 游戏事件递出去、Coo 只调用 end_turn 没开口：不算一次自动搭话，不占游戏的间隔。
     internals.markCompanionEventPushed('game');
     expect(remaining('game')).toBeGreaterThan(44_000);
@@ -173,7 +173,7 @@ describe('Concierge World', () => {
   it('每个功能各自独立执行：准备锁各自独立，自动搭话间隔共用', () => {
     const world = makeWorld();
     const internals = world as unknown as {
-      settings: { audioListening: boolean; autoRemarkIntervalSeconds: number };
+      settings: { audioListening: boolean; companionIntervalSeconds: number };
       audioCapture: unknown;
       lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       preparingKinds: Set<'audio' | 'media' | 'game' | 'danmaku'>;
@@ -182,7 +182,7 @@ describe('Concierge World', () => {
     };
     internals.settings.audioListening = true;
     internals.audioCapture = {};
-    internals.settings.autoRemarkIntervalSeconds = 20;
+    internals.settings.companionIntervalSeconds = 20;
     // 听声刚开口：所有自动陪聊都要等够这个共用间隔。
     internals.lastRemarkAt.audio = Date.now();
     expect(internals.holdRemainingMs('audio')).toBeGreaterThan(19_000);
@@ -289,16 +289,16 @@ describe('Concierge World', () => {
   it('主动搭话跟着桌宠回应模式：积极按设定间隔，默认拉长到 3 倍（至少 10 秒），安静不再主动开口', async () => {
     const world = makeWorld();
     const internals = world as unknown as {
-      settings: { autoRemarkIntervalSeconds: number };
+      settings: { companionIntervalSeconds: number };
       lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       store: { dataDir: string };
       proactivity: () => 'eager' | 'default' | 'quiet';
       proactivityCache: unknown;
-      effectiveAutoRemarkIntervalMs: () => number;
+      effectiveCompanionIntervalMs: () => number;
       holdRemainingMs: (kind: 'audio' | 'media' | 'game' | 'danmaku', now?: number) => number;
       companionCooldownActive: (kind: 'audio' | 'media' | 'game' | 'danmaku') => boolean;
     };
-    internals.settings.autoRemarkIntervalSeconds = 5;
+    internals.settings.companionIntervalSeconds = 5;
     const hostConfig = join(internals.store.dataDir, '..', 'config.json');
     const setWake = (wakeOn: string) => {
       writeFileSync(hostConfig, JSON.stringify({ worlds: { 'desktop-pet': { touch: { enabled: true, wakeOn } } } }), 'utf8');
@@ -306,18 +306,18 @@ describe('Concierge World', () => {
     };
     // 读不到宿主配置：保持原来的行为（按设定间隔）
     expect(internals.proactivity()).toBe('eager');
-    expect(internals.effectiveAutoRemarkIntervalMs()).toBe(5_000);
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
     // 积极：按设定间隔
     setWake('all');
     expect(internals.proactivity()).toBe('eager');
-    expect(internals.effectiveAutoRemarkIntervalMs()).toBe(5_000);
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
     // 默认：间隔 ×3（至少 10 秒）
     setWake('poke');
     expect(internals.proactivity()).toBe('default');
-    expect(internals.effectiveAutoRemarkIntervalMs()).toBe(15_000);
-    internals.settings.autoRemarkIntervalSeconds = 0;
-    expect(internals.effectiveAutoRemarkIntervalMs()).toBe(10_000);
-    internals.settings.autoRemarkIntervalSeconds = 5;
+    expect(internals.effectiveCompanionIntervalMs()).toBe(15_000);
+    internals.settings.companionIntervalSeconds = 0;
+    expect(internals.effectiveCompanionIntervalMs()).toBe(10_000);
+    internals.settings.companionIntervalSeconds = 5;
     // 自定义按默认算
     setWake('custom');
     expect(internals.proactivity()).toBe('default');
@@ -331,7 +331,7 @@ describe('Concierge World', () => {
     // 切回积极立刻恢复
     setWake('all');
     expect(internals.proactivity()).toBe('eager');
-    expect(internals.effectiveAutoRemarkIntervalMs()).toBe(5_000);
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
     internals.lastRemarkAt.audio = Date.now();
     expect(internals.companionCooldownActive('audio')).toBe(true);
     internals.lastRemarkAt.audio = Date.now() - 6_000;
@@ -347,7 +347,8 @@ describe('Concierge World', () => {
       envPromptVars: () => Record<string, string>;
     };
     expect(internals.settings.proactiveEnabled).toBe(true);
-    expect(internals.settings.autoRemarkIntervalSeconds).toBe(30);
+    expect(internals.settings.companionIntervalSeconds).toBe(10);
+    expect(internals.settings.proactiveIntervalMinutes).toBe(15);
     expect(internals.settings.proactiveProbability).toBe(60);
     expect(internals.settings.proactiveScreen).toBe(true);
     expect(internals.settings.proactiveQuietStart).toBe('23:00');
@@ -361,12 +362,14 @@ describe('Concierge World', () => {
     expect(internals.envPromptVars()['proactive']).toContain('pet_say');
     expect(internals.envPromptVars()['mood']).toContain('精力');
     const saved = await invoke(world, 'saveSettings', {
-      autoRemarkIntervalSeconds: 99_999,
+      companionIntervalSeconds: 99_999,
+      proactiveIntervalMinutes: 999,
       proactiveProbability: 150,
       proactiveQuietStart: '25:00',
       proactivePrompt: 'hello {time}',
     });
-    expect(saved.settings.autoRemarkIntervalSeconds).toBe(86400);
+    expect(saved.settings.companionIntervalSeconds).toBe(86400);
+    expect(saved.settings.proactiveIntervalMinutes).toBe(240);
     expect(saved.settings.proactiveProbability).toBe(100);
     expect(saved.settings.proactiveQuietStart).toBe('23:00');
     expect(saved.settings.proactivePrompt).toBe('hello {time}');
@@ -394,7 +397,7 @@ describe('Concierge World', () => {
     const now = Date.now();
     Object.assign(internals.settings, {
       proactiveEnabled: true,
-      autoRemarkIntervalSeconds: 900,
+      proactiveIntervalMinutes: 15,
       proactiveProbability: 100,
       proactiveScreen: false,
       rhythmEnabled: false,
@@ -420,7 +423,6 @@ describe('Concierge World', () => {
     // 开口了 → 退避归零、交情涨
     internals.life.lastProactiveAt = now - 40 * 60_000;
     internals.life.lastInteractionAt = now - 40 * 60_000;
-    internals.lastRemarkAt.self = now - 40 * 60_000;
     await internals.proactiveTick();
     expect(self()).toHaveLength(2);
     const bondBefore = internals.life.bond;
@@ -448,7 +450,7 @@ describe('Concierge World', () => {
     const sleepEnd = new Date(now.getTime() + 2 * 60_000);
     Object.assign(internals.settings, {
       proactiveEnabled: true,
-      autoRemarkIntervalSeconds: 60,
+      proactiveIntervalMinutes: 1,
       proactiveProbability: 100,
       proactiveScreen: false,
       rhythmEnabled: true,
@@ -472,18 +474,26 @@ describe('Concierge World', () => {
     expect(rhythm[0].text).toContain('【作息】');
   });
 
-  it('自动搭话间隔保存：saveSettings 持久化并夹在 0–86400 秒（默认 30）', async () => {
+  it('自动陪聊间隔与主动搭话间隔保存：saveSettings 持久化并夹紧范围', async () => {
     const world = makeWorld();
     const initial = await invoke(world, 'load');
-    expect(initial.settings.autoRemarkIntervalSeconds).toBe(30);
-    const saved = await invoke(world, 'saveSettings', { autoRemarkIntervalSeconds: 30 });
-    expect(saved.settings.autoRemarkIntervalSeconds).toBe(30);
-    const clampedLow = await invoke(world, 'saveSettings', { autoRemarkIntervalSeconds: -5 });
-    expect(clampedLow.settings.autoRemarkIntervalSeconds).toBe(0);
-    const clampedHigh = await invoke(world, 'saveSettings', { autoRemarkIntervalSeconds: 99_999 });
-    expect(clampedHigh.settings.autoRemarkIntervalSeconds).toBe(86400);
+    expect(initial.settings.companionIntervalSeconds).toBe(10);
+    expect(initial.settings.proactiveIntervalMinutes).toBe(15);
+    const saved = await invoke(world, 'saveSettings', { companionIntervalSeconds: 30 });
+    expect(saved.settings.companionIntervalSeconds).toBe(30);
+    const clampedLow = await invoke(world, 'saveSettings', { companionIntervalSeconds: -5 });
+    expect(clampedLow.settings.companionIntervalSeconds).toBe(0);
+    const clampedHigh = await invoke(world, 'saveSettings', { companionIntervalSeconds: 99_999 });
+    expect(clampedHigh.settings.companionIntervalSeconds).toBe(86400);
+    const savedProactive = await invoke(world, 'saveSettings', { proactiveIntervalMinutes: 30 });
+    expect(savedProactive.settings.proactiveIntervalMinutes).toBe(30);
+    const clampedProactiveLow = await invoke(world, 'saveSettings', { proactiveIntervalMinutes: 0 });
+    expect(clampedProactiveLow.settings.proactiveIntervalMinutes).toBe(1);
+    const clampedProactiveHigh = await invoke(world, 'saveSettings', { proactiveIntervalMinutes: 999 });
+    expect(clampedProactiveHigh.settings.proactiveIntervalMinutes).toBe(240);
     const reloaded = await invoke(world, 'load');
-    expect(reloaded.settings.autoRemarkIntervalSeconds).toBe(86400);
+    expect(reloaded.settings.companionIntervalSeconds).toBe(86400);
+    expect(reloaded.settings.proactiveIntervalMinutes).toBe(240);
   });
 
   it('自动陪聊回复语言：默认中文，可在设置里切换（中文 / English / 跟随内容）并持久化', async () => {
@@ -614,7 +624,7 @@ describe('Concierge World', () => {
     expect(constants).toContain('GAME_ACTIVE_POLL_INTERVAL_MS = 800');
     expect(constants).toContain('VISION_MIN_PUSH_GAP_MS = 10_000');
     expect(constants).toContain('VISION_SAMPLE_INTERVAL_MS = 800');
-    expect(constants).toContain('DEFAULT_AUTO_REMARK_INTERVAL_SECONDS = 30');
+    expect(constants).toContain('DEFAULT_COMPANION_INTERVAL_SECONDS = 10');
   });
 
   it('实时画面分析陪玩：画面变化才抓图递事件，画面不变不重复看，静帧约每分钟兜底', async () => {
@@ -628,7 +638,7 @@ describe('Concierge World', () => {
         gameCompanion: boolean;
         companionScreen: boolean;
         audioListening: boolean;
-        autoRemarkIntervalSeconds: number;
+        companionIntervalSeconds: number;
       };
       desktop: {
         readForegroundState(): Promise<{
@@ -660,7 +670,7 @@ describe('Concierge World', () => {
     internals.settings.gameCompanion = true;
     internals.settings.companionScreen = true;
     internals.settings.audioListening = false;
-    internals.settings.autoRemarkIntervalSeconds = 0;
+    internals.settings.companionIntervalSeconds = 0;
     Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     let gray = Array(32 * 18).fill(80);
     let captures = 0;
@@ -826,7 +836,7 @@ describe('聊天顺序：自动陪聊不混进用户这一轮', () => {
     const now = Date.now();
     Object.assign(internals.settings, {
       proactiveEnabled: true,
-      autoRemarkIntervalSeconds: 900,
+      proactiveIntervalMinutes: 15,
       proactiveProbability: 100,
       proactiveScreen: false,
       rhythmEnabled: false,
@@ -879,7 +889,7 @@ describe('称呼与提示词', () => {
     expect(internals.userLabel()).toBe('小冷');
     expect(internals.envPromptVars()['user.name']).toBe('小冷');
     internals.host = host;
-    Object.assign(internals.settings, { gameCompanion: true, companionScreen: true, autoRemarkIntervalSeconds: 0 });
+    Object.assign(internals.settings, { gameCompanion: true, companionScreen: true, companionIntervalSeconds: 0 });
     Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
     internals.desktop = {
       readForegroundState: async () => ({ active: true, process: 'YuanShen', title: '原神', fullscreen: true, state: 2, width: 1600, height: 900 }),

@@ -260,7 +260,7 @@ function mountMedia(ctx) {
 
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
-      paceInput.value = String(state.settings?.autoRemarkIntervalSeconds ?? 30);
+      paceInput.value = String(state.settings?.companionIntervalSeconds ?? 10);
     }
   }
 
@@ -286,7 +286,7 @@ function mountMedia(ctx) {
       return;
     }
     try {
-      state = await ctx.invoke('saveSettings', [{ autoRemarkIntervalSeconds: Math.round(value) }]);
+      state = await ctx.invoke('saveSettings', [{ companionIntervalSeconds: Math.round(value) }]);
       syncPaceForm();
       setStatus(S.paceSaved);
     } catch (error) {

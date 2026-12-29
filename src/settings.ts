@@ -71,8 +71,8 @@ export interface ConciergeSettings {
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
   gameCompanion: boolean;
-  /** 自动搭话间隔（秒）：自动陪聊（听声 / 陪看 / 游戏 / 弹幕）共用，主动搭话也用它作为安静时长；默认 30，0 = 不等待（主动搭话不会主动开口）。 */
-  autoRemarkIntervalSeconds: number;
+  /** 自动陪聊间隔（秒）：听声 / 陪看 / 游戏 / 弹幕（抖音、游戏、音乐）共用；默认 10，0 = 不等待。 */
+  companionIntervalSeconds: number;
   /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
   smartThinking: boolean;
   /** 久别回来问候：离开电脑超过约 10 分钟，回来动鼠标/键盘时 Coo 主动打个招呼。默认开。 */
@@ -81,6 +81,8 @@ export interface ConciergeSettings {
   touchReply: boolean;
   /** 主动搭话（自主发言）：安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口。默认开。 */
   proactiveEnabled: boolean;
+  /** 主动搭话（正常互动）的安静间隔（分钟，1–240）：安静够这么久才叫醒一次。默认 15。 */
+  proactiveIntervalMinutes: number;
   /** 主动搭话的命中概率（%，0–100）：到点按这个概率叫醒，没命中就不打扰。默认 60。 */
   proactiveProbability: number;
   /** 主动搭话时顺手看一眼屏幕（附当前截图）。默认开。 */
@@ -172,7 +174,8 @@ const SETTINGS_SCHEMA = {
   voiceSpeed: numberIn(1.5, 0.5, 2),
   audioListening: bool(false),
   gameCompanion: bool(false),
-  autoRemarkIntervalSeconds: numberIn(30, 0, 86400, true),
+  companionIntervalSeconds: numberIn(10, 0, 86400, true),
+  proactiveIntervalMinutes: numberIn(15, 1, 240, true),
   smartThinking: bool(true),
   awayGreeting: bool(true),
   touchReply: bool(true),
