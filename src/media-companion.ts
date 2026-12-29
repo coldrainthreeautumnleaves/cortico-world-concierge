@@ -562,8 +562,8 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       // 换视频的转场/加载白屏：别把它当当前画面递出去，等真正的画面出现再算变化。
       if (visualChanged && isBlankScreenSample(visualSample)) return;
       if (!isNew && !visualChanged) return;
-      // 自动轮在途 + 换内容（新歌/新视频）：打断旧一轮，带着新内容重新问，别让旧视频的回复冒出来。
-      const preempt = autoRound && isNew && Date.now() - self.lastMediaPreemptAt >= 4_000;
+      // 自动轮在途 + 换内容/画面明显变化（新歌/新视频）：打断旧一轮，带着新内容重新问，别让旧视频的回复冒出来。
+      const preempt = autoRound && (isNew || visualChanged) && Date.now() - self.lastMediaPreemptAt >= 4_000;
       if (busy && !preempt) return;
       if (!preempt) {
         if (self.companionCooldownActive('media')) return;
@@ -700,7 +700,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
         isNew
-          ? '这是新换的内容（不是同一段视频里的画面变化）：只聊现在这段，不要提上一个视频/上一首歌的人物、画面或情节，也不要延续上一条回复。'
+          ? '这是新换的内容（不是同一段视频里的画面变化）：只聊现在这段，不要提上一个视频/上一首歌的人物、画面或情节，也不要延续上一条回复；之前聊过的视频、歌曲和你说过的话都作废，不要再提，也不要接着上一句说。'
           : '',
         visualTrigger && !isNew
           ? '这是同一段视频/直播里刚出现明显变化的画面（实时画面分析抓拍，不是换了内容）：根据当前画面和听到的声音自然反应，别当新视频重头介绍，也别重复刚才说过的。'
@@ -752,10 +752,9 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
           },
     { trigger: preempt ? 'preempt' : 'flush' },
   );
-  if (preempt) {
-    self.lastMediaPreemptAt = Date.now();
-    self.dropStaleSpeechForSwitch();
-  }
+  if (preempt) self.lastMediaPreemptAt = Date.now();
+  // 不管旧轮是否已经结束，只要递出了新内容/新画面，旧视频还在排队或正在读的自动陪聊就作废。
+  self.dropStaleSpeechForSwitch();
   self.markCompanionEventPushed('media');
   const mediaLabel = `${effectiveNow.title}${effectiveNow.artist ? ` — ${effectiveNow.artist}` : ''}`;
   self.recordScreen(mediaLabel);
@@ -900,7 +899,7 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
       const lines = [
         `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的屏幕画面。`,
         '先看画面判断现在放的是什么：是视频、直播、游戏、音乐播放器/歌曲封面，还是别的桌面内容；再想一下（需要就查一查）。同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐在旁边一起看的朋友：说说你注意到的画面、感受或小吐槽；别做逐帧解说、别播报进度、别编画面里没有的东西，也别猜歌名或把画面里的内容硬说成正在播放的歌曲。',
-        '如果画面里已经换成了另一个视频，只聊现在这个；不要提上一个视频的人物、画面或情节，也不要延续上一条回复。',
+        '这是刚抓的新画面（可能已经换到下一个视频）：只根据这一张图和下面的文字回应；之前聊过的视频、人物、情节和你说过的话都作废，不要再提，也不要接着上一句说。',
         SELF_ON_SCREEN_RULE,
         self.replyLanguageRule('media'),
         '不要提这条提醒，也不要说“检测到你在看”。',
@@ -932,10 +931,9 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
         },
         { trigger: preempt ? 'preempt' : 'flush' },
       );
-      if (preempt) {
-        self.lastMediaPreemptAt = Date.now();
-        self.dropStaleSpeechForSwitch();
-      }
+      if (preempt) self.lastMediaPreemptAt = Date.now();
+      // 新画面递出后，旧视频还在排队或正在读的自动陪聊作废。
+      self.dropStaleSpeechForSwitch();
       self.markCompanionEventPushed('media');
       self.lastMediaFallbackSample = sample;
       self.lastMediaScreenshotAt = Date.now();

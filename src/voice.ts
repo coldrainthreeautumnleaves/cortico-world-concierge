@@ -30,8 +30,8 @@ export function speakBubbleFromTapImpl(self: ConciergeWorld, event: unknown): vo
   }
 
 export function enqueueVoiceImpl(self: ConciergeWorld, text: string, voiceName = self.settings.voiceName, volume = self.settings.voiceVolume, speed = self.settings.voiceSpeed, auto = false): Promise<void> {
-    // 正常互动的新气泡优先：把还没读的旧自动陪聊朗读丢掉，别让用户先听到旧的自动陪聊再听到自己的回复。
-    if (!auto) self.voicePending = self.voicePending.filter((item) => !item.auto);
+    // 新气泡一进来，还没读的旧自动陪聊朗读就作废：正常回复优先，新视频/新事件的新自动回复也不该排在旧视频的话后面。
+    self.voicePending = self.voicePending.filter((item) => !item.auto);
     self.voicePending.push({ text, voiceName, volume, speed, auto });
     // 队列最多留 4 条；超了先丢最旧的自动陪聊条，正常互动的朗读尽量保住。
     while (self.voicePending.length > 4) {
@@ -39,8 +39,8 @@ export function enqueueVoiceImpl(self: ConciergeWorld, text: string, voiceName =
       self.voicePending.splice(idx >= 0 ? idx : 0, 1);
     }
     if (self.voiceRunning) {
-      // 正常互动的朗读可以打断自动陪聊；自动陪聊不能打断正常互动；同级的按 1.2 秒规则互相打断。
-      const canPreempt = auto ? !self.voiceCurrentAuto : true;
+      // 正常互动的朗读可以打断自动陪聊；自动陪聊不能打断正常互动；自动陪聊之间（新视频 vs 旧视频）按 1.2 秒规则互相打断，旧话不再接着读完。
+      const canPreempt = auto ? self.voiceCurrentAuto : true;
       if (canPreempt && Date.now() - self.voiceStartedAt > 1_200) interruptSpeech();
     } else {
       self.voiceRunning = self.drainVoiceQueue();

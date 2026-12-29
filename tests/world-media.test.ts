@@ -425,8 +425,8 @@ describe('Concierge World', () => {
     await internals.pollMediaVisionFallback();
     const events = host.events.filter((entry) => entry.type === 'concierge.media');
     expect(events).toHaveLength(1);
-    expect(events[0].text).toContain('如果画面里已经换成了另一个视频');
-    expect(events[0].text).toContain('不要提上一个视频');
+    expect(events[0].text).toContain('之前聊过的视频、人物、情节和你说过的话都作废');
+    expect(events[0].text).toContain('不要再提');
     await world.stop();
   });
 
@@ -1115,6 +1115,57 @@ describe('聊天顺序：用户消息先到，自动陪看让路', () => {
     expect(internals.isConversationBusy()).toBe(true);
     world.onRunPhase({ state: 'idle', running: [], enteredAt: new Date().toISOString() });
     expect(internals.isConversationBusy()).toBe(false);
+    await world.stop();
+  });
+});
+
+describe('新视频作废旧视频回复', () => {
+  it('抖音兜底画面变化后，旧视频还没读的自动朗读立刻作废（旧轮已经结束也生效）', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      voicePending: Array<{ text: string; auto: boolean }>;
+      voiceRunning: Promise<void> | null;
+      voiceCurrentAuto: boolean;
+      voiceStartedAt: number;
+      pollMediaVisionFallback: () => Promise<void>;
+      clearMediaTimer: () => void;
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true });
+    internals.clearMediaTimer();
+    const screenFrame = { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1920, screenHeight: 1080, originX: 0, originY: 0 };
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: [10, 200, 30, 180, 220, 40, 90, 150, 60, 170, 20, 230, 80, 120, 200, 50] }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    const oldSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = oldSample;
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 20_000;
+    internals.lastRemarkAt.media = 0;
+    // 旧视频的回复已经生成完、正在读；新的画面又来了
+    internals.voiceRunning = new Promise<void>(() => {});
+    internals.voiceCurrentAuto = true;
+    internals.voiceStartedAt = Date.now() - 5_000;
+    internals.voicePending = [{ text: '旧视频还没读的话', auto: true }];
+    await internals.pollMediaVisionFallback();
+    internals.clearMediaTimer();
+    expect(host.events.filter((entry: any) => entry.type === 'concierge.media')).toHaveLength(1);
+    expect(internals.voicePending.filter((item) => item.auto)).toHaveLength(0);
+    // 新视频的新自动回复进来时，也不会把旧视频的话重新排到前面
+    void world.enqueueVoice('新视频的回复', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['新视频的回复']);
     await world.stop();
   });
 });

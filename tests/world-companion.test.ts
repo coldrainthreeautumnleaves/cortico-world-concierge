@@ -788,6 +788,30 @@ describe('聊天顺序：自动陪聊不混进用户这一轮', () => {
     expect(internals.voicePending.map((item) => item.text)).toEqual(['正常回复']);
   });
 
+  it('自动陪聊之间：新视频的新朗读会打断旧视频的朗读，没读的旧自动朗读也作废', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      voicePending: Array<{ text: string; auto: boolean }>;
+      voiceRunning: Promise<void> | null;
+      voiceStartedAt: number;
+      voiceCurrentAuto: boolean;
+      enqueueVoice: (text: string, voiceName?: string, volume?: number, speed?: number, auto?: boolean) => Promise<void>;
+    };
+    internals.voiceRunning = new Promise<void>(() => {});
+    internals.voiceStartedAt = Date.now() - 5_000;
+    internals.voiceCurrentAuto = true;
+    void internals.enqueueVoice('旧视频的话', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['旧视频的话']);
+    void internals.enqueueVoice('新视频的话', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['新视频的话']);
+    // 正常互动还在读时，自动陪聊不能打断，只能排在后面
+    internals.voiceCurrentAuto = false;
+    internals.voicePending = [];
+    void internals.enqueueVoice('正常互动', undefined, undefined, undefined, false);
+    void internals.enqueueVoice('自动陪聊', undefined, undefined, undefined, true);
+    expect(internals.voicePending.map((item) => item.text)).toEqual(['正常互动', '自动陪聊']);
+  });
+
   it('用户离开时不主动搭话，刚问候回来 1 分钟内也不接着发', async () => {
     const world = makeWorld();
     const host = new FakeHost();
