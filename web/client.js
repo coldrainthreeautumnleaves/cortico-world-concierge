@@ -229,16 +229,11 @@ var ZH = {
   liveFiltered: "只有界面字/没有评论",
   liveEnded: "直播已结束/复盘页，已暂停",
   liveEndedWarn: "当前是直播复盘/结束页，没有实时评论；请切回直播画面后再预览并框选评论区。",
-  paceLabel: "自动搭话最短间隔",
-  paceUnit: "秒（默认 0 = 不等待）",
+  paceLabel: "自动搭话间隔",
+  paceUnit: "秒（默认 60；0 = 不等待）",
   paceSave: "保存间隔",
   paceSaved: "自动搭话间隔已保存。",
-  paceHint: "每个自动陪聊功能各自按此间隔冷却（听声 / 陪看 / 游戏 / 弹幕互不影响、互不等待）；跟着 Coopanion 桌宠的「回应模式」走：积极 = 按此间隔，默认 = 间隔×3（至少 10 秒，少一些），安静 = 不再主动搭话（听声 / 陪看 / 游戏 / 弹幕都不主动开口）。",
-  gapLabel: "自动陪聊对话间隔",
-  gapUnit: "秒（默认 0 = 不等待）",
-  gapSave: "保存间隔",
-  gapSaved: "自动陪聊对话间隔已保存。",
-  gapHint: "Coo 每次自动陪聊（听声 / 陪看 / 游戏 / 弹幕）开口后，所有自动陪聊都至少等这么久才会再递下一条，避免不同功能轮流接着说、气泡连着排队；0 = 不等待。",
+  paceHint: "所有自动搭话（听声 / 陪看 / 游戏 / 弹幕，以及安静后的主动搭话）共用这一个间隔：任意一次自动搭话后至少等这么久才会再开口；主动搭话也会等用户安静这么久。跟着 Coopanion 桌宠的「回应模式」走：积极 = 按此间隔，默认 = 间隔×3（至少 10 秒），安静 = 不再主动搭话。0 = 不等待（自动陪聊有动静就递；主动搭话不会主动开口）。",
   voiceTitle: "朗读",
   voiceSub: "气泡实时朗读：可选神经音色或本机离线语音。",
   voiceSwitchesTitle: "开关",
@@ -288,7 +283,6 @@ var ZH = {
   emotionEnabledDesc: "Coo 有自己的十二条情绪轴和精力，会随时间回落、随互动变化，并影响主动搭话时的语气。",
   proactiveSettingsTitle: "频率与时段",
   proactiveSettingsDesc: "安静够久才叫醒一次；命中概率、勿扰时段、睡觉时段都可以自己调。",
-  proactiveIntervalLabel: "安静多久后主动搭话",
   proactiveProbabilityLabel: "命中概率",
   proactiveQuietLabel: "勿扰时段",
   proactiveSleepLabel: "睡觉时段",
@@ -540,16 +534,11 @@ var EN = {
   liveFiltered: "only UI text / no comments",
   liveEnded: "live ended / recap page — paused",
   liveEndedWarn: "This is the post-live recap page with no live comments; switch back to the live picture, then preview and select the comments area again.",
-  paceLabel: "Shortest gap between automatic remarks",
-  paceUnit: "seconds (default 0 = no wait)",
+  paceLabel: "Interval between automatic remarks",
+  paceUnit: "seconds (default 60; 0 = no wait)",
   paceSave: "Save interval",
   paceSaved: "Automatic remark interval saved.",
-  paceHint: "Each automatic companion feature uses this interval for its own cooldown independently (hearing / watch-along / games / danmaku never block each other). It follows the desktop pet's response mode: eager = this interval, default = ×3 (at least 10 s, calmer), quiet = no proactive remarks at all (hearing / watch-along / games / danmaku stay silent).",
-  gapLabel: "Gap between automatic remarks",
-  gapUnit: "seconds (default 0 = no wait)",
-  gapSave: "Save gap",
-  gapSaved: "Automatic remark gap saved.",
-  gapHint: "After Coo speaks an automatic remark (hearing / watch-along / games / danmaku), every automatic feature waits at least this long before the next one is delivered, so different features don't keep talking back to back; 0 = no wait.",
+  paceHint: "All automatic remarks (hearing / watch-along / games / danmaku, plus proactive remarks after quiet time) share this one interval: after any automatic remark, wait at least this long before speaking again; proactive remarks also wait for the user to be quiet this long. It follows the desktop pet's response mode: eager = this interval, default = ×3 (at least 10 s), quiet = no proactive remarks at all. 0 = no wait (companion remarks fire right away; proactive remarks stay off).",
   voiceTitle: "Voice",
   voiceSub: "Read reply bubbles aloud: pick a neural voice or the local offline voice.",
   voiceSwitchesTitle: "Switches",
@@ -599,7 +588,6 @@ var EN = {
   emotionEnabledDesc: "Coo has its own twelve mood axes and energy that drift over time and shift with interactions, coloring its proactive tone.",
   proactiveSettingsTitle: "Frequency & hours",
   proactiveSettingsDesc: "Only wakes after enough quiet time; roll chance, quiet hours and sleep hours are adjustable.",
-  proactiveIntervalLabel: "Quiet time before speaking up",
   proactiveProbabilityLabel: "Roll chance",
   proactiveQuietLabel: "Quiet hours",
   proactiveSleepLabel: "Sleep hours",
@@ -1515,7 +1503,7 @@ function mountMedia(ctx) {
   const paceInput = node("input", "concierge-live-weight-input");
   paceInput.type = "number";
   paceInput.min = "0";
-  paceInput.max = "600";
+  paceInput.max = "86400";
   paceInput.step = "1";
   paceInput.setAttribute("aria-label", S.paceLabel);
   paceInput.addEventListener("keydown", (event) => {
@@ -1529,25 +1517,6 @@ function mountMedia(ctx) {
   paceRow.append(paceLabel, paceInput, paceUnit, paceButton);
   const paceHint = node("p", "concierge-switch-desc concierge-pace-hint", S.paceHint);
   list.append(paceRow, paceHint);
-  const gapRow = node("div", "concierge-voice-picker-row concierge-pace-row");
-  const gapLabel = node("label", "concierge-voice-picker-label", S.gapLabel);
-  const gapInput = node("input", "concierge-live-weight-input");
-  gapInput.type = "number";
-  gapInput.min = "0";
-  gapInput.max = "600";
-  gapInput.step = "1";
-  gapInput.setAttribute("aria-label", S.gapLabel);
-  gapInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void saveGap();
-    }
-  });
-  const gapUnit = node("span", "concierge-pace-unit", S.gapUnit);
-  const gapButton = ui.button(S.gapSave, { size: "sm", onClick: () => void saveGap() });
-  gapRow.append(gapLabel, gapInput, gapUnit, gapButton);
-  const gapHint = node("p", "concierge-switch-desc concierge-pace-hint", S.gapHint);
-  list.append(gapRow, gapHint);
   card.append(head, list);
   const asrCard = node("section", "concierge-card concierge-asr-card");
   const asrHead = node("div", "concierge-card-head");
@@ -1706,10 +1675,7 @@ function mountMedia(ctx) {
   }
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
-      paceInput.value = String(state.settings?.companionIntervalSeconds ?? 0);
-    }
-    if (gapInput && document.activeElement !== gapInput) {
-      gapInput.value = String(state.settings?.companionGapSeconds ?? 0);
+      paceInput.value = String(state.settings?.autoRemarkIntervalSeconds ?? 60);
     }
   }
   function syncReplyLanguage() {
@@ -1727,28 +1693,14 @@ function mountMedia(ctx) {
   }
   async function savePace() {
     const value = Number(paceInput.value);
-    if (!Number.isFinite(value) || value < 0 || value > 600) {
-      setStatus(S.opError + S.paceLabel + " (0–600)", true);
+    if (!Number.isFinite(value) || value < 0 || value > 86400) {
+      setStatus(S.opError + S.paceLabel + " (0–86400)", true);
       return;
     }
     try {
-      state = await ctx.invoke("saveSettings", [{ companionIntervalSeconds: Math.round(value) }]);
+      state = await ctx.invoke("saveSettings", [{ autoRemarkIntervalSeconds: Math.round(value) }]);
       syncPaceForm();
       setStatus(S.paceSaved);
-    } catch (error) {
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-  async function saveGap() {
-    const value = Number(gapInput.value);
-    if (!Number.isFinite(value) || value < 0 || value > 600) {
-      setStatus(S.opError + S.gapLabel + " (0–600)", true);
-      return;
-    }
-    try {
-      state = await ctx.invoke("saveSettings", [{ companionGapSeconds: Math.round(value) }]);
-      syncPaceForm();
-      setStatus(S.gapSaved);
     } catch (error) {
       setStatus(S.opError + errorText(error), true);
     }
@@ -2466,7 +2418,6 @@ function mountProactive(ctx) {
     setList.append(row);
     return input;
   }
-  const intervalInput = numberRow(S.proactiveIntervalLabel, "分钟", 1, 240);
   const probabilityInput = numberRow(S.proactiveProbabilityLabel, "%", 0, 100);
   function timeRow(label) {
     const row = node("div", "concierge-voice-picker-row concierge-pace-row");
@@ -2544,7 +2495,6 @@ function mountProactive(ctx) {
   function sync() {
     const settings = state.settings ?? {};
     for (const item of rows) boxes[item.key].setChecked(Boolean(settings[item.key]));
-    intervalInput.value = String(settings.proactiveIntervalMinutes ?? 15);
     probabilityInput.value = String(settings.proactiveProbability ?? 60);
     quietRange.from.value = settings.proactiveQuietStart ?? "23:00";
     quietRange.to.value = settings.proactiveQuietEnd ?? "08:00";
@@ -2578,15 +2528,13 @@ function mountProactive(ctx) {
     }
   }
   async function saveAll() {
-    const interval = Number(intervalInput.value);
     const probability = Number(probabilityInput.value);
-    if (!Number.isFinite(interval) || interval < 1 || interval > 240 || !Number.isFinite(probability) || probability < 0 || probability > 100) {
+    if (!Number.isFinite(probability) || probability < 0 || probability > 100) {
       setStatus(S.opError + S.proactiveRangeError, true);
       return;
     }
     try {
       state = await ctx.invoke("saveSettings", [{
-        proactiveIntervalMinutes: Math.round(interval),
         proactiveProbability: Math.round(probability),
         proactiveQuietStart: quietRange.from.value,
         proactiveQuietEnd: quietRange.to.value,

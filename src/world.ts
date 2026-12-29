@@ -122,8 +122,8 @@ import {
 } from './live-watchers.ts';
 import {
   proactivityImpl,
-  effectiveCompanionIntervalMsImpl,
-  companionIntervalMsImpl,
+  effectiveAutoRemarkIntervalMsImpl,
+  autoRemarkIntervalMsImpl,
   persistLifeImpl,
   clearProactiveTimerImpl,
   scheduleProactiveTickImpl,
@@ -142,7 +142,6 @@ import {
   markCompanionEventPushedImpl,
   holdRemainingMsImpl,
   companionCooldownActiveImpl,
-  companionGapMsImpl,
   setCompanionPreparingImpl,
 } from './proactive-companion.ts';
 import {
@@ -390,7 +389,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   /** 当前正在读的是不是自动陪聊（音视频/游戏/听声/弹幕）的回复：自动陪聊不能打断正常互动的朗读。 */
   voiceCurrentAuto = false;
   /** 每个自动陪聊功能各自上次开口的时间：听声 / 陪看(含实时画面) / 游戏 / 自动弹幕各管各的冷却，互不共用。 */
-  lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number> = { audio: 0, media: 0, game: 0, danmaku: 0 };
+  lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku' | 'self', number> = { audio: 0, media: 0, game: 0, danmaku: 0, self: 0 };
   /** 每个功能正在准备/推送中的标记（各自一把锁，互不阻塞）。 */
   preparingKinds = new Set<'audio' | 'media' | 'game' | 'danmaku'>();
   /** 刚推送、等 Coo 这一轮 pet_say / end_turn 判定的自动事件，按功能记录，可多个并行。 */
@@ -935,7 +934,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     scheduleDanmakuWatcherImpl(this, delayMs);
   }
 
-  /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和自动搭话最短间隔相位锁死。 */
+  /** 有弹幕候选在等冷却时，冷却一结束就尽快递，不要和自动搭话间隔相位锁死。 */
   danmakuNextDelayMs(): number {
     return danmakuNextDelayMsImpl(this);
   }
@@ -1133,18 +1132,13 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   }
 
   /** 实际生效的自动搭话间隔：积极=按面板设定；默认=间隔×3（至少 10 秒）；安静=极大值（等于不再主动开口）。 */
-  effectiveCompanionIntervalMs(): number {
-    return effectiveCompanionIntervalMsImpl(this);
+  effectiveAutoRemarkIntervalMs(): number {
+    return effectiveAutoRemarkIntervalMsImpl(this);
   }
 
-  /** 每个自动陪聊功能各自的最短间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）当安静模式。 */
-  companionIntervalMs(): number {
-    return companionIntervalMsImpl(this);
-  }
-
-  /** 每句自动陪聊之间的共用间隔（毫秒）：默认 0 = 不等待；可在音视频面板调大（0–600 秒）。 */
-  companionGapMs(): number {
-    return companionGapMsImpl(this);
+  /** 自动搭话间隔（毫秒）：自动陪聊（听声/陪看/游戏/弹幕）和主动搭话共用；默认 60 秒，0 = 不等待（0–86400 秒）。 */
+  autoRemarkIntervalMs(): number {
+    return autoRemarkIntervalMsImpl(this);
   }
 
   // ───────── 主动陪伴（主动搭话 / 作息 / 情绪 / 最近一起） ─────────

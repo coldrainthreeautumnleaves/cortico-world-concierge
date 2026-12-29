@@ -118,7 +118,7 @@ export function trackAutoRemarkFromTapImpl(self: ConciergeWorld, event: unknown)
     if (item.name === 'pet_say' || item.name === 'pet_ask') {
       for (const [kind, pending] of self.pendingAutoRemarks) {
         pending.spoke = true;
-        if (kind !== 'self') self.lastRemarkAt[kind] = now;
+        self.lastRemarkAt[kind] = now;
       }
       return;
     }
@@ -126,9 +126,8 @@ export function trackAutoRemarkFromTapImpl(self: ConciergeWorld, event: unknown)
     for (const [kind, pending] of [...self.pendingAutoRemarks]) {
       if (kind === 'self') {
         self.settleProactiveResult(pending.spoke, now);
-      } else if (!pending.spoke) {
-        self.lastRemarkAt[kind] = 0;
       }
+      if (!pending.spoke) self.lastRemarkAt[kind] = 0;
       self.pendingAutoRemarks.delete(kind);
     }
   }

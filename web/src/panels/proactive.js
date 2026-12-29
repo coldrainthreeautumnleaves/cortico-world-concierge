@@ -89,7 +89,6 @@ function mountProactive(ctx) {
     setList.append(row);
     return input;
   }
-  const intervalInput = numberRow(S.proactiveIntervalLabel, '分钟', 1, 240);
   const probabilityInput = numberRow(S.proactiveProbabilityLabel, '%', 0, 100);
 
   function timeRow(label) {
@@ -176,7 +175,6 @@ function mountProactive(ctx) {
   function sync() {
     const settings = state.settings ?? {};
     for (const item of rows) boxes[item.key].setChecked(Boolean(settings[item.key]));
-    intervalInput.value = String(settings.proactiveIntervalMinutes ?? 15);
     probabilityInput.value = String(settings.proactiveProbability ?? 60);
     quietRange.from.value = settings.proactiveQuietStart ?? '23:00';
     quietRange.to.value = settings.proactiveQuietEnd ?? '08:00';
@@ -219,15 +217,13 @@ function mountProactive(ctx) {
   }
 
   async function saveAll() {
-    const interval = Number(intervalInput.value);
     const probability = Number(probabilityInput.value);
-    if (!Number.isFinite(interval) || interval < 1 || interval > 240 || !Number.isFinite(probability) || probability < 0 || probability > 100) {
+    if (!Number.isFinite(probability) || probability < 0 || probability > 100) {
       setStatus(S.opError + S.proactiveRangeError, true);
       return;
     }
     try {
       state = await ctx.invoke('saveSettings', [{
-        proactiveIntervalMinutes: Math.round(interval),
         proactiveProbability: Math.round(probability),
         proactiveQuietStart: quietRange.from.value,
         proactiveQuietEnd: quietRange.to.value,

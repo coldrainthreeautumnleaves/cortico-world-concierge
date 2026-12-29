@@ -9,7 +9,7 @@ import type { BlobInput } from 'cortico/core/types.ts';
 
 import { applyEmotionEvent, clockLabel as lifeClock, decayEmotion, dreamLine, emotionSummary, formatRecentMoments, inClockWindow, proactiveBackoffFactor, proactiveDue } from './proactive.ts';
 
-import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, DEFAULT_COMPANION_GAP_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
+import { PROACTIVE_TICK_MS, DEFAULT_AUTO_REMARK_INTERVAL_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function proactivityImpl(self: ConciergeWorld): 'eager' | 'default' | 'quiet' {
     const now = Date.now();
@@ -30,28 +30,27 @@ export function proactivityImpl(self: ConciergeWorld): 'eager' | 'default' | 'qu
     return level;
   }
 
-export function effectiveCompanionIntervalMsImpl(self: ConciergeWorld): number {
-    const base = self.companionIntervalMs();
+/** 自动搭话间隔（秒）：自动陪聊和主动搭话共用的唯一间隔设置；0 = 不等待。 */
+export function autoRemarkIntervalMsImpl(self: ConciergeWorld): number {
+    const value = self.settings.autoRemarkIntervalSeconds;
+    const seconds = Number.isFinite(value)
+      ? Math.max(0, Math.min(86400, Math.round(value)))
+      : DEFAULT_AUTO_REMARK_INTERVAL_SECONDS;
+    return seconds * 1000;
+  }
+
+/** 实际生效的自动搭话间隔：积极=按设定；默认=×3（至少 10 秒）；安静=极大值（不再主动开口）。 */
+export function effectiveAutoRemarkIntervalMsImpl(self: ConciergeWorld): number {
+    const base = self.autoRemarkIntervalMs();
     const level = self.proactivity();
     if (level === 'quiet') return PROACTIVITY_QUIET_MS;
     if (level === 'default') return Math.max(base * PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS);
     return base;
   }
 
-export function companionIntervalMsImpl(self: ConciergeWorld): number {
-    const value = self.settings.companionIntervalSeconds;
-    const seconds = Number.isFinite(value)
-      ? Math.max(0, Math.min(600, Math.round(value)))
-      : DEFAULT_COMPANION_INTERVAL_SECONDS;
-    return seconds * 1000;
-  }
-
-export function companionGapMsImpl(self: ConciergeWorld): number {
-    const value = self.settings.companionGapSeconds;
-    const seconds = Number.isFinite(value)
-      ? Math.max(0, Math.min(600, Math.round(value)))
-      : DEFAULT_COMPANION_GAP_SECONDS;
-    return seconds * 1000;
+/** 最近一次任何自动搭话（自动陪聊或主动搭话）的时间。 */
+function lastAutoRemarkAt(self: ConciergeWorld): number {
+    return Math.max(0, ...Object.values(self.lastRemarkAt));
   }
 
 export function persistLifeImpl(self: ConciergeWorld): void {
@@ -80,8 +79,8 @@ export function scheduleProactiveTickImpl(self: ConciergeWorld, delayMs = PROACT
 export function nextProactiveAtImpl(self: ConciergeWorld): number {
     const life = self.life;
     if (!life || !self.settings.proactiveEnabled) return 0;
-    const intervalMs = Math.max(1, self.settings.proactiveIntervalMinutes) * 60_000;
-    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt);
+    const intervalMs = self.effectiveAutoRemarkIntervalMs();
+    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt, lastAutoRemarkAt(self));
     return lastActivityAt + intervalMs * proactiveBackoffFactor(life.backoffRound);
   }
 
@@ -199,8 +198,8 @@ export async function proactiveTickImpl(self: ConciergeWorld): Promise<void> {
     if (Date.now() - self.lastAwayGreetingAt < 60_000) return;
     if (!self.settings.proactiveEnabled) return;
     if (inClockWindow(now, self.settings.proactiveQuietStart, self.settings.proactiveQuietEnd)) return;
-    const intervalMs = Math.max(1, self.settings.proactiveIntervalMinutes) * 60_000;
-    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt);
+    const intervalMs = self.effectiveAutoRemarkIntervalMs();
+    const lastActivityAt = Math.max(life.lastInteractionAt, life.lastProactiveAt, life.firstSeenAt, lastAutoRemarkAt(self));
     if (!proactiveDue({ now, lastActivityAt, intervalMs, backoffRound: life.backoffRound, quiet: false, sleeping: false, busy: false })) {
       return;
     }
@@ -303,6 +302,7 @@ export async function pushProactiveImpl(self: ConciergeWorld, now: number): Prom
       },
       { trigger: 'flush' },
     );
+    self.lastRemarkAt.self = now;
     self.prunePendingAutoRemarks(now);
     self.pendingAutoRemarks.set('self', { pushedAt: now, spoke: false });
     if (self.settings.smartThinking) void self.applyHostThinking(false);
@@ -387,20 +387,13 @@ export function markCompanionEventPushedImpl(self: ConciergeWorld, kind: 'audio'
 
 export function holdRemainingMsImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', now = Date.now()): number {
     if (self.proactivity() === 'quiet') return PROACTIVITY_QUIET_MS;
-    const own = self.effectiveCompanionIntervalMs() - (now - self.lastRemarkAt[kind]);
-    // 每句自动陪聊之间的共用间隔：任意一个功能刚递过/刚开口，所有功能都要等够这个间隔。
-    const lastAny = Math.max(0, ...Object.values(self.lastRemarkAt));
-    const gap = self.companionGapMs() - (now - lastAny);
-    return Math.max(own, gap);
+    return self.effectiveAutoRemarkIntervalMs() - (now - lastAutoRemarkAt(self));
   }
 
 export function companionCooldownActiveImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku'): boolean {
     if (self.proactivity() === 'quiet') return true;
     if (self.preparingKinds.has(kind)) return true;
-    const now = Date.now();
-    if (now - self.lastRemarkAt[kind] < self.effectiveCompanionIntervalMs()) return true;
-    const lastAny = Math.max(0, ...Object.values(self.lastRemarkAt));
-    return now - lastAny < self.companionGapMs();
+    return Date.now() - lastAutoRemarkAt(self) < self.effectiveAutoRemarkIntervalMs();
   }
 
 export function setCompanionPreparingImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {
