@@ -66,9 +66,6 @@ export const GAME_SCREENSHOT_INTERVAL_MS = 60_000;
 export const AWAY_AFTER_MS = 5 * 60_000;
 export const AWAY_GREET_AFTER_MS = 10 * 60_000;
 export const AWAY_POLL_INTERVAL_MS = 15_000;
-/** 桌宠「回应模式」→ 主动搭话积极程度：积极(all)=按面板间隔；默认(poke/自定义)=间隔×3（至少 10 秒）；安静(none)=完全不主动搭话。 */
-export const PROACTIVITY_DEFAULT_MULTIPLIER = 3;
-export const PROACTIVITY_DEFAULT_MIN_MS = 10_000;
 export const PROACTIVITY_QUIET_MS = 24 * 60 * 60 * 1000;
 export const PROACTIVITY_CACHE_MS = 3_000;
 /** 前台游戏状态在这段时间内算新鲜：听声时用它判断听到的是不是游戏声音。 */

@@ -286,7 +286,7 @@ describe('Concierge World', () => {
     expect(internals.envPromptVars()['touchReply']).toContain('戳');
   });
 
-  it('主动搭话跟着桌宠回应模式：积极按设定间隔，默认拉长到 3 倍（至少 10 秒），安静不再主动开口', async () => {
+  it('主动陪聊跟着桌宠回应模式：积极/默认按设定间隔，安静不再主动开口', async () => {
     const world = makeWorld();
     const internals = world as unknown as {
       settings: { companionIntervalSeconds: number };
@@ -311,12 +311,12 @@ describe('Concierge World', () => {
     setWake('all');
     expect(internals.proactivity()).toBe('eager');
     expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
-    // 默认：间隔 ×3（至少 10 秒）
+    // 默认：按设定间隔（不再 ×3）
     setWake('poke');
     expect(internals.proactivity()).toBe('default');
-    expect(internals.effectiveCompanionIntervalMs()).toBe(15_000);
+    expect(internals.effectiveCompanionIntervalMs()).toBe(5_000);
     internals.settings.companionIntervalSeconds = 0;
-    expect(internals.effectiveCompanionIntervalMs()).toBe(10_000);
+    expect(internals.effectiveCompanionIntervalMs()).toBe(0);
     internals.settings.companionIntervalSeconds = 5;
     // 自定义按默认算
     setWake('custom');

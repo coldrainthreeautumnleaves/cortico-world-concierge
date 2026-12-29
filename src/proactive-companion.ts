@@ -9,7 +9,7 @@ import type { BlobInput } from 'cortico/core/types.ts';
 
 import { applyEmotionEvent, clockLabel as lifeClock, decayEmotion, dreamLine, emotionSummary, formatRecentMoments, inClockWindow, proactiveBackoffFactor, proactiveDue } from './proactive.ts';
 
-import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, DEFAULT_PROACTIVE_INTERVAL_MINUTES, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
+import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, DEFAULT_PROACTIVE_INTERVAL_MINUTES, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function proactivityImpl(self: ConciergeWorld): 'eager' | 'default' | 'quiet' {
     const now = Date.now();
@@ -39,12 +39,10 @@ export function companionIntervalMsImpl(self: ConciergeWorld): number {
     return seconds * 1000;
   }
 
-/** 实际生效的自动陪聊间隔：积极=按设定；默认=×3（至少 10 秒）；安静=极大值（不再主动开口）。 */
+/** 实际生效的自动陪聊间隔：按设定值；安静模式=极大值（不再主动开口）。 */
 export function effectiveCompanionIntervalMsImpl(self: ConciergeWorld): number {
     const base = self.companionIntervalMs();
-    const level = self.proactivity();
-    if (level === 'quiet') return PROACTIVITY_QUIET_MS;
-    if (level === 'default') return Math.max(base * PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS);
+    if (self.proactivity() === 'quiet') return PROACTIVITY_QUIET_MS;
     return base;
   }
 

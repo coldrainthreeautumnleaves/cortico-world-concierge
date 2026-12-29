@@ -1132,7 +1132,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     return proactivityImpl(this);
   }
 
-  /** 实际生效的自动陪聊间隔：积极=按面板设定；默认=间隔×3（至少 10 秒）；安静=极大值（等于不再主动开口）。 */
+  /** 实际生效的自动陪聊间隔：按面板设定值；安静模式=极大值（等于不再主动开口）。 */
   effectiveCompanionIntervalMs(): number {
     return effectiveCompanionIntervalMsImpl(this);
   }
