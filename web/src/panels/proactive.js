@@ -31,7 +31,7 @@ function mountProactive(ctx) {
   }
 
   // 开关
-  const switchesCard = node('section', 'concierge-card concierge-switch-card');
+  const switchesCard = node('section', 'concierge-card concierge-switch-card concierge-proactive-switches');
   const swHead = node('div', 'concierge-card-head');
   const swBadge = node('div', 'concierge-card-icon concierge-tone-memory');
   swBadge.append(makeIcon('spark'));
@@ -64,7 +64,7 @@ function mountProactive(ctx) {
   shell.append(switchesCard);
 
   // 频率与时段
-  const settingsCard = node('section', 'concierge-card');
+  const settingsCard = node('section', 'concierge-card concierge-proactive-settings');
   const setHead = node('div', 'concierge-card-head');
   const setBadge = node('div', 'concierge-card-icon concierge-tone-memory');
   setBadge.append(makeIcon('spark'));

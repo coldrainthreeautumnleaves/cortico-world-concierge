@@ -2365,7 +2365,7 @@ function mountProactive(ctx) {
     status.textContent = text;
     status.classList.toggle("bad", Boolean(bad));
   }
-  const switchesCard = node("section", "concierge-card concierge-switch-card");
+  const switchesCard = node("section", "concierge-card concierge-switch-card concierge-proactive-switches");
   const swHead = node("div", "concierge-card-head");
   const swBadge = node("div", "concierge-card-icon concierge-tone-memory");
   swBadge.append(makeIcon("spark"));
@@ -2396,7 +2396,7 @@ function mountProactive(ctx) {
   }
   switchesCard.append(swHead, swList);
   shell.append(switchesCard);
-  const settingsCard = node("section", "concierge-card");
+  const settingsCard = node("section", "concierge-card concierge-proactive-settings");
   const setHead = node("div", "concierge-card-head");
   const setBadge = node("div", "concierge-card-icon concierge-tone-memory");
   setBadge.append(makeIcon("spark"));
