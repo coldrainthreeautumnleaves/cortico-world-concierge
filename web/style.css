@@ -1504,9 +1504,12 @@
     align-items: start;
   }
 
-  .concierge-panel .concierge-proactive-panel .concierge-hero,
-  .concierge-panel .concierge-proactive-panel > .msgline {
+  .concierge-panel .concierge-proactive-panel .concierge-hero {
     grid-column: 1 / -1;
+  }
+
+  .concierge-panel .concierge-proactive-panel > .msgline {
+    grid-column: 1;
   }
 
   .concierge-panel .concierge-proactive-panel .concierge-proactive-switches,
@@ -1516,7 +1519,7 @@
 
   .concierge-panel .concierge-proactive-panel .concierge-life-card {
     grid-column: 2;
-    grid-row: span 2;
+    grid-row: 2 / span 2;
     position: sticky;
     top: 16px;
   }
