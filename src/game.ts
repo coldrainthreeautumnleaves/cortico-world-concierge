@@ -88,7 +88,26 @@ const NOT_GAMES = new Set([
   'word',
   'excel',
   'powerpnt',
+  'deepseek harness',
+  'douyin_widget',
 ]);
+
+/** 已知不是游戏的应用进程前缀（主进程/子进程名称可能带后缀，如 douyin_widget）。 */
+const NOT_GAME_PREFIXES = [
+  'douyin',
+  'bytedance',
+  'electron.app.douyin',
+  'bilibili',
+  '哔哩哔哩',
+  'kuaishou',
+  'qqmusic',
+  'cloudmusic',
+  'weixin',
+  'wechat',
+  'coopanion',
+  'deepseek harness',
+  'cortico',
+];
 
 export async function readForegroundState(): Promise<ForegroundState | null> {
   if (process.platform !== 'win32') return null;
@@ -121,7 +140,12 @@ export async function readForegroundState(): Promise<ForegroundState | null> {
 export function isGameForeground(state: ForegroundState): boolean {
   if (!state.active) return false;
   const process = state.process.trim().toLowerCase();
-  if (process && NOT_GAMES.has(process)) return false;
+  if (
+    process &&
+    (NOT_GAMES.has(process) || NOT_GAME_PREFIXES.some((name) => process === name || process.startsWith(name)))
+  ) {
+    return false;
+  }
   if (state.state === 3) return true;
   return state.fullscreen && Boolean(process || state.title);
 }

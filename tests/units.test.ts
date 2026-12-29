@@ -663,6 +663,9 @@ describe('Concierge World', () => {
     expect(isGameForeground({ ...base, process: 'chrome', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'explorer', state: 3 })).toBe(false);
     expect(isGameForeground({ ...base, process: 'douyin', fullscreen: true })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'douyin_widget', fullscreen: true })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'DeepSeek Harness', fullscreen: true })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'bilibili', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'electron.app.douyin', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, active: false })).toBe(false);
   });
