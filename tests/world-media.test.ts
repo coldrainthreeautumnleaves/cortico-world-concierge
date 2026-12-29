@@ -1158,6 +1158,14 @@ describe('聊天顺序：用户消息先到，自动陪看让路', () => {
 });
 
 describe('新视频作废旧视频回复', () => {
+  it('前台窗口判定：标题带「抖音」的 DSH 窗口不算抖音直播', async () => {
+    const world = makeWorld();
+    const internals = world as unknown as { foregroundLiveKey(proc: string, title: string): string };
+    expect(internals.foregroundLiveKey('DeepSeek Harness', 'Coopanion扩展优化与抖音互动间隔 — DeepSeek Harness')).toBe('');
+    expect(internals.foregroundLiveKey('douyin', '抖音')).toBe('douyin');
+    await world.stop();
+  });
+
   it('抖音兜底画面变化后，旧视频还没读的自动朗读立刻作废（旧轮已经结束也生效）', async () => {
     const world = makeWorld();
     const host = new FakeHost();

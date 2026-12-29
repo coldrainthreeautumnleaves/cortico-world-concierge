@@ -292,8 +292,9 @@ export async function panelInvokeImpl(self: ConciergeWorld, panel: string, metho
         const windows = await self.ensureLiveWorker().listWindows();
         const score = (w: LiveWindowInfo) => {
           const text = `${w.processName} ${w.title}`.toLowerCase();
+          if (/coopanion|deepseek harness|cortico|桌面宠物/.test(text)) return 9;
           if (/直播伴侣|直播姬|livehime/.test(text)) return 0;
-          if (/douyin|抖音/.test(text)) return 1;
+          if (/douyin|抖音/.test(w.processName.toLowerCase())) return 1;
           if (/bilibili|哔哩哔哩/.test(text)) return 2;
           if (/chrome|msedge|firefox|brave/.test(text)) return 3;
           return 4;

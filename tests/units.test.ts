@@ -595,6 +595,15 @@ describe('Concierge World', () => {
     ).toBe('douyin');
     expect(pickLiveWindowCandidate([win('douyin', '抖音', true)])).toBeNull();
     expect(pickLiveWindowCandidate([win('notepad', '无标题 - 记事本')])).toBeNull();
+    // 标题里带「抖音」的聊天/文档/编辑器窗口不是抖音观看端（防止把 DSH 会话标题误当直播窗口）。
+    expect(pickLiveWindowCandidate([win('DeepSeek Harness', 'Coopanion扩展优化与抖音互动间隔 — DeepSeek Harness')])).toBeNull();
+    expect(pickLiveWindowCandidate([win('notepad', '抖音运营笔记')])).toBeNull();
+    expect(
+      pickLiveWindowCandidate([
+        win('DeepSeek Harness', '抖音互动间隔 — DeepSeek Harness'),
+        win('douyin', '抖音'),
+      ])?.processName,
+    ).toBe('douyin');
     // B站桌面端：主窗口（哔哩哔哩…bilibili）不是直播窗口；「桌面端直播间」才是。
     expect(
       pickLiveWindowCandidate([

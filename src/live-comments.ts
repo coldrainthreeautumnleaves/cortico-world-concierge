@@ -314,11 +314,13 @@ export function pickLiveWindowCandidate<
     const proc = win.processName.toLowerCase();
     const title = win.title ?? '';
     const text = `${proc} ${title}`.toLowerCase();
+    // 聊天/编辑器/宿主窗口不是直播窗口：标题里带「抖音」只是会话标题或文档标题。
+    if (/coopanion|deepseek harness|cortico|桌面宠物/.test(proc)) return 99;
     if (/直播伴侣|直播姬|直播助手|livehime/.test(text)) return 0;
     // B 站桌面端的「直播间」窗口（标题带 直播/直播间；主窗口只有 哔哩哔哩…bilibili，不算）。
     if (/bilibili|哔哩哔哩/.test(text) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title)) return 1;
-    // 抖音观看端窗口。
-    if (/douyin/.test(proc) || /抖音/.test(title)) return 1;
+    // 抖音观看端窗口：只认抖音客户端进程，不按窗口标题猜。
+    if (/douyin|抖音/.test(proc)) return 1;
     // 浏览器里的直播页。
     if (/chrome|msedge|firefox|brave|opera/.test(proc) && /直播/.test(title) && /bilibili|哔哩哔哩|抖音|douyin/.test(title)) {
       return 2;

@@ -458,8 +458,9 @@ export function saveAutoLiveBindingImpl(self: ConciergeWorld, match: LiveWindowI
 export function foregroundLiveKeyImpl(self: ConciergeWorld, processName: string, title: string): string {
     const proc = processName.toLowerCase();
     const text = `${proc} ${title}`.toLowerCase();
-    if (/直播伴侣|直播姬|直播助手|livehime/.test(text)) return 'live-app';
-    if (/douyin/.test(proc) || /抖音/.test(title)) return 'douyin';
+    if (/直播伴侣|直播姬|直播助手|livehime/.test(proc)) return 'live-app';
+    // 抖音观看端：只认抖音客户端进程，标题里带「抖音」的其它窗口（聊天/文档/编辑器）不算。
+    if (/douyin|抖音/.test(proc)) return 'douyin';
     if (/哔哩哔哩|bilibili/.test(proc) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title)) return 'bili-live';
     if (
       /chrome|msedge|firefox|brave|opera/.test(proc) &&
