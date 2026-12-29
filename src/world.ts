@@ -391,6 +391,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   voiceCurrentAuto = false;
   /** 每个自动陪聊功能各自上次开口的时间：听声 / 陪看(含实时画面) / 游戏 / 自动弹幕各管各的冷却，互不共用。 */
   lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number> = { audio: 0, media: 0, game: 0, danmaku: 0 };
+  /** 上一次自动陪聊朗读结束的时间：间隔从念完最后一句开始算，别让下一句紧接着来。 */
+  lastAutoSpeechEndAt = 0;
   /** 每个功能正在准备/推送中的标记（各自一把锁，互不阻塞）。 */
   preparingKinds = new Set<'audio' | 'media' | 'game' | 'danmaku'>();
   /** 刚推送、等 Coo 这一轮 pet_say / end_turn 判定的自动事件，按功能记录，可多个并行。 */

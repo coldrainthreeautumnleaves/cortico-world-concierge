@@ -80,6 +80,8 @@ export async function drainVoiceQueueImpl(self: ConciergeWorld): Promise<void> {
           if (self.settings.audioListening) {
             await new Promise((resolve) => setTimeout(resolve, 250));
           }
+          // 自动陪聊的间隔从这一句念完开始算：别让下一句紧接着念出来，也给听声留出采集窗口。
+          if (item.auto) self.lastAutoSpeechEndAt = Date.now();
           self.voiceSpeaking = false;
         }
       }

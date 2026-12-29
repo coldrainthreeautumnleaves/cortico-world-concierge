@@ -60,6 +60,11 @@ function lastCompanionRemarkAt(self: ConciergeWorld): number {
     return Math.max(0, self.lastRemarkAt.audio, self.lastRemarkAt.media, self.lastRemarkAt.game, self.lastRemarkAt.danmaku);
   }
 
+/** 自动陪聊的间隔从递出/开口/上一句朗读结束里最晚的那个时间开始算。 */
+function lastCompanionActivityAt(self: ConciergeWorld): number {
+    return Math.max(lastCompanionRemarkAt(self), self.lastAutoSpeechEndAt);
+  }
+
 export function persistLifeImpl(self: ConciergeWorld): void {
     if (self.life) self.store.writeLifeState(self.life);
   }
@@ -393,13 +398,13 @@ export function markCompanionEventPushedImpl(self: ConciergeWorld, kind: 'audio'
 
 export function holdRemainingMsImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', now = Date.now()): number {
     if (self.proactivity() === 'quiet') return PROACTIVITY_QUIET_MS;
-    return self.effectiveCompanionIntervalMs() - (now - lastCompanionRemarkAt(self));
+    return self.effectiveCompanionIntervalMs() - (now - lastCompanionActivityAt(self));
   }
 
 export function companionCooldownActiveImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku'): boolean {
     if (self.proactivity() === 'quiet') return true;
     if (self.preparingKinds.has(kind)) return true;
-    return Date.now() - lastCompanionRemarkAt(self) < self.effectiveCompanionIntervalMs();
+    return Date.now() - lastCompanionActivityAt(self) < self.effectiveCompanionIntervalMs();
   }
 
 export function setCompanionPreparingImpl(self: ConciergeWorld, kind: 'audio' | 'media' | 'game' | 'danmaku', value: boolean): void {

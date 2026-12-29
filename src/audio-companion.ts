@@ -54,14 +54,7 @@ export function startAudioListeningImpl(self: ConciergeWorld): void {
           self.clearAudioPreroll();
           return;
         }
-    if (self.holdRemainingMs('audio') > 0) {
-          // 冷却中不转写，但保留最近一小段连续声音作为前导，避免冷却一结束就从半句中间开始听。
-          self.audioChunks = [];
-          self.audioBytes = 0;
-          self.audioSilenceBytes = 0;
-          self.pushAudioPreroll(chunk);
-          return;
-        }
+        // 冷却中仍然持续采集（只保留最近一个窗口），冷却一结束就能接上正在说的句子；但不提前转写/递话。
         if (self.audioChunks.length === 0 && self.audioPrerollChunks.length > 0) self.takeAudioPreroll();
         self.audioChunks.push(chunk);
         self.audioBytes += chunk.length;
@@ -80,6 +73,7 @@ export function startAudioListeningImpl(self: ConciergeWorld): void {
         const bufferMs = self.audioBytes / AUDIO_BYTES_PER_MS;
         const silenceMs = self.audioSilenceBytes / AUDIO_BYTES_PER_MS;
         const minMs = Math.min(AUDIO_MIN_CAPTURE_MS, maxMs);
+        if (self.holdRemainingMs('audio') > 0) return;
         if (bufferMs >= minMs && (silenceMs >= AUDIO_SILENCE_GAP_MS || hitMax || bufferMs >= maxMs)) {
           void self.flushAudioChunks();
         }
@@ -161,6 +155,10 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
     if (!config || chunks.length === 0 || pcmEnergy(chunks) < 80) return;
     const wav = pcmToWav16kMono(chunks);
     const audioEpoch = self.audioContentEpoch;
+    // 先占住这个自动搭话窗口：转写/抓图期间别让陪看/游戏/弹幕抢走间隔；没递出去就还回原时间。
+    const previousAudioRemarkAt = self.lastRemarkAt.audio;
+    self.lastRemarkAt.audio = Date.now();
+    let pushed = false;
     self.setCompanionPreparing('audio', true);
     self.audioTask = (async () => {
       try {
@@ -272,6 +270,7 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
     { trigger: 'flush' },
   );
   self.markCompanionEventPushed('audio');
+  pushed = true;
   if (visionFrame) self.lastVisionSeqForHeard = visionFrame.seq;
   } catch (error) {
         self.audioCaptureError = error instanceof Error ? error.message : String(error);
@@ -281,6 +280,7 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
           // Logging is best-effort.
         }
       } finally {
+        if (!pushed) self.lastRemarkAt.audio = previousAudioRemarkAt;
         self.setCompanionPreparing('audio', false);
         self.audioTask = null;
       }
