@@ -1136,7 +1136,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     return effectiveAutoRemarkIntervalMsImpl(this);
   }
 
-  /** 自动搭话间隔（毫秒）：自动陪聊（听声/陪看/游戏/弹幕）和主动搭话共用；默认 60 秒，0 = 不等待（0–86400 秒）。 */
+  /** 自动搭话间隔（毫秒）：自动陪聊（听声/陪看/游戏/弹幕）和主动搭话共用；默认 30 秒，0 = 不等待（0–86400 秒）。 */
   autoRemarkIntervalMs(): number {
     return autoRemarkIntervalMsImpl(this);
   }

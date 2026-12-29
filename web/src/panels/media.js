@@ -260,7 +260,7 @@ function mountMedia(ctx) {
 
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
-      paceInput.value = String(state.settings?.autoRemarkIntervalSeconds ?? 60);
+      paceInput.value = String(state.settings?.autoRemarkIntervalSeconds ?? 30);
     }
   }
 

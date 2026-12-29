@@ -71,7 +71,7 @@ export interface ConciergeSettings {
   audioListening: boolean;
   /** 检测到全屏游戏时自动看屏幕陪玩、夸/吐槽/提醒。 */
   gameCompanion: boolean;
-  /** 自动搭话间隔（秒）：自动陪聊（听声 / 陪看 / 游戏 / 弹幕）共用，主动搭话也用它作为安静时长；默认 60，0 = 不等待（主动搭话不会主动开口）。 */
+  /** 自动搭话间隔（秒）：自动陪聊（听声 / 陪看 / 游戏 / 弹幕）共用，主动搭话也用它作为安静时长；默认 30，0 = 不等待（主动搭话不会主动开口）。 */
   autoRemarkIntervalSeconds: number;
   /** 智能切换思考：陪聊默认关闭思考（回复更快），用户提出需要分析/写代码/推理的问题时临时打开，回答完恢复关闭。默认开。 */
   smartThinking: boolean;
@@ -172,7 +172,7 @@ const SETTINGS_SCHEMA = {
   voiceSpeed: numberIn(1.5, 0.5, 2),
   audioListening: bool(false),
   gameCompanion: bool(false),
-  autoRemarkIntervalSeconds: numberIn(60, 0, 86400, true),
+  autoRemarkIntervalSeconds: numberIn(30, 0, 86400, true),
   smartThinking: bool(true),
   awayGreeting: bool(true),
   touchReply: bool(true),
