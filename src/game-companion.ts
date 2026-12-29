@@ -7,7 +7,7 @@ import type { BlobInput } from 'cortico/core/types.ts';
 
 import { compareScreenSamples, isGameForeground, type ForegroundState, type ScreenSample } from './game.ts';
 
-import { GAME_POLL_INTERVAL_MS, GAME_ACTIVE_POLL_INTERVAL_MS, VISION_MIN_PUSH_GAP_MS, GAME_SCREENSHOT_INTERVAL_MS, AWAY_AFTER_MS, AWAY_GREET_AFTER_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
+import { GAME_POLL_INTERVAL_MS, GAME_ACTIVE_POLL_INTERVAL_MS, VISION_MIN_PUSH_GAP_MS, GAME_SCREENSHOT_INTERVAL_MS, AWAY_AFTER_MS, AWAY_GREET_AFTER_MS, AWAY_POLL_INTERVAL_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function clearGameTimerImpl(self: ConciergeWorld): void {
     if (self.gameTimer) {
@@ -115,9 +115,10 @@ export async function pollGameCompanionImpl(self: ConciergeWorld): Promise<void>
           ? '已附刚抓拍的当前游戏画面（画面出现明显变化时自动抓拍，不是定时截图）。'
           : '已附当前游戏画面（画面一直没有明显变化，约每 1 分钟兜底看一眼）。';
       const lines = [
-        `【打游戏中 · 实时画面分析】用户正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
+        `【打游戏中 · 实时画面分析】${self.userLabel()}正在玩「${title}」${fg.process ? `（程序 ${fg.process}）` : ''}。`,
         `${captureNote}先看清画面里正在发生什么，再想一下（需要就查一查）；同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐旁边一起玩的朋友：看到帅的、险的、好笑的、剧情/任务变化就随口评一句、吐槽或给一句提醒；别做画面解说、别念 UI/每步指挥、别长篇科普，也别每次都问问题；截图里没有的别编。**不是每张截图都要开口**：如果画面和刚才差不多、或没什么值得说的，就只调用 end_turn 保持安静，别连续刷屏。开头用贴合语气的【happy】/【smug】等表情，不要写【thinking】。`,
         self.replyLanguageRule('game'),
+        SELF_ON_SCREEN_RULE,
         '这是当前游戏画面，不是视频、直播或歌曲封面；不要提这条提醒，也不要说“检测到你在玩游戏”。',
       ];
       if (self.isConversationBusy()) return;
@@ -203,7 +204,7 @@ export async function pollAwayGreetingImpl(self: ConciergeWorld): Promise<void> 
 export async function pushAwayGreetingImpl(self: ConciergeWorld, awayMinutes: number): Promise<void> {
     if (!self.host) return;
     const lines = [
-      `【久别回来】用户离开电脑约 ${awayMinutes} 分钟，刚刚回来（检测到鼠标/键盘活动）。像在旁边等着的朋友一样，自然地打个招呼或关心一句（一两句，简短口语、带点情绪）；不要问“你刚才去哪了”这种审问式的话，也别说“检测到你回来了/系统检测到”。`,
+      `【久别回来】${self.userLabel()}离开电脑约 ${awayMinutes} 分钟，刚刚回来（检测到鼠标/键盘活动）。像在旁边等着的朋友一样，自然地打个招呼或关心一句（一两句，简短口语、带点情绪）；不要问“你刚才去哪了”这种审问式的话，也别说“检测到你回来了/系统检测到”。`,
       '同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。',
       self.replyLanguageRule('welcome'),
       '不要提这条提醒。',

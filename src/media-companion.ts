@@ -37,7 +37,7 @@ import {
 import { captureLoopbackWav16k } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 
-import { MEDIA_RECOGNIZE_REFRESH_MS, VISION_MIN_PUSH_GAP_MS, VISION_SAMPLE_INTERVAL_MS, MEDIA_SCREENSHOT_INTERVAL_MS, MUSIC_APP_HINT, VIDEO_APP_HINT, SITE_MEDIA_TITLE, GENERIC_MUSIC_APP_TITLE, INSTRUMENTAL_TITLE_HINT } from './constants.ts';
+import { MEDIA_RECOGNIZE_REFRESH_MS, VISION_MIN_PUSH_GAP_MS, VISION_SAMPLE_INTERVAL_MS, MEDIA_SCREENSHOT_INTERVAL_MS, MUSIC_APP_HINT, VIDEO_APP_HINT, SITE_MEDIA_TITLE, GENERIC_MUSIC_APP_TITLE, INSTRUMENTAL_TITLE_HINT, SELF_ON_SCREEN_RULE } from './constants.ts';
 import { recordOf, clip, mediaPollIntervalMs } from './util.ts';
 import { TOOL_DECL_BY_NAME } from './tools.ts';
 
@@ -178,11 +178,11 @@ export async function mediaNowPlayingImpl(self: ConciergeWorld, includeLyric = t
       if (!self.nowPlayingLooksLikeSong(now)) {
         if (kind === 'live') {
           lines.push(
-            '这是直播：画面和声音是实时发生的，不是录播视频。别猜「接下来剧情会怎样」，也别提快进、换下一集或切换视频；想看画面/弹幕可以用 concierge_look。如果用户问正在放什么歌，可以用 action=recognize 听系统声音识曲（Shazam）。',
+            `这是直播：画面和声音是实时发生的，不是录播视频。别猜「接下来剧情会怎样」，也别提快进、换下一集或切换视频；想看画面/弹幕可以用 concierge_look。如果${self.userLabel()}问起正在放什么歌，可以用 action=recognize 听系统声音识曲（Shazam）。`,
           );
         } else {
           lines.push(
-            '这是视频（录播或短视频，不是直播），没有可匹配的歌手和歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。如果用户问正在放什么歌，可以用 action=recognize 直接听系统声音识曲（Shazam）。',
+            `这是视频（录播或短视频，不是直播），没有可匹配的歌手和歌词；想看画面/弹幕可以用 concierge_look，或把视频链接给我。如果${self.userLabel()}问起正在放什么歌，可以用 action=recognize 直接听系统声音识曲（Shazam）。`,
           );
         }
       } else {
@@ -195,7 +195,7 @@ export async function mediaNowPlayingImpl(self: ConciergeWorld, includeLyric = t
             if (at.next) lines.push(`下一句：${at.next}`);
           }
         } else {
-          lines.push('没有找到对应的歌词；如果是视频，可以让用户分享链接，或用 concierge_look 看屏幕/弹幕。');
+          lines.push(`没有找到对应的歌词；如果是视频，可以让${self.userLabel()}分享链接，或用 concierge_look 看屏幕/弹幕。`);
         }
       }
     }
@@ -696,7 +696,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
             : '这是从系统声音识曲听到的歌（媒体标题可能不是歌名）。可以想一下，需要就查一查；同一次输出里把 pet_say（随口聊一两句）和 end_turn 两个工具调用一起给出，别分两轮：像旁边一起听歌的熟人，说说自己的感觉、联想或一个小吐槽；别每次都先念一句歌词再解释，别写乐评/科普、别念歌词清单、别每句都发问。开头用【happy】等自然表情，不要写【thinking】。'
           : '可以想一下，需要就查一查；同一次输出里把 pet_say（随口接一两句）和 end_turn 两个工具调用一起给出，别分两轮：像听歌时坐旁边的朋友，说说自己的感觉或小吐槽；别每次都先念一句歌词再解释，别复述整句歌词、别报歌名歌手、别写乐评科普，也别每句都问问题。开头用【happy】等自然表情，不要写【thinking】。';
     const lines = [
-      '【陪听陪看】用户正在播放音乐或视频。',
+        `【陪听陪看】${self.userLabel()}正在播放音乐或视频。`,
         `正在播放：${now.title}${now.artist ? ` — ${now.artist}` : ''}${now.album ? `《${now.album}》` : ''}`,
         kindLine,
         isNew
@@ -709,6 +709,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
         mediaRepeatLine,
         ocrMediaHint,
         screenshotOcrText,
+        screenshotTaken ? SELF_ON_SCREEN_RULE : '',
         recognizedSong
           ? `听歌识曲：系统声音识别到《${recognizedSong.title}》${recognizedSong.artist ? ` — ${recognizedSong.artist}` : ''}（Shazam 音频指纹，歌名可能和媒体会话标题不同）`
           : '',
@@ -897,9 +898,10 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
       const trigger = change.changed ? 'visual-change' : 'fallback';
       const appLabel = title || fg.process || '前台窗口';
       const lines = [
-        `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的当前屏幕画面。`,
+        `【陪看 · 实时画面分析】前台是「${appLabel}」（视频/直播类应用），系统媒体会话没有报告正在播放什么，但已附刚抓的屏幕画面。`,
         '先看画面判断现在放的是什么：是视频、直播、游戏、音乐播放器/歌曲封面，还是别的桌面内容；再想一下（需要就查一查）。同一次输出里把 pet_say（随口说一两句）和 end_turn 两个工具调用一起给出，别分两轮。像坐在旁边一起看的朋友：说说你注意到的画面、感受或小吐槽；别做逐帧解说、别播报进度、别编画面里没有的东西，也别猜歌名或把画面里的内容硬说成正在播放的歌曲。',
         '如果画面里已经换成了另一个视频，只聊现在这个；不要提上一个视频的人物、画面或情节，也不要延续上一条回复。',
+        SELF_ON_SCREEN_RULE,
         self.replyLanguageRule('media'),
         '不要提这条提醒，也不要说“检测到你在看”。',
       ];

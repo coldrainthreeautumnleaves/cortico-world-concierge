@@ -2,6 +2,8 @@
 
 import { stat } from 'node:fs/promises';
 
+import { readFileSync } from 'node:fs';
+
 import { join, resolve } from 'node:path';
 
 import type { Language } from 'cortico/core/language.ts';
@@ -404,6 +406,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   smartThinkingOffTimer: ReturnType<typeof setTimeout> | null = null;
   /** 桌宠「回应模式」缓存：从宿主 config.json 的 worlds.desktop-pet.touch.wakeOn 读（all=积极/poke=默认/none=安静）。 */
   proactivityCache: { at: number; level: 'eager' | 'default' | 'quiet' } | null = null;
+  /** 用户在桌宠设置里填的称呼（config.json 的 worlds.desktop-pet.user）缓存。 */
+  userLabelCache: { at: number; name: string } | null = null;
   /** 音频内容代次：换视频/换歌时 +1，缓冲里的旧音频和正在转写的旧结果都作废，别再按旧视频的内容接话。 */
   audioContentEpoch = 0;
   /** 上次「换内容时打断在途的旧自动轮」的时间，避免画面快速变化时反复打断。 */
@@ -473,7 +477,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     const mood = this.settings.emotionEnabled && this.life ? emotionSummary(this.life.emotion) : '';
     const touchReply = this.settings.touchReply
       ? [
-          '- 如果收到 `desktop-pet.touch` 事件（用户戳你、摸你的头、把你扔出去或拎起放下，文字类似「小冷戳了你 3 下」）：用 pet_say 回一两句带情绪的话，像被烦到、被欺负的桌宠那样抱怨、傲娇、嘴硬，不要只做动作不说话，也别长篇大论：',
+          `- 如果收到 \`desktop-pet.touch\` 事件（${this.userLabel()}戳你、摸你的头、把你扔出去或拎起放下，文字类似「${this.userLabel()}戳了你 3 下」）：用 pet_say 回一两句带情绪的话，像被烦到、被欺负的桌宠那样抱怨、傲娇、嘴硬，不要只做动作不说话，也别长篇大论：`,
           '  - 被戳：嫌烦、炸毛、傲娇地抗议（「哎哟别戳啦！」「再戳要生气了喵」「哼，你手怎么这么欠呀」）。',
           '  - 被摸头：嘴硬心软、害羞傲娇（「哼，谁准你摸头了……就、就这一次哦」）。',
           '  - 被扔出去/摔疼：叫疼、真生气（「摔死我了！你是不是故意的！」）。',
@@ -483,6 +487,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
         ].join('\n')
       : '';
     return {
+      'user.name': this.userLabel(),
       'live.window': binding ? `${binding.title || binding.processName}（${binding.processName}）` : '未选择',
       'live.state': state,
       'live.memory': this.liveMemory.digest(10),
@@ -571,6 +576,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       path: ENV_PROMPT_FILE,
       role: 'envPrompt',
       vars: [
+        { name: 'user.name', description: zh ? '用户的名字（桌宠设置里的称呼；没设置时是「用户」）' : "The user's name (from the desktop pet setting; '用户' when unset)" },
         { name: 'live.window', description: zh ? '绑定的直播窗口' : 'Bound live window' },
         { name: 'live.state', description: zh ? '直播评论采集/回复状态' : 'Live comment capture/reply state' },
         { name: 'live.memory', description: zh ? '最近 10 条直播评论记忆（可改可删）' : 'Last 10 live comment memories (editable)' },
@@ -721,6 +727,29 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       }
     }
     return this.pendingAutoRemarks.size > 0;
+  }
+
+  /** 用户在桌宠设置里填的名字（config.json 的 worlds.desktop-pet.user）；没填时返回空串。 */
+  userName(): string {
+    const now = Date.now();
+    if (this.userLabelCache && now - this.userLabelCache.at < 30_000) return this.userLabelCache.name;
+    let name = '';
+    try {
+      const cfg = JSON.parse(readFileSync(resolve(this.store.dataDir, '..', 'config.json'), 'utf8')) as {
+        worlds?: Record<string, { user?: unknown }>;
+      };
+      const value = cfg.worlds?.['desktop-pet']?.user;
+      if (typeof value === 'string' && value.trim()) name = value.trim().slice(0, 20);
+    } catch {
+      // 读不到宿主配置就用通用称呼。
+    }
+    this.userLabelCache = { at: now, name };
+    return name;
+  }
+
+  /** 提示词里对用户的称呼：优先用桌宠设置里的名字，没有就用「用户」。 */
+  userLabel(): string {
+    return this.userName() || '用户';
   }
 
   scheduleTurnRecall(): void {

@@ -9,7 +9,7 @@ import type { BlobInput } from 'cortico/core/types.ts';
 
 import { applyEmotionEvent, clockLabel as lifeClock, decayEmotion, dreamLine, emotionSummary, formatRecentMoments, inClockWindow, proactiveBackoffFactor, proactiveDue } from './proactive.ts';
 
-import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS } from './constants.ts';
+import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, PROACTIVITY_DEFAULT_MULTIPLIER, PROACTIVITY_DEFAULT_MIN_MS, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function proactivityImpl(self: ConciergeWorld): 'eager' | 'default' | 'quiet' {
     const now = Date.now();
@@ -106,13 +106,13 @@ export function noteInteractionImpl(self: ConciergeWorld, kind: 'chat' | 'poke' 
     if (self.settings.emotionEnabled) life.emotion = applyEmotionEvent(life.emotion, kind, now);
     const moment =
       kind === 'poke'
-        ? '用户戳了戳你'
+        ? `${self.userLabel()}戳了戳你`
         : kind === 'pet'
-          ? '用户摸了摸你的头'
+          ? `${self.userLabel()}摸了摸你的头`
           : kind === 'throw'
-            ? '用户把你扔了出去'
+            ? `${self.userLabel()}把你扔了出去`
             : kind === 'drop'
-              ? '用户把你拎起来又放下'
+              ? `${self.userLabel()}把你拎起来又放下`
               : '';
     if (moment) life.sharedMoments = [...life.sharedMoments, { at: now, text: moment }].slice(-12);
     self.persistLife();
@@ -224,7 +224,7 @@ export async function pushRhythmWakeImpl(self: ConciergeWorld, now: number): Pro
     if (self.awaySince > 0) return;
     const lines = [
       '【作息】',
-      `现在是 ${lifeClock(now)}，你刚睡醒。想跟用户打个招呼、说说梦，或者先安静待着都行；想说就用 pet_say 说一两句，不想说就只调用 end_turn。`,
+      `现在是 ${lifeClock(now)}，你刚睡醒。想跟${self.userLabel()}打个招呼、说说梦，或者先安静待着都行；想说就用 pet_say 说一两句，不想说就只调用 end_turn。`,
     ];
     if (life.dream && now - life.dream.at < 12 * 3_600_000) lines.push(`昨晚你梦到：${life.dream.text}`);
     if (self.settings.emotionEnabled) lines.push(emotionSummary(life.emotion));
@@ -261,7 +261,7 @@ export async function pushProactiveImpl(self: ConciergeWorld, now: number): Prom
     const screen = formatRecentMoments(life.screenMemory, 3);
     if (screen) lines.push(`你最近看过：${screen}。`);
     const together = formatRecentMoments(life.sharedMoments, 4);
-    if (together) lines.push(`你和用户最近一起：${together}。`);
+    if (together) lines.push(`你和${self.userLabel()}最近一起：${together}。`);
     if (life.dream && now - life.dream.at < 12 * 3_600_000) lines.push(`昨晚你梦到：${life.dream.text}`);
     const custom = self.settings.proactivePrompt.trim();
     if (custom) {
@@ -277,7 +277,7 @@ export async function pushProactiveImpl(self: ConciergeWorld, now: number): Prom
     // 截图期间用户可能已经开始聊天或离开了：这一轮主动搭话让路。
     if (self.isConversationBusy() || self.awaySince > 0) return;
     if (blobs) {
-      lines.push('已附当前屏幕截图（主动看一眼）：可以结合画面想说点什么，也可以不说；别做画面解说，也别把画面里的界面文字当成对话。');
+      lines.push(`已附当前屏幕截图（主动看一眼）：可以结合画面想说点什么，也可以不说；别做画面解说，也别把画面里的界面文字当成对话。${SELF_ON_SCREEN_RULE}`);
     }
     life.lastProactiveAt = now;
     self.persistLife();

@@ -151,7 +151,7 @@ export async function distillTranscriptImpl(self: ConciergeWorld, transcript: st
     if (host?.cognition) {
       try {
         const result = await host.cognition.request({
-          brief: buildDistillPrompt(transcript),
+          brief: buildDistillPrompt(transcript, self.userLabel()),
           hint: { rounds: 0 },
         });
         if ('text' in result) return parseDistillOutput(result.text);

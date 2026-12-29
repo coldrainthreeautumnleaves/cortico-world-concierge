@@ -829,3 +829,51 @@ describe('聊天顺序：自动陪聊不混进用户这一轮', () => {
     expect(self()).toHaveLength(1);
   });
 });
+
+describe('称呼与提示词', () => {
+  it('提示词用桌宠设置里的名字称呼用户，并说明截图里的桌宠是自己', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      host: FakeHost;
+      store: { dataDir: string };
+      settings: Record<string, any>;
+      desktop: Record<string, unknown>;
+      lastRemarkAt: Record<string, number>;
+      lastGameScreenshotAt: number;
+      lastGameSample: unknown;
+      lastGameSampleKey: string;
+      userLabelCache: unknown;
+      userLabel(): string;
+      envPromptVars(): Record<string, string>;
+      pollGameCompanion(): Promise<void>;
+      clearGameTimer(): void;
+    };
+    expect(internals.userLabel()).toBe('用户');
+    const configDir = join(internals.store.dataDir, '..');
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, 'config.json'), JSON.stringify({ worlds: { 'desktop-pet': { user: '小冷' } } }), 'utf8');
+    internals.userLabelCache = null;
+    expect(internals.userLabel()).toBe('小冷');
+    expect(internals.envPromptVars()['user.name']).toBe('小冷');
+    internals.host = host;
+    Object.assign(internals.settings, { gameCompanion: true, companionScreen: true, companionIntervalSeconds: 0 });
+    Object.assign(internals.lastRemarkAt, { audio: 0, media: 0, game: 0, danmaku: 0 });
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'YuanShen', title: '原神', fullscreen: true, state: 2, width: 1600, height: 900 }),
+      captureSample: async () => ({ width: 32, height: 18, gray: Array(32 * 18).fill(80) }),
+      captureScreen: async () => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 960, height: 540, screenWidth: 1600, screenHeight: 900, originX: 0, originY: 0 }),
+      close: () => {},
+    };
+    internals.lastGameScreenshotAt = Date.now() - 61_000;
+    internals.lastGameSampleKey = '';
+    internals.lastGameSample = null;
+    await internals.pollGameCompanion();
+    internals.clearGameTimer();
+    const event = host.events.find((entry: any) => entry.type === 'concierge.game');
+    expect(event?.text).toContain('小冷正在玩「原神」');
+    expect(event?.text).toContain('那是你自己（Coo）');
+    await world.stop();
+  });
+});

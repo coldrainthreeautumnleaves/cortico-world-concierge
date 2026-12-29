@@ -160,8 +160,9 @@ export function resolveAutoMemoryModel(dataDir: string): AutoMemoryModelLookup {
 }
 
 /* 蒸馏提示词：先判断值不值得记，值得才给标题和摘要。 */
-export function buildDistillPrompt(transcript: string): string {
-  return `下面是一段用户和桌面伙伴 Coo 的对话。判断其中有没有值得长期保留的内容。
+export function buildDistillPrompt(transcript: string, userName = '用户'): string {
+  const who = userName && userName !== '用户' ? `用户（${userName}）` : '用户';
+  return `下面是一段${who}和桌面伙伴 Coo 的对话。判断其中有没有值得长期保留的内容。
 
 **值得保留**：
 - 用户明确表达的偏好、习惯、约定（「以后都用 pnpm」「不要动 X」）
@@ -174,11 +175,11 @@ export function buildDistillPrompt(transcript: string): string {
 - 寒暄、确认、闲聊
 - 一次性的任务细节（「帮我看看这个文件」）
 - 失败的尝试和报错堆栈本身
-- 助手自己的推理过程
+- Coo 自己的推理过程
 - 已经在别处（比如项目文档）记录过的内容
 
 如果有值得保留的，输出 JSON：
-{"worth": true, "title": "20 字内的标题", "summary": "200 字内的摘要，只写事实，不写「用户希望」这类套话", "keywords": ["3-5 个关键词"]}
+{"worth": true, "title": "20 字内的标题", "summary": "200 字内的摘要，只写事实；称呼双方用「${userName}」和「Coo」，不要叫「助手」，不写「用户希望」这类套话", "keywords": ["3-5 个关键词"]}
 
 如果没有，输出：
 {"worth": false}

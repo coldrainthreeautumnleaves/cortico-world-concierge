@@ -470,6 +470,33 @@ describe('Concierge World', () => {
     await world.stop();
   });
 
+  it('看视频听歌时随口说「记下了」不会把 Coo 自己的话存进记忆', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    (host.store as unknown as { range: () => unknown[] }).range = () => [{
+      cursor: 9,
+      ts: new Date().toISOString(),
+      type: 'desktop-pet.message',
+      source: 'desktop-pet',
+      origin: 'external',
+      text: '用户：这首歌真好听',
+      meta: { text: '这首歌真好听', via: 'chat' },
+    }];
+    await world.start(host);
+    await invoke(world, 'saveSettings', { voiceEnabled: false });
+    const tap = world.outputTap();
+    tap?.onEvent({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        name: 'pet_say',
+        arguments: JSON.stringify({ script: '【happy】这段旋律真好听，我记下了喵呜' }),
+      },
+    } as never);
+    expect((await invoke(world, 'load')).memories).toEqual([]);
+    await world.stop();
+  });
+
   it('自动记忆：会话静默后归档、蒸馏，值得记的自动进入记忆并同步派生知识库', async () => {
     const previousIdle = process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS;
     process.env.CONCIERGE_AUTO_MEMORY_IDLE_MS = '30';

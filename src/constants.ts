@@ -84,4 +84,8 @@ export const GENERIC_MUSIC_APP_TITLE =
   /^(qq\s*music|qq音乐|网易云音乐|cloudmusic|酷狗音乐?|酷我音乐?|汽水音乐|apple\s*music|spotify|muyu|木鱼音乐?|音乐播放器)(\.exe)?(?:\s*[-—–·|｜].*)?$/i;
 /** 没有歌手时，标题像纯音乐 / 器乐 / 原声，也更可能是音乐而不是视频。 */
 export const INSTRUMENTAL_TITLE_HINT =
-  /纯音乐|纯音乐|instrumental|钢琴曲|钢琴版|轻音乐|伴奏|纯享|原声带|\bost\b|\bbgm\b|交响|协奏|奏鸣|萧邦|肖邦|贝多芬|莫扎特|巴赫|久石让|班得瑞/i;
+  /纯音乐|instrumental|钢琴曲|钢琴版|轻音乐|伴奏|纯享|原声带|\bost\b|\bbgm\b|交响|协奏|奏鸣|萧邦|肖邦|贝多芬|莫扎特|巴赫|久石让|班得瑞/i;
+
+/** 屏幕截图里出现的桌宠形象是 Coo 自己，不是用户/玩家；陪看、陪玩、听声附截图时都要说明，避免把“我”说成“你”。 */
+export const SELF_ON_SCREEN_RULE =
+  '画面里如果出现桌面上的桌宠（小鲸鱼、圣诞装、鹿角等造型），那是你自己（Coo），不是用户或玩家；说到它时要用「我」，不要叫成「你」，也别把它当成对方。';

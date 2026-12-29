@@ -32,9 +32,19 @@ export function captureSpokenMemoryFromTapImpl(self: ConciergeWorld, event: unkn
 
 export function captureSpokenPromiseImpl(self: ConciergeWorld, script: string): void {
     const cue =
-      /(?:我)?(?:记小本本|记在小本本|记到小本本|记进小本本|记入小本本|记下来了?|记下了?|记住了?|记下来|记一下|记着)[：:，,\s]*/u;
+      /(?:我)?(?:记小本本|记在小本本|记到小本本|记进小本本|记入小本本|记下来了?|记下了?|记住了?|记下来|记一下)[：:，,\s]*/u;
     // 只有气泡里真的出现“记下了 / 记小本本”这类承诺才兜底；普通回复不能把用户上一句话误存成记忆。
     if (!cue.test(script)) return;
+    // 还要用户这一轮确实让记（记住/记一下/记小本本…）：平时看视频听歌聊天里随口说「记下了 / 记着」不写进记忆。
+    const message = self.latestUserMessage(-1);
+    if (
+      !message ||
+      !/(?:记住|记一下|记下来|记下|别忘了|不要忘了|记小本本|记到小本本|记在小本本|记进小本本|记入小本本|小本本记)/u.test(
+        message.text,
+      )
+    ) {
+      return;
+    }
     const cleaned = script.replace(/【[^】]*】/g, '\n').replace(/<[^>]*>/g, '\n');
     const sentences = cleaned.split(/[。！？!?\n]+/u).map((part) => part.trim()).filter(Boolean);
     let candidate = '';
@@ -50,10 +60,7 @@ export function captureSpokenPromiseImpl(self: ConciergeWorld, script: string): 
         break;
       }
     }
-    if (!candidate) {
-      const message = self.latestUserMessage(-1);
-      if (message) candidate = message.text.replace(/\s+/g, ' ').trim();
-    }
+    if (!candidate) candidate = message.text.replace(/\s+/g, ' ').trim();
     if (candidate.length < 4) return;
     const result = self.store.addMemory(candidate.length > 500 ? candidate.slice(0, 500) : candidate);
     if (result.duplicate) return;

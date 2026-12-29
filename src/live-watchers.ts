@@ -11,7 +11,7 @@ import { danmakuAuthorNames, filterMovingScreenDanmaku, likelyDanmakuLine, ocrIm
 import { LiveWindowWorker, type LiveWindowInfo, type LiveWindowTarget } from './live-capture.ts';
 import { defaultLiveCropForWindow, detectLiveEndedPage, formatLiveCommentLine, liveKindLabel, normalizeLiveText, pickLiveWindowCandidate, weightOfLiveComment } from './live-comments.ts';
 
-import { DANMAKU_POLL_INTERVAL_MS, DANMAKU_SEEN_TTL_MS, DANMAKU_PENDING_MAX, DANMAKU_PUSH_MAX, DANMAKU_FRESH_MS, DANMAKU_MOTION_STEP, DANMAKU_MOTION_PREV_TTL_MS, DANMAKU_VIDEO_POLL_INTERVAL_MS, LIVE_WINDOW_PENDING_FRESH_MS } from './constants.ts';
+import { DANMAKU_POLL_INTERVAL_MS, DANMAKU_SEEN_TTL_MS, DANMAKU_PENDING_MAX, DANMAKU_PUSH_MAX, DANMAKU_FRESH_MS, DANMAKU_MOTION_STEP, DANMAKU_MOTION_PREV_TTL_MS, DANMAKU_VIDEO_POLL_INTERVAL_MS, LIVE_WINDOW_PENDING_FRESH_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
 export function clearDanmakuTimerImpl(self: ConciergeWorld): void {
     if (self.danmakuTimer) {
@@ -352,7 +352,7 @@ export async function deliverPendingDanmakuImpl(self: ConciergeWorld, source: 's
               : '自己从里面挑 1–2 条像真弹幕、有意思的接一句、吐槽或回一下，不要全念；界面按钮、设置项、系统提示、视频字幕不要当弹幕；如果都不像弹幕或读不通（只调用 end_turn）。同一次输出里同时给出 pet_say 和 end_turn；别每句都用固定句式，「喵呜」只是偶尔用。不要说“OCR/检测到弹幕/屏幕上有弹幕”。',
             self.replyLanguageRule('danmaku'),
             visionFrame
-              ? '已附当前屏幕画面（实时画面分析抓拍）：可结合画面理解弹幕/评论里的语境，但别做画面解说，也别把画面里的字幕/界面文字当成弹幕。'
+              ? `已附当前屏幕画面（实时画面分析抓拍）：可结合画面理解弹幕/评论里的语境，但别做画面解说，也别把画面里的字幕/界面文字当成弹幕。${SELF_ON_SCREEN_RULE}`
               : '',
           ].join('\n'),
           ...(visionFrame

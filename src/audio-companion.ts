@@ -8,7 +8,7 @@ import { type NowPlaying } from './music.ts';
 import { compareScreenSamples, isBlankScreenSample, isGameForeground, type ScreenSample } from './game.ts';
 import { loadLoopbackCapture, pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript, transcribeWav } from './audio.ts';
 
-import { MEDIA_RECOGNIZE_REFRESH_MS, AUDIO_MIN_CAPTURE_MS, AUDIO_SILENCE_GAP_MS, AUDIO_SILENCE_CHUNK_ENERGY, AUDIO_BYTES_PER_MS, AUDIO_PREROLL_MS, AUDIO_PREROLL_SILENCE_MS, VISION_SAMPLE_INTERVAL_MS, GAME_CONTEXT_FRESH_MS } from './constants.ts';
+import { MEDIA_RECOGNIZE_REFRESH_MS, AUDIO_MIN_CAPTURE_MS, AUDIO_SILENCE_GAP_MS, AUDIO_SILENCE_CHUNK_ENERGY, AUDIO_BYTES_PER_MS, AUDIO_PREROLL_MS, AUDIO_PREROLL_SILENCE_MS, VISION_SAMPLE_INTERVAL_MS, GAME_CONTEXT_FRESH_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 import { clip, audioWindowMs } from './util.ts';
 
 export function audioTranscribeConfigImpl(self: ConciergeWorld): { url: string; model: string; key: string; language?: string } | null {
@@ -246,7 +246,7 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
               `听到：${clip(transcript, 800)}`,
               ...self.heardMediaContextLines(Boolean(visionFrame)),
               visionFrame
-                ? '已附当前屏幕画面（实时画面分析抓拍）：先看画面判断用户正在看什么/玩什么（视频、直播、游戏、音乐播放器或桌面），再结合听到的声音自然回应；可以聊画面里真正看到的内容，别做逐帧解说或播报，也别编画面里没有的东西。'
+                ? `已附当前屏幕画面（实时画面分析抓拍）：先看画面判断${self.userLabel()}正在看什么/玩什么（视频、直播、游戏、音乐播放器或桌面），再结合听到的声音自然回应；可以聊画面里真正看到的内容，别做逐帧解说或播报，也别编画面里没有的东西。${SELF_ON_SCREEN_RULE}`
                 : '',
               self.replyLanguageRule('audio', englishOnly),
               '电脑正在播放的声音转成的文字（可能有错，也可能只是歌词或背景声）。先听懂大意和情绪（想清楚就接，不用反复推演；需要就查一查），再自然接一句；同一次输出里把 pet_say（说一两句）和 end_turn 两个工具调用一起给出，别等 pet_say 返回后再单独调 end_turn。像在旁边听着的熟人：哪怕只有半句歌词/对白、或听得不太清，也可以自然接一句、接个梗、说自己的感受或联想，或者轻吐槽一句“这句没听清”；别动不动就沉默，只有完全是噪音/静音时才只调用 end_turn。转写特别糊、像乱码或明显不通时，别硬猜成具体歌词、人名或歌名，轻松说没听清就行；但如果字面清楚、只是不认识其中的地名或人名，别说“没听清/没听出来”，直接说不认识这个名字、照常接大意就好；不要随口宣布“换歌了/换台了”，只有事件里明确说识曲确认换歌时才算；有“歌词参考”时先用它核对，碎片能和歌词对上就是同一首歌。这是此刻环境里的声音，不一定还接着上文；如果内容和上文接不上，就直接回应这一句或说没听清，别硬扯回之前的歌/视频，但别因此断言换了新歌。别复述原句、别做解说或总结、别每句都提问，也不要提这条提醒或说“检测到声音”。不要写【thinking】。',
@@ -324,7 +324,7 @@ export function heardMediaContextLinesImpl(self: ConciergeWorld, hasFreshVision 
     // 不能再笼统地说“视频/歌曲无法确认”，否则 Coo 会把游戏声音当成视频或猜歌名。
     if (gameFresh && game && !self.mediaSessionPlaying) {
       lines.push(
-        `当前前台是游戏「${game.title}」${game.process ? `（${game.process}）` : ''}，你听到的大概率是游戏里的对白、音效或配乐，不是正在播放的歌曲、视频或直播；就当一起玩时听到的声音自然回应，不要猜歌名，也别把它说成视频/直播。`,
+        `当前前台是游戏「${game.title}」${game.process ? `（${game.process}）` : ''}，你听到的大概率是游戏里的对白、音效或配乐，不是正在播放的歌曲、视频或直播；就把它当成一起玩时听到的声音，自然回应，不要猜歌名，也别把它说成视频/直播。`,
       );
       return lines;
     }
@@ -338,7 +338,7 @@ export function heardMediaContextLinesImpl(self: ConciergeWorld, hasFreshVision 
     if (sessionLost) {
       if (hasFreshVision) {
         lines.push(
-          '系统媒体会话没有在播放或没报告内容，但下面附了刚抓的当前屏幕画面（实时画面分析）：先看画面判断用户现在是在看视频、直播、玩游戏、听音乐还是别的（比如桌面），再结合听到的声音自然回应；画面是视频/游戏就聊聊画面里看到的，画面是音乐播放器/歌曲封面就按听歌聊。别猜具体歌名，别把画面里的内容硬说成正在播放的歌曲/视频，也别做逐帧解说。画面如果已经换成了另一个视频，只聊现在画面里和听到的，不要提上一个视频的人物、画面或情节，也不要延续上一条回复。',
+          `系统媒体会话没有在播放或没报告内容，但下面附了刚抓的屏幕画面（实时画面分析）：先看画面判断${self.userLabel()}现在是在看视频、直播、玩游戏、听音乐还是别的（比如桌面），再结合听到的声音自然回应；画面是视频/游戏就聊聊画面里看到的，画面是音乐播放器/歌曲封面就按听歌聊。别猜具体歌名，别把画面里的内容硬说成正在播放的歌曲/视频，也别做逐帧解说。画面如果已经换成了另一个视频，只聊现在画面里和听到的，不要提上一个视频的人物、画面或情节，也不要延续上一条回复。${SELF_ON_SCREEN_RULE}`,
         );
       } else {
         lines.push(
@@ -357,7 +357,7 @@ export function heardMediaContextLinesImpl(self: ConciergeWorld, hasFreshVision 
     } else if (self.mediaSessionStale) {
       lines.push(
         hasFreshVision
-          ? '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），但下面附了刚抓的当前屏幕画面（实时画面分析）：以画面和听到的声音为准判断现在放的是什么，不要提上一个视频的人物、画面或情节，不要延续上一条回复，不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名。'
+          ? `系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），但下面附了刚抓的屏幕画面（实时画面分析）：以画面和听到的声音为准判断现在放的是什么，不要提上一个视频的人物、画面或情节，不要延续上一条回复，不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名。${SELF_ON_SCREEN_RULE}`
           : '系统媒体会话信息已经停住没更新（标题、进度都可能是旧的），当前媒体无法确认；这很可能是抖音推荐流里的下一个视频了：不要提上一个视频的人物、画面或情节，不要延续上一条回复，也不要凭旧标题判断换了什么、更不要随口说“换歌了/换台了”或猜歌名，只按这一条听到的回应。',
       );
       if (self.recentMediaTitle) {
