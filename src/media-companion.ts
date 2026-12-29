@@ -250,6 +250,8 @@ export function mediaToolImpl(self: ConciergeWorld): ToolDef {
         switch (action) {
           case 'now_playing':
             return self.mediaNowPlaying(true);
+          case 'scene':
+            return self.sceneSummary();
           case 'recognize':
             return self.mediaRecognizeSong();
           case 'search_music': {
@@ -448,6 +450,8 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
     try {
       // 桌宠回应模式选「安静」：不主动搭话，也不采样/截屏（放在 try 里，finally 仍会重新排期，切回积极/默认能恢复）。
       if (self.proactivity() === 'quiet') return;
+      // 场景自动识别：游戏场景下游戏陪伴优先，暂停陪听 / 陪看的事件递送（听声仍带着游戏上下文照常工作）。
+      if (self.settings.sceneAuto && self.currentScene?.kind === 'game') return;
       const busy = self.isConversationBusy();
       const autoRound = busy && self.inFlightAutoTurn();
       if (busy && !autoRound) return;

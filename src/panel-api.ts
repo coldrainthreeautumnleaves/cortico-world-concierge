@@ -40,6 +40,14 @@ export function panelStateImpl(self: ConciergeWorld): Record<string, unknown> {
         rows: self.liveRows.slice(-30).map((row) => ({ ...row })),
         memory: self.liveMemory.snapshot(30),
       },
+      scene: {
+        auto: self.settings.sceneAuto,
+        kind: self.currentScene?.kind ?? 'other',
+        label: self.currentScene?.label ?? '',
+        process: self.currentScene?.process ?? '',
+        title: self.currentScene?.title ?? '',
+        at: self.currentScene?.at ?? 0,
+      },
       index: {
         items: index.memories.length,
         terms: index.termCount,
@@ -286,6 +294,8 @@ export async function panelInvokeImpl(self: ConciergeWorld, panel: string, metho
         self.syncAudioListening();
         self.syncMediaWatcher();
         self.scheduleGameCompanion(800);
+        // 打开 / 关闭「自动识别当前场景」时启动 / 停止场景轮询。
+        if (typeof arg.sceneAuto === 'boolean') self.syncSceneWatcher();
         return self.panelStateAndBroadcast();
       }
       case 'liveWindows': {

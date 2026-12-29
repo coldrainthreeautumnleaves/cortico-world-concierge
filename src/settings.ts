@@ -59,6 +59,11 @@ export interface ConciergeSettings {
   mediaEnabled: boolean;
   /** 换歌时主动把当前歌曲和歌词交给 Coo，让它像朋友一样有情绪地陪听。 */
   mediaCompanion: boolean;
+  /**
+   * 自动识别当前场景：判断前台是游戏 / 视频 / 直播 / 音乐，并自动切换到对应陪聊模式
+   * （游戏时暂停陪看 / 直播评论；视频看画面 + 整屏弹幕；直播自动跟随并读直播窗口评论；音乐走歌词 / 识曲）。默认开。
+   */
+  sceneAuto: boolean;
   /** 把 Coo 的气泡文字用本机中文语音实时读出来。 */
   voiceEnabled: boolean;
   /** 朗读用的音色；Edge 神经语音名，或 local 表示本机 SAPI。 */
@@ -168,6 +173,7 @@ const SETTINGS_SCHEMA = {
   companionControl: bool(false),
   mediaEnabled: bool(true),
   mediaCompanion: bool(false),
+  sceneAuto: bool(true),
   voiceEnabled: bool(true),
   voiceName: nonEmptyText('zh-CN-XiaoxiaoNeural'),
   voiceVolume: numberIn(100, 0, 100, true),

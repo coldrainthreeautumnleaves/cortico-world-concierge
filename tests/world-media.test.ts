@@ -69,7 +69,10 @@ afterEach(() => {
 const call = {} as ToolCallContext;
 
 function makeWorld(): ConciergeWorld {
-  return CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  const world = CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  // 场景自动识别默认开启；单测里默认关掉，免得每个用例都去读真实前台窗口（场景用例自己打开并模拟桌面）。
+  world.settings = world.store.writeSettings({ sceneAuto: false });
+  return world;
 }
 
 function tool(world: ConciergeWorld, name: string) {
@@ -1103,6 +1106,173 @@ describe('Concierge World', () => {
       expect(captures).toBe(2);
     } finally {
       internals.clearMediaTimer();
+    }
+  });
+});
+
+describe('场景自动识别：自动切换陪聊模式', () => {
+  it('识别游戏 / 视频 / 直播 / 音乐；切换时清旧状态、暂停无关模式、调度对应陪聊', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      currentScene: { kind: string; label: string; process: string } | null;
+      pendingDanmaku: Array<{ text: string; source?: string }>;
+      voicePending: Array<{ text: string; auto: boolean }>;
+      liveWindowStatus: string;
+      recentMediaKind: string;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      readCurrentMediaForCompanion: () => Promise<unknown>;
+      ensureLiveWorker: () => unknown;
+      scheduleLiveWindowWatcher: (delayMs?: number) => void;
+      scheduleMediaCompanion: (delayMs?: number) => void;
+      scheduleDanmakuWatcher: (delayMs?: number) => void;
+      scheduleGameCompanion: (delayMs?: number) => void;
+      clearSceneTimer: () => void;
+      clearMediaTimer: () => void;
+      pollSceneWatcher: () => Promise<void>;
+      pollLiveWindowWatcher: () => Promise<void>;
+      pollMediaCompanion: () => Promise<void>;
+    };
+    let fg = {
+      active: true,
+      process: 'douyin_widget',
+      title: '抖音-记录美好生活',
+      fullscreen: false,
+      state: 0,
+      width: 1200,
+      height: 800,
+    };
+    internals.desktop = {
+      readForegroundState: async () => fg,
+      captureSample: async () => null,
+      captureScreen: async () => {
+        throw new Error('test should not capture');
+      },
+      close: () => {},
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', {
+      sceneAuto: true,
+      mediaCompanion: true,
+      gameCompanion: true,
+      mediaEnabled: true,
+      companionScreen: true,
+      liveEnabled: true,
+      liveAuto: true,
+      companionIntervalSeconds: 0,
+    });
+    internals.clearSceneTimer();
+    internals.clearMediaTimer();
+    world.clearGameTimer();
+    const scheduled: string[] = [];
+    internals.scheduleLiveWindowWatcher = () => scheduled.push('live');
+    internals.scheduleMediaCompanion = () => scheduled.push('media');
+    internals.scheduleDanmakuWatcher = () => scheduled.push('danmaku');
+    internals.scheduleGameCompanion = () => scheduled.push('game');
+    let listWindowsCalls = 0;
+    let mediaReads = 0;
+    internals.ensureLiveWorker = () => ({
+      listWindows: async () => {
+        listWindowsCalls += 1;
+        return [];
+      },
+      capture: async () => ({ ocr: { lines: [] } }),
+      dispose: () => {},
+    });
+    internals.readCurrentMediaForCompanion = async () => {
+      mediaReads += 1;
+      return {
+        title: '测试视频',
+        artist: '',
+        album: '',
+        status: 'Playing',
+        positionSeconds: 3,
+        durationSeconds: 120,
+        appId: 'test',
+      };
+    };
+    try {
+      // ① 抖音录播视频 → 视频场景，状态与工具都能查到
+      internals.recentMediaKind = 'video';
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('video');
+      let state = await invoke(world, 'load');
+      expect(state.scene).toMatchObject({ auto: true, kind: 'video', process: 'douyin_widget' });
+      const media = tool(world, 'concierge_media');
+      expect(await media.handler({ action: 'scene' }, call)).toContain('当前场景：视频');
+      // ② 切到抖音直播 → 直播场景，立刻调度直播窗口跟随 / 读评论
+      internals.recentMediaKind = 'live';
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('live');
+      expect(scheduled).toContain('live');
+      // ③ 正在读直播评论时切去玩游戏 → 游戏场景：直播评论暂停、清掉待发窗口评论、调度游戏陪伴
+      internals.liveWindowStatus = 'watching';
+      internals.pendingDanmaku.push({ text: '旧直播评论', source: 'window' });
+      fg = { ...fg, process: 'eldenring', title: 'ELDEN RING', fullscreen: true };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('game');
+      expect(internals.liveWindowStatus).toBe('paused');
+      expect(internals.pendingDanmaku.filter((item) => item.source === 'window')).toHaveLength(0);
+      expect(scheduled).toContain('game');
+      // 游戏场景下直播窗口读取直接让位：不列举窗口、不抓图
+      internals.liveWindowStatus = 'watching';
+      await internals.pollLiveWindowWatcher();
+      expect(internals.liveWindowStatus).toBe('paused');
+      expect(listWindowsCalls).toBe(0);
+      // 游戏场景下陪听陪看暂停递送：连媒体会话都不读
+      host.events.length = 0;
+      await internals.pollMediaCompanion();
+      expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(0);
+      expect(mediaReads).toBe(0);
+      // ④ 切到网易云音乐 → 音乐场景：调度陪听（歌词 / 识曲），直播窗口继续让位
+      fg = { ...fg, process: 'cloudmusic', title: '网易云音乐', fullscreen: false };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('music');
+      expect(scheduled).toContain('media');
+      internals.liveWindowStatus = 'watching';
+      await internals.pollLiveWindowWatcher();
+      expect(internals.liveWindowStatus).toBe('paused');
+      // ⑤ 换场景（音乐 → 视频）时，上个场景还在排队的自动气泡作废（用户自己的互动朗读保留）
+      internals.voicePending = [
+        { text: '音乐场景的旧自动气泡', auto: true },
+        { text: '用户自己的互动回复', auto: false },
+      ];
+      internals.recentMediaKind = 'video';
+      fg = { ...fg, process: 'douyin_widget', title: '抖音-记录美好生活', fullscreen: false };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('video');
+      expect(internals.voicePending.filter((item) => item.auto)).toHaveLength(0);
+      expect(internals.voicePending.some((item) => !item.auto)).toBe(true);
+      // 再切到桌面（其他场景）：已排队的自动气泡保留，不打断
+      internals.voicePending = [{ text: '视频场景的旧自动气泡', auto: true }];
+      fg = { ...fg, process: 'notepad', title: '记事本', fullscreen: false };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('other');
+      expect(internals.voicePending.filter((item) => item.auto)).toHaveLength(1);
+      // 其他场景保持原来的后台行为：自动模式下直播窗口仍会去找窗口
+      internals.liveWindowStatus = 'watching';
+      await internals.pollLiveWindowWatcher();
+      expect(listWindowsCalls).toBeGreaterThan(0);
+      expect(internals.liveWindowStatus).toBe('idle');
+      // ⑥ 关闭「自动识别当前场景」：清空场景，恢复原判定，工具说明已关闭
+      await invoke(world, 'saveSettings', { sceneAuto: false });
+      internals.clearSceneTimer();
+      internals.clearMediaTimer();
+      world.clearGameTimer();
+      expect(internals.currentScene).toBeNull();
+      const before = listWindowsCalls;
+      internals.liveWindowStatus = 'watching';
+      await internals.pollLiveWindowWatcher();
+      expect(listWindowsCalls).toBe(before + 1);
+      expect(await media.handler({ action: 'scene' }, call)).toContain('已关闭');
+    } finally {
+      internals.clearSceneTimer();
+      internals.clearMediaTimer();
+      world.clearGameTimer();
+      await world.stop();
     }
   });
 });

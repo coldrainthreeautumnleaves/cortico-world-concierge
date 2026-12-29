@@ -35,7 +35,7 @@ import { type RecognizedSong } from './recognize.ts';
 import { LiveWindowWorker, type LiveCrop, type LiveWindowInfo } from './live-capture.ts';
 import { LiveCommentTracker, type LiveCommentKind } from './live-comments.ts';
 import { LiveCommentMemory } from './live-memory.ts';
-import { ENV_PROMPT_FILE, PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, PROACTIVE_TICK_MS, DANMAKU_POLL_INTERVAL_MS, GAME_POLL_INTERVAL_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
+import { ENV_PROMPT_FILE, PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, PROACTIVE_TICK_MS, DANMAKU_POLL_INTERVAL_MS, GAME_POLL_INTERVAL_MS, SCENE_POLL_INTERVAL_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
 import { isChinese, mediaPollIntervalMs } from './util.ts';
 import { CONCIERGE_TOOL_DECLS } from './tools.ts';
 import {
@@ -120,6 +120,14 @@ import {
   liveWindowActiveImpl,
   pollLiveWindowWatcherImpl,
 } from './live-watchers.ts';
+import {
+  clearSceneTimerImpl,
+  syncSceneWatcherImpl,
+  scheduleSceneWatcherImpl,
+  pollSceneWatcherImpl,
+  sceneSummaryImpl,
+} from './scene-watcher.ts';
+import { type SceneInfo } from './scene.ts';
 import {
   proactivityImpl,
   effectiveCompanionIntervalMsImpl,
@@ -358,6 +366,12 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   lastGameCommentAt = 0;
   /** 最近一次确认到的前台全屏游戏；媒体会话没在播放时，听声用它区分“游戏声音”与歌曲 / 视频。 */
   recentForegroundGame: { title: string; process: string; at: number } | null = null;
+  /** 自动识别到的当前前台场景（游戏 / 视频 / 直播 / 音乐 / 其他）；sceneAuto 关闭时为 null。 */
+  currentScene: SceneInfo | null = null;
+  sceneTimer: ReturnType<typeof setTimeout> | null = null;
+  scenePolling = false;
+  /** 上一次场景标识：只有种类 / 应用 / 窗口变了才切换陪聊模式。 */
+  lastSceneKey = '';
   /** 游戏画面兜底最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。 */
   lastGameScreenshotAt = 0;
   /** 上一次真正递给 Coo 的游戏画面灰度采样；用来判断之后的画面有没有明显变化。 */
@@ -632,6 +646,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     this.syncAudioListening();
     this.syncMediaWatcher();
     this.scheduleGameCompanion(500);
+    // 自动识别前台场景（游戏 / 视频 / 直播 / 音乐），按场景自动切换陪聊模式。
+    this.scheduleSceneWatcher(300);
     // 智能切换思考：默认关闭思考（回复更快）；复杂提问时再临时打开。
     if (this.settings.smartThinking) void this.applyHostThinking(false);
     this.scheduleAwayWatcher(5_000);
@@ -657,6 +673,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     this.liveWorker = null;
     this.stopAudioListening();
     this.clearGameTimer();
+    this.clearSceneTimer();
     this.clearThinkingTimer();
     this.clearAwayTimer();
     this.clearProactiveTimer();
@@ -1113,6 +1130,32 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
    */
   pollGameCompanion(): Promise<void> {
     return pollGameCompanionImpl(this);
+  }
+
+  clearSceneTimer(): void {
+    clearSceneTimerImpl(this);
+  }
+
+  /** 按「自动识别当前场景」开关启动 / 停止场景轮询。 */
+  syncSceneWatcher(): void {
+    syncSceneWatcherImpl(this);
+  }
+
+  scheduleSceneWatcher(delayMs = SCENE_POLL_INTERVAL_MS): void {
+    scheduleSceneWatcherImpl(this, delayMs);
+  }
+
+  /**
+   * 自动识别前台场景：约每 2 秒读一次前台窗口，判断是游戏 / 视频 / 直播 / 音乐 / 其他；
+   * 场景变化时切换对应陪聊模式（游戏 → 游戏陪伴；视频 → 陪看 + 整屏弹幕；直播 → 跟随并读直播窗口评论；音乐 → 陪听 / 识曲）。
+   */
+  pollSceneWatcher(): Promise<void> {
+    return pollSceneWatcherImpl(this);
+  }
+
+  /** 给 Coo 的场景摘要：当前前台是什么场景、对应哪种陪聊模式。 */
+  sceneSummary(): string {
+    return sceneSummaryImpl(this);
   }
 
   /** 气泡出现时，按开关把 Coo 的发言用本机中文语音读出来。 */

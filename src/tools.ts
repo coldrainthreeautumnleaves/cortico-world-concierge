@@ -136,7 +136,7 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_media',
     description:
-      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐/视频/直播，now_playing 会标明媒体类型）、播到第几秒，也可以直接听系统声音识别正在放的歌（Shazam 音频指纹，不依赖播放器标题）。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它；媒体标题只是抖音/直播站点名、用户问真实歌名时用 recognize。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。直播是实时的，别当录播猜剧情或说快进；视频不是直播，别叫错。',
+      '音视频陪听陪看：搜歌/搜视频、取歌词、解析网易云音乐 / QQ音乐 / B站视频链接、读取视频信息/字幕/弹幕或B站直播间弹幕，读取这台电脑当前正在播放什么（音乐/视频/直播，now_playing 会标明媒体类型）、播到第几秒，也可以直接听系统声音识别正在放的歌（Shazam 音频指纹，不依赖播放器标题）。系统会自动识别前台是游戏/视频/直播/音乐并切换对应陪聊模式；想知道现在是什么场景用 scene。用户说“现在放的什么歌/视频 / 陪我听歌 / 陪我看看这个视频 / 这首歌好听吗 / 这歌词、字幕或弹幕什么意思 / 这个直播在聊什么 / 搜一下某首歌或视频”时用它；媒体标题只是抖音/直播站点名、用户问真实歌名时用 recognize。拿到歌曲、歌词、视频画面、字幕或弹幕之后，要像真人朋友一样有情绪地回应：觉得好听/好看就真心夸，不对味就吐槽，也可以接歌词/字幕/弹幕聊、开玩笑或安慰；不要只报工具结果，不要机械念清单。直播是实时的，别当录播猜剧情或说快进；视频不是直播，别叫错。',
     tags: ['read'],
     parameters: {
       type: 'object',
@@ -144,8 +144,8 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
       properties: {
         action: {
           type: 'string',
-          enum: ['now_playing', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku', 'subtitles', 'live_danmaku', 'recognize'],
-          description: 'now_playing=当前播放和歌词进度；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕；subtitles=读B站视频字幕；live_danmaku=读B站直播间弹幕；recognize=听系统声音识曲（Shazam，不依赖媒体标题，约 8 秒）',
+          enum: ['now_playing', 'scene', 'search_music', 'lyrics', 'search_video', 'parse', 'danmaku', 'subtitles', 'live_danmaku', 'recognize'],
+          description: 'now_playing=当前播放和歌词进度；scene=当前自动识别到的前台场景（游戏/视频/直播/音乐）及对应陪聊模式；search_music=搜歌；lyrics=取歌词；search_video=搜B站视频；parse=解析网易云/QQ音乐/B站分享链接；danmaku=读B站视频弹幕；subtitles=读B站视频字幕；live_danmaku=读B站直播间弹幕；recognize=听系统声音识曲（Shazam，不依赖媒体标题，约 8 秒）',
         },
         query: { type: 'string', description: '歌名、歌手、视频关键词或歌词片段；lyrics 不填时取当前正在播放歌曲的歌词' },
         url: { type: 'string', description: '网易云音乐、QQ 音乐、B站视频链接 / BV 号、B站直播间链接或房间号（parse / lyrics / danmaku / subtitles / live_danmaku 时用）' },

@@ -10,6 +10,8 @@ import { type ForegroundState } from './game.ts';
 import { danmakuAuthorNames, filterMovingScreenDanmaku, likelyDanmakuLine, ocrImageBytes } from './ocr.ts';
 import { LiveWindowWorker, type LiveWindowInfo, type LiveWindowTarget } from './live-capture.ts';
 import { defaultLiveCropForWindow, detectLiveEndedPage, formatLiveCommentLine, liveKindLabel, normalizeLiveText, pickLiveWindowCandidate, weightOfLiveComment } from './live-comments.ts';
+import { foregroundLiveKeyOf } from './scene.ts';
+import { sceneAllowsLiveWindow } from './scene-watcher.ts';
 
 import { DANMAKU_POLL_INTERVAL_MS, DANMAKU_SEEN_TTL_MS, DANMAKU_PENDING_MAX, DANMAKU_PUSH_MAX, DANMAKU_FRESH_MS, DANMAKU_MOTION_STEP, DANMAKU_MOTION_PREV_TTL_MS, DANMAKU_VIDEO_POLL_INTERVAL_MS, LIVE_WINDOW_PENDING_FRESH_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
@@ -456,20 +458,8 @@ export function saveAutoLiveBindingImpl(self: ConciergeWorld, match: LiveWindowI
   }
 
 export function foregroundLiveKeyImpl(self: ConciergeWorld, processName: string, title: string): string {
-    const proc = processName.toLowerCase();
-    const text = `${proc} ${title}`.toLowerCase();
-    if (/直播伴侣|直播姬|直播助手|livehime/.test(proc)) return 'live-app';
-    // 抖音观看端：只认抖音客户端进程，标题里带「抖音」的其它窗口（聊天/文档/编辑器）不算。
-    if (/douyin|抖音/.test(proc)) return 'douyin';
-    if (/哔哩哔哩|bilibili/.test(proc) && /直播间|直播姬|直播伴侣|桌面端直播/.test(title)) return 'bili-live';
-    if (
-      /chrome|msedge|firefox|brave|opera/.test(proc) &&
-      /直播/.test(title) &&
-      /bilibili|哔哩哔哩|抖音|douyin/.test(title)
-    ) {
-      return 'browser-live';
-    }
-    return '';
+    // 统一走 scene.ts 的纯函数，场景识别和直播窗口跟随共用同一套判定。
+    return foregroundLiveKeyOf(processName, title);
   }
 
 export function foregroundIsVideoContentImpl(self: ConciergeWorld, fg: ForegroundState): boolean {
@@ -585,6 +575,11 @@ export async function pollLiveWindowWatcherImpl(self: ConciergeWorld): Promise<v
       !self.settings.mediaCompanion ||
       !self.settings.liveEnabled
     ) {
+      self.liveWindowStatus = 'paused';
+      return;
+    }
+    // 场景自动识别：游戏 / 视频 / 音乐场景下直播窗口评论暂停，让位给对应陪聊模式；直播或其他场景照常。
+    if (self.settings.sceneAuto && self.currentScene && !sceneAllowsLiveWindow(self.currentScene.kind)) {
       self.liveWindowStatus = 'paused';
       return;
     }

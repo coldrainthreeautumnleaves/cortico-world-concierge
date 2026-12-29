@@ -14,6 +14,7 @@ import { formatVideo, getDanmaku, parseBilibiliLink, searchVideos } from '../src
 import { cleanSpeechText } from '../src/tts.ts';
 import { pcmEnergy, pcmToWav16kMono, preferVerifiedTranscript } from '../src/audio.ts';
 import { compareScreenSamples, isBlankScreenSample, isGameForeground } from '../src/game.ts';
+import { classifyForegroundScene, foregroundLiveKeyOf, sceneLabel, sceneModeName } from '../src/scene.ts';
 import { parseShazamResponse, recognizeSignature } from '../src/recognize.ts';
 import { parseBaiduResults } from '../src/web-search.ts';
 import {
@@ -69,7 +70,10 @@ afterEach(() => {
 const call = {} as ToolCallContext;
 
 function makeWorld(): ConciergeWorld {
-  return CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  const world = CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  // 场景自动识别默认开启；单测里默认关掉，免得每个用例都去读真实前台窗口（场景用例自己打开并模拟桌面）。
+  world.settings = world.store.writeSettings({ sceneAuto: false });
+  return world;
 }
 
 function tool(world: ConciergeWorld, name: string) {
@@ -668,5 +672,63 @@ describe('Concierge World', () => {
     expect(isGameForeground({ ...base, process: 'bilibili', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'electron.app.douyin', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, active: false })).toBe(false);
+  });
+
+  it('场景自动识别：游戏 / 视频 / 直播 / 音乐 / 其他', () => {
+    const base = { active: true, process: '', title: '', fullscreen: false, state: 0, width: 0, height: 0 };
+    const scene = (
+      fg: Partial<typeof base>,
+      inputs?: { liveKey?: string; recentMediaKind?: 'live' | 'video' | 'song' | '' },
+    ) => classifyForegroundScene({ ...base, ...fg }, inputs);
+    // 全屏游戏
+    const game = scene({ process: 'eldenring', title: 'ELDEN RING', fullscreen: true });
+    expect(game.kind).toBe('game');
+    expect(game.key).toContain('game');
+    // 抖音观看端：最近确认是录播视频 → 视频；直播或还没确认 → 直播
+    const douyinKey = foregroundLiveKeyOf('douyin_widget', '抖音-记录美好生活');
+    expect(douyinKey).toBe('douyin');
+    expect(
+      scene({ process: 'douyin_widget', title: '抖音-记录美好生活' }, { liveKey: douyinKey, recentMediaKind: 'video' }).kind,
+    ).toBe('video');
+    expect(
+      scene({ process: 'douyin_widget', title: '抖音-记录美好生活' }, { liveKey: douyinKey, recentMediaKind: '' }).kind,
+    ).toBe('live');
+    expect(
+      scene({ process: 'douyin_widget', title: '抖音-记录美好生活' }, { liveKey: douyinKey, recentMediaKind: 'live' }).kind,
+    ).toBe('live');
+    // B站桌面端主窗口是视频；直播间窗口是直播
+    expect(foregroundLiveKeyOf('哔哩哔哩', '哔哩哔哩 - 某个视频')).toBe('');
+    expect(scene({ process: '哔哩哔哩', title: '哔哩哔哩 - 某个视频' }, { liveKey: '' }).kind).toBe('video');
+    expect(
+      scene(
+        { process: '哔哩哔哩', title: '某直播间 - 哔哩哔哩直播' },
+        { liveKey: foregroundLiveKeyOf('哔哩哔哩', '某直播间 - 哔哩哔哩直播') },
+      ).kind,
+    ).toBe('live');
+    // 网易云音乐 / QQ音乐客户端、浏览器在线音乐页 → 音乐
+    expect(scene({ process: 'cloudmusic', title: '网易云音乐' }).kind).toBe('music');
+    expect(scene({ process: 'QQMusic', title: 'QQ音乐' }).kind).toBe('music');
+    expect(scene({ process: 'msedge', title: '网易云音乐 - 你的音乐' }).kind).toBe('music');
+    expect(foregroundLiveKeyOf('msedge', '网易云音乐 - 你的音乐')).toBe('');
+    // 浏览器视频页 / 直播页
+    expect(scene({ process: 'msedge', title: '某视频_哔哩哔哩_bilibili' }).kind).toBe('video');
+    const browserLive = '【直播】某主播 - 抖音直播';
+    expect(
+      scene({ process: 'chrome', title: browserLive }, { liveKey: foregroundLiveKeyOf('chrome', browserLive) }).kind,
+    ).toBe('live');
+    // B站里标题带「网易云音乐」的视频仍是视频，不是音乐
+    expect(scene({ process: 'chrome', title: '【网易云音乐】宝藏歌单_哔哩哔哩_bilibili' }).kind).toBe('video');
+    // DeepSeek Harness / 记事本 / 标题带抖音的文档 → 其他，不算直播或视频
+    expect(scene({ process: 'DeepSeek Harness', title: 'Coopanion会话间隔与界面优化 — DeepSeek Harness' }).kind).toBe('other');
+    expect(scene({ process: 'notepad', title: '抖音运营笔记' }).kind).toBe('other');
+    expect(foregroundLiveKeyOf('DeepSeek Harness', '抖音运营笔记')).toBe('');
+    // 非前台 / 空状态 → 其他
+    expect(scene({ active: false, process: 'cloudmusic', title: '网易云音乐' }).kind).toBe('other');
+    expect(classifyForegroundScene(null).kind).toBe('other');
+    // 同一场景换了窗口：key 变了（会重新切换）；其他场景 key 固定空串，不来回切
+    expect(scene({ process: 'cloudmusic', title: '歌 A' }).key).not.toBe(scene({ process: 'cloudmusic', title: '歌 B' }).key);
+    expect(scene({ process: 'notepad', title: 'A' }).key).toBe(scene({ process: 'notepad', title: 'B' }).key);
+    expect(sceneLabel('game')).toBe('游戏');
+    expect(sceneModeName('live')).toContain('直播');
   });
 });

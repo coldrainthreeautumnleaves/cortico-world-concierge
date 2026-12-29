@@ -52,6 +52,8 @@ export const AUDIO_BYTES_PER_MS = (48_000 * 2 * 2) / 1000;
 export const AUDIO_PREROLL_MS = 2_000;
 export const AUDIO_PREROLL_SILENCE_MS = 500;
 export const GAME_POLL_INTERVAL_MS = 2_000;
+/** 前台场景自动识别的轮询间隔：判断游戏 / 视频 / 直播 / 音乐，按场景切换陪聊模式。 */
+export const SCENE_POLL_INTERVAL_MS = 2_000;
 /** 游戏在前台时更快轮询：约每 0.8 秒采一次低分辨率灰度画面，看画面有没有明显变化。 */
 export const GAME_ACTIVE_POLL_INTERVAL_MS = 800;
 /** 所有陪聊功能共用：两次画面变化抓拍之间至少隔这么久，画面一直动也不会连续刷屏。 */

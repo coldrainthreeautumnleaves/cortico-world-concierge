@@ -40,6 +40,7 @@ function mountMedia(ctx) {
   const rows = [
     { key: 'mediaEnabled', label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
     { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
+    { key: 'sceneAuto', label: S.sceneAutoLabel, desc: S.sceneAutoDesc },
     { key: 'audioListening', label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
     { key: 'smartThinking', label: S.smartThinkingLabel, desc: S.smartThinkingDesc },
     { key: 'awayGreeting', label: S.awayGreetingLabel, desc: S.awayGreetingDesc },

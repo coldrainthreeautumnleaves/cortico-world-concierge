@@ -69,7 +69,10 @@ afterEach(() => {
 const call = {} as ToolCallContext;
 
 function makeWorld(): ConciergeWorld {
-  return CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  const world = CONCIERGE.create(fakeWorldContext(CONCIERGE, { scratchDir })) as ConciergeWorld;
+  // 场景自动识别默认开启；单测里默认关掉，免得每个用例都去读真实前台窗口（场景用例自己打开并模拟桌面）。
+  world.settings = world.store.writeSettings({ sceneAuto: false });
+  return world;
 }
 
 function tool(world: ConciergeWorld, name: string) {
