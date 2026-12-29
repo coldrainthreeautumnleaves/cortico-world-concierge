@@ -1435,7 +1435,7 @@
 
 .concierge-panel .concierge-life-stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1495,38 +1495,6 @@
   min-width: 0;
   color: var(--cg-muted);
   overflow-wrap: anywhere;
-}
-
-/* 主动页：宽屏两栏（左：开关 + 频率时段，右：状态） */
-@media (min-width: 1080px) {
-  .concierge-panel .concierge-shell.concierge-proactive-panel {
-    grid-template-columns: minmax(0, 1fr) 330px;
-    align-items: start;
-  }
-
-  .concierge-panel .concierge-proactive-panel .concierge-hero {
-    grid-column: 1 / -1;
-  }
-
-  .concierge-panel .concierge-proactive-panel > .msgline {
-    grid-column: 1;
-  }
-
-  .concierge-panel .concierge-proactive-panel .concierge-proactive-switches,
-  .concierge-panel .concierge-proactive-panel .concierge-proactive-settings {
-    grid-column: 1;
-  }
-
-  .concierge-panel .concierge-proactive-panel .concierge-life-card {
-    grid-column: 2;
-    grid-row: 2 / span 2;
-    position: sticky;
-    top: 16px;
-  }
-
-  .concierge-panel .concierge-proactive-panel .concierge-life-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -1890,6 +1858,10 @@ body:has(.concierge-panel) .pagetab.active {
 @media (max-width: 900px) {
   .concierge-panel .concierge-embed-fields {
     grid-template-columns: 1fr;
+  }
+
+  .concierge-panel .concierge-life-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
