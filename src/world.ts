@@ -81,6 +81,7 @@ import {
   pollMediaVisionFallbackImpl,
   isMusicSessionImpl,
   foregroundVideoContextImpl,
+  sessionMatchesForegroundAppImpl,
 } from './media-companion.ts';
 import {
   audioTranscribeConfigImpl,
@@ -1120,9 +1121,14 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     return isMusicSessionImpl(this, now);
   }
 
-  /** 前台是不是视频/直播应用；是的话返回用于提示的应用名（优先用场景识别结果，关掉场景识别时读前台窗口）。 */
-  foregroundVideoContext(): Promise<{ video: boolean; label: string }> {
+  /** 前台是不是视频/直播应用；是的话返回应用名、进程和标题（优先用场景识别结果，关掉场景识别时读前台窗口）。 */
+  foregroundVideoContext(): Promise<{ video: boolean; label: string; process: string; title: string }> {
     return foregroundVideoContextImpl(this);
+  }
+
+  /** 媒体会话是否属于当前前台的视频应用本身；不是的话就是后台音乐/视频，不该混进当前视频。 */
+  sessionMatchesForegroundApp(now: NowPlaying, processName: string, title: string): boolean {
+    return sessionMatchesForegroundAppImpl(this, now, processName, title);
   }
 
   clearGameTimer(): void {

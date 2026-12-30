@@ -320,9 +320,14 @@ export function heardMediaContextLinesImpl(self: ConciergeWorld, hasFreshVision 
     // 前台在看视频（抖音等），系统媒体会话里却是后台音乐软件在放歌：那不是当前视频的内容，
     // 不要提歌名/歌词/换歌，按画面和听到的声音回应（避免把沐语等后台音乐和抖音视频混在一起说）。
     const bgFresh = self.backgroundMusicAt > 0 && Date.now() - self.backgroundMusicAt < 10_000;
-    if (bgFresh && self.currentScene && (self.currentScene.kind === 'video' || self.currentScene.kind === 'live')) {
+    if (bgFresh) {
+      const scene = self.currentScene;
+      const label =
+        scene && (scene.kind === 'video' || scene.kind === 'live')
+          ? scene.label || scene.process || '视频'
+          : self.recentMediaTitle || '视频';
       lines.push(
-        `前台正在看「${self.currentScene.label || self.currentScene.process || '视频'}」视频；系统媒体会话里在放的是后台音乐软件的声音，不是当前视频的内容。不要提歌名、歌词或换歌，先看画面，按视频画面和听到的声音自然回应。`,
+        `前台正在看「${label}」视频；系统媒体会话里在放的是后台媒体（另一个音乐/视频软件）的声音，不是当前视频的内容。不要提歌名、歌词或换歌，先看画面，按视频画面和听到的声音自然回应。`,
       );
       return lines;
     }
@@ -408,10 +413,12 @@ export async function refreshMediaContextForHeardImpl(self: ConciergeWorld): Pro
       // 读不到媒体会话时仍要往下检查前台，别让一次瞬时读取失败丢掉游戏声音上下文。
       now = null;
     }
-    // 前台是视频（抖音等），媒体会话却是音乐软件：把歌当后台音乐忽略，别让旧歌名/歌词污染听声上下文。
-    if (now && now.title && now.status === 'Playing' && self.isMusicSession(now)) {
+    // 前台是视频（抖音等），媒体会话却属于别的应用（沐语等音乐软件、后台播放器）：把后台媒体忽略，别让旧歌名/歌词污染听声上下文。
+    const sceneIsVideo =
+      self.settings.sceneAuto && self.currentScene && (self.currentScene.kind === 'video' || self.currentScene.kind === 'live');
+    if (now && now.title && now.status === 'Playing' && (sceneIsVideo || self.isMusicSession(now))) {
       const fgVideo = await self.foregroundVideoContext();
-      if (fgVideo.video) {
+      if (fgVideo.video && !self.sessionMatchesForegroundApp(now, fgVideo.process, fgVideo.title)) {
         self.backgroundMusicAt = Date.now();
         self.recentMediaVerifiedSong = '';
         self.recentMediaLyricHint = '';

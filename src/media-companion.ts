@@ -101,22 +101,62 @@ export function isMusicSessionImpl(self: ConciergeWorld, now: NowPlaying): boole
     return self.nowPlayingLooksLikeSong(now);
   }
 
-/** 前台是不是视频/直播应用；是的话返回用于提示的应用名（优先用场景识别结果，关掉场景识别时读前台窗口）。 */
-export async function foregroundVideoContextImpl(self: ConciergeWorld): Promise<{ video: boolean; label: string }> {
-    if (self.settings.sceneAuto && self.currentScene) {
-      const kind = self.currentScene.kind;
+/** 前台是不是视频/直播应用；是的话返回应用名、进程和标题（优先用新鲜度 2.5 秒内的场景识别结果，否则读前台窗口）。 */
+export async function foregroundVideoContextImpl(
+  self: ConciergeWorld,
+): Promise<{ video: boolean; label: string; process: string; title: string }> {
+    if (self.settings.sceneAuto && self.currentScene && Date.now() - self.currentScene.at < 2_500) {
+      const scene = self.currentScene;
+      const kind = scene.kind;
       return {
         video: kind === 'video' || kind === 'live',
-        label: self.currentScene.label || self.currentScene.process || '视频',
+        label: scene.label || scene.process || '视频',
+        process: scene.process,
+        title: scene.title,
       };
     }
     try {
       const fg = await self.desktop.readForegroundState();
-      if (isVideoAppForeground(fg)) return { video: true, label: fg?.title || fg?.process || '视频' };
+      if (isVideoAppForeground(fg)) {
+        return { video: true, label: fg?.title || fg?.process || '视频', process: fg?.process || '', title: fg?.title || '' };
+      }
     } catch {
       // 读不到前台就按不是视频处理。
     }
-    return { video: false, label: '' };
+    return { video: false, label: '', process: '', title: '' };
+  }
+
+/**
+ * 媒体会话是不是属于当前前台视频应用本身。不是的话（如抖音在前台看视频、沐语或别的播放器在后台放歌/放视频）
+ * 就当成后台媒体忽略，免得把后台内容混进当前视频。
+ */
+export function sessionMatchesForegroundAppImpl(
+  self: ConciergeWorld,
+  now: NowPlaying,
+  processName: string,
+  title: string,
+): boolean {
+    const app = now.appId.trim().toLowerCase().replace(/\.exe$/, '');
+    const proc = processName.trim().toLowerCase().replace(/\.exe$/, '');
+    if (!app || !proc) return false;
+    if (app.includes(proc) || proc.includes(app)) return true;
+    if (/douyin|抖音/.test(proc) && /douyin|抖音/.test(app)) return true;
+    if (/bilibili|哔哩哔哩/.test(proc) && /bilibili|哔哩哔哩/.test(app)) return true;
+    const procBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].find((name) => proc.startsWith(name));
+    if (procBrowser) {
+      const appBrowser = ['msedge', 'edge', 'chrome', 'firefox', 'brave', 'opera'].find((name) => app.includes(name));
+      if (appBrowser) return true;
+    }
+    if (/iqiyi|爱奇艺/.test(proc) && /iqiyi|爱奇艺/.test(app)) return true;
+    if (/youku|优酷/.test(proc) && /youku|优酷/.test(app)) return true;
+    if (/mgtv|芒果/.test(proc) && /mgtv|芒果/.test(app)) return true;
+    if (/qqlive|tencentvideo|腾讯视频/.test(proc) && /qqlive|tencentvideo|腾讯视频/.test(app)) return true;
+    if (/kuaishou|快手/.test(proc) && /kuaishou|快手/.test(app)) return true;
+    if (/youtube/.test(proc) && /youtube/.test(app)) return true;
+    if (/vlc/.test(proc) && /vlc/.test(app)) return true;
+    if (/mpv/.test(proc) && /mpv/.test(app)) return true;
+    if (/potplayer/.test(proc) && /potplayer/.test(app)) return true;
+    return false;
   }
 
 export async function findNowPlayingLyricsImpl(self: ConciergeWorld, now: NowPlaying): Promise<{ song: SongInfo; lyric: LyricData } | null> {
@@ -521,27 +561,27 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
         await self.pollMediaVisionFallback();
         return;
       }
-      // 前台在看视频（抖音等），系统媒体会话却是另一个音乐软件在放歌：那是后台音乐，不是当前视频的内容。
-      // 不按歌来陪聊/识曲，改由前台画面兜底；听声上下文也会据此忽略后台音乐。
-      if (self.isMusicSession(now)) {
+      // 前台在看视频（抖音等），系统媒体会话却是另一个应用（沐语等音乐软件、后台播放器）在放歌/放视频：
+      // 那是后台媒体，不是当前视频的内容。不按它陪聊/识曲，改由前台画面兜底；听声上下文也会据此忽略后台媒体。
+      const sceneIsVideo =
+        self.settings.sceneAuto && self.currentScene && (self.currentScene.kind === 'video' || self.currentScene.kind === 'live');
+      if (sceneIsVideo || self.isMusicSession(now)) {
         const fgVideo = await self.foregroundVideoContext();
-        if (fgVideo.video) {
+        if (fgVideo.video && !self.sessionMatchesForegroundApp(now, fgVideo.process, fgVideo.title)) {
           self.backgroundMusicAt = Date.now();
           self.mediaSessionPlaying = false;
           self.mediaSessionLostAt = 0;
-          if (self.recentMediaKind === 'song' || self.recentMediaVerifiedSong) {
-            self.recentMediaKind = 'video';
-            self.recentMediaTitle = fgVideo.label;
-            self.recentMediaKey = '';
-            self.recentMediaVerifiedSong = '';
-            self.recentMediaLyricHint = '';
-            self.lastRecognizedSong = null;
-            self.lastRecognizeKey = '';
-            self.lastRecognizeAt = 0;
-            self.mediaSwitchedAt = 0;
-            self.previousMediaTitle = '';
-            self.recentMediaAt = Date.now();
-          }
+          self.recentMediaKind = 'video';
+          self.recentMediaTitle = fgVideo.label;
+          self.recentMediaKey = '';
+          self.recentMediaVerifiedSong = '';
+          self.recentMediaLyricHint = '';
+          self.lastRecognizedSong = null;
+          self.lastRecognizeKey = '';
+          self.lastRecognizeAt = 0;
+          self.mediaSwitchedAt = 0;
+          self.previousMediaTitle = '';
+          self.recentMediaAt = Date.now();
           await self.pollMediaVisionFallback();
           return;
         }
@@ -914,27 +954,49 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
     } catch {
       return;
     }
-    if (!fg || !fg.active || isGameForeground(fg)) return;
-    const proc = fg.process.trim().toLowerCase();
-    const title = fg.title || '';
-    const isBrowser = ['msedge', 'chrome', 'firefox', 'brave', 'opera'].some(
-      (name) => proc === name || proc.startsWith(`${name}.`) || proc.startsWith(name),
-    );
-    const isVideoApp =
-      /douyin|抖音|bilibili|哔哩哔哩|iqiyi|爱奇艺|youku|优酷|mgtv|芒果|tencentvideo|腾讯视频|qqlive|kuaishou|快手|ixigua|西瓜视频|youtube|netflix|twitch|vlc|mpv|potplayer/.test(proc) ||
-      (isBrowser && /抖音|douyin|tiktok|bilibili|哔哩哔哩|直播|视频|youtube/i.test(title));
-    if (!isVideoApp) {
-      self.lastMediaFallbackKey = '';
-      self.lastMediaFallbackSample = null;
-      return;
-    }
-    const key = `${proc}\u0000${title}`;
-    if (key !== self.lastMediaFallbackKey) {
-      self.lastMediaFallbackKey = key;
-      self.lastMediaFallbackSample = null;
-      self.lastMediaFallbackSampleAt = 0;
-    }
-    const now = Date.now();
+  if (!fg || !fg.active || isGameForeground(fg)) return;
+  const proc = fg.process.trim().toLowerCase();
+  const title = fg.title || '';
+  if (!isVideoAppForeground(fg)) {
+  self.lastMediaFallbackKey = '';
+  self.lastMediaFallbackSample = null;
+  // 离开视频应用：旧视频的媒体上下文（最近识别到的媒体、是否视频场景）立刻作废，别再拿旧视频当当前内容；
+  // 下次打开抖音等应用时重新从视频开始判断（不会因为旧的 video 标记把直播窗口评论一直挡住）。
+  if (self.recentMediaKind === 'video') {
+    self.recentMediaKind = '';
+    self.recentMediaTitle = '';
+    self.recentMediaKey = '';
+    self.recentMediaAt = 0;
+    self.previousMediaTitle = '';
+    self.mediaSwitchedAt = 0;
+    self.recentMediaVerifiedSong = '';
+    self.recentMediaLyricHint = '';
+    self.backgroundMusicAt = 0;
+  }
+  return;
+  }
+  const key = `${proc}\u0000${title}`;
+  if (key !== self.lastMediaFallbackKey) {
+  self.lastMediaFallbackKey = key;
+  self.lastMediaFallbackSample = null;
+  self.lastMediaFallbackSampleAt = 0;
+  }
+  // 抖音等不报告媒体会话的视频应用在前台：尽快标记为视频场景（不必等第一次递出画面事件），
+  // 这样直播窗口评论会马上暂停，不会在这十几秒里把视频界面当直播评论读。
+  if (self.recentMediaKind !== 'video' || self.recentMediaTitle !== (title || fg.process || '前台窗口')) {
+    self.recentMediaKind = 'video';
+    self.recentMediaTitle = title || fg.process || '前台窗口';
+    self.recentMediaKey = '';
+    self.recentMediaAt = Date.now();
+    self.recentMediaVerifiedSong = '';
+    self.recentMediaLyricHint = '';
+    self.lastRecognizedSong = null;
+    self.lastRecognizeKey = '';
+    self.lastRecognizeAt = 0;
+    self.mediaSwitchedAt = 0;
+    self.previousMediaTitle = '';
+  }
+  const now = Date.now();
     if (now - self.lastMediaFallbackSampleAt < VISION_SAMPLE_INTERVAL_MS) return;
     self.lastMediaFallbackSampleAt = now;
     let sample: ScreenSample;

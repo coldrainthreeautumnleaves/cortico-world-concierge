@@ -1476,7 +1476,9 @@ describe('观看抖音：换视频 / 后台音乐老毛病回归', () => {
       heardMediaContextLines: (fresh?: boolean) => string[];
       backgroundMusicAt: number;
       recentMediaKind: string;
+      recentMediaTitle: string;
       currentScene: Record<string, unknown> | null;
+      pollMediaVisionFallback: () => Promise<void>;
     };
     const song = {
       title: '下个，路口，见',
@@ -1524,12 +1526,36 @@ describe('观看抖音：换视频 / 后台音乐老毛病回归', () => {
       expect(host.events.filter((e: any) => e.type === 'concierge.media')).toHaveLength(0);
       expect(internals.backgroundMusicAt).toBeGreaterThan(0);
       expect(internals.recentMediaKind).not.toBe('song');
+      expect(internals.recentMediaKind).toBe('video');
+      // 媒体会话归属：沐语的歌不属于抖音前台，属于沐语自己前台
+      expect(world.sessionMatchesForegroundApp(song as never, 'douyin_widget', '抖音-记录美好生活')).toBe(false);
+      expect(world.sessionMatchesForegroundApp(song as never, 'Muyu', '沐语 Muyu')).toBe(true);
+      expect(
+        world.sessionMatchesForegroundApp({ ...song, appId: 'electron.app.douyin' } as never, 'douyin_widget', '抖音-记录美好生活'),
+      ).toBe(true);
       // 听声上下文不出现歌名/歌手，改为提示后台音乐、按视频画面回应
       await internals.refreshMediaContextForHeard();
       const text = internals.heardMediaContextLines(true).join('\n');
-      expect(text).toContain('后台音乐');
+      expect(text).toContain('后台媒体');
       expect(text).not.toContain('下个，路口，见');
       expect(text).not.toContain('李宇春');
+      // 离开视频应用（前台不再是视频应用、也没有媒体会话）：旧的视频上下文立刻清掉
+      internals.readCurrentMediaForCompanion = async () => null;
+      internals.desktop = {
+        ...internals.desktop,
+        readForegroundState: async () => ({
+          active: true,
+          process: 'notepad',
+          title: '记事本',
+          fullscreen: false,
+          state: 0,
+          width: 800,
+          height: 600,
+        }),
+      };
+      await internals.pollMediaVisionFallback();
+      expect(internals.recentMediaKind).toBe('');
+      expect(internals.recentMediaTitle).toBe('');
     } finally {
       internals.clearMediaTimer();
       await world.stop();

@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { LiveCommentKind } from './live-comments.ts';
+import { looksLikeCountOrUi } from './live-comments.ts';
 
 export const LIVE_MEMORY_LIMIT = 500;
 /** 同一人 10 分钟内重复同一句只记一条。 */
@@ -123,6 +124,8 @@ export class LiveCommentMemory {
       at: input.at ?? Date.now(),
     });
     if (!row.text) return null;
+    // 抖音视频界面的点赞/评论/收藏数字、按钮字不是观众评论：别写进直播记忆（记忆会进提示词喂给 Coo）。
+    if (looksLikeCountOrUi(row.text) || looksLikeCountOrUi(`${row.sender}：${row.text}`)) return null;
     const dup = this.entries.find(
       (entry) => entry.sender === row.sender && entry.text === row.text && Math.abs(entry.at - row.at) < LIVE_MEMORY_DEDUPE_MS,
     );
@@ -189,7 +192,9 @@ export class LiveCommentMemory {
   }
 
   digest(limit = 10): string {
-    const rows = this.entries.slice(-Math.max(1, limit));
+    const rows = this.entries
+      .filter((entry) => !looksLikeCountOrUi(entry.text) && !looksLikeCountOrUi(`${entry.sender}：${entry.text}`))
+      .slice(-Math.max(1, limit));
     return rows.length ? rows.map(liveMemoryLine).join('\n') : '（还没有记住任何观众发言）';
   }
 

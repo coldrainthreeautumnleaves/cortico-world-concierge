@@ -517,6 +517,31 @@ describe('Concierge World', () => {
     expect(comments.some((c) => /万|2375|点赞|收藏|666/.test(c.text))).toBe(false);
   });
 
+  it('直播记忆：数字/按钮行不写入，旧记忆里的数字也不进提示词 digest', () => {
+    writeFileSync(
+      join(scratchDir, 'live-comments-memory.json'),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          { id: 'a', sender: '观众', text: '31 · 3 万', kind: 'chat', at: Date.now() },
+          { id: 'b', sender: '观众', text: '2375', kind: 'chat', at: Date.now() },
+          { id: 'c', sender: '南筏', text: '今天打本吗？', kind: 'chat', at: Date.now() },
+        ],
+      }),
+      'utf8',
+    );
+    const memory = new LiveCommentMemory({ dir: scratchDir });
+    const digest = memory.digest(10);
+    expect(digest).toContain('今天打本吗');
+    expect(digest).not.toContain('31 · 3 万');
+    expect(digest).not.toContain('2375');
+    // 新来的数字/按钮行直接拒收，不写进直播记忆
+    expect(memory.add({ sender: '观众', text: '1 · 8 万' })).toBeNull();
+    expect(memory.add({ sender: '观众', text: '点赞' })).toBeNull();
+    expect(memory.add({ sender: '观众', text: '1558' })).toBeNull();
+    expect(memory.add({ sender: '小鹿', text: '来了' })).not.toBeNull();
+  });
+
   it('直播评论跟踪：首帧只做基线，新评论连续两帧出现才确认，已确认的不重复投递', () => {
     const base = [
       { text: '南筏：今天打本吗？', x: 84, y: 80, width: 500, height: 28 },
@@ -733,6 +758,7 @@ describe('Concierge World', () => {
     // 网易云音乐 / QQ音乐客户端、浏览器在线音乐页 → 音乐
     expect(scene({ process: 'cloudmusic', title: '网易云音乐' }).kind).toBe('music');
     expect(scene({ process: 'QQMusic', title: 'QQ音乐' }).kind).toBe('music');
+    expect(scene({ process: 'Muyu', title: '沐语 Muyu' }).kind).toBe('music');
     expect(scene({ process: 'msedge', title: '网易云音乐 - 你的音乐' }).kind).toBe('music');
     expect(foregroundLiveKeyOf('msedge', '网易云音乐 - 你的音乐')).toBe('');
     // 浏览器视频页 / 直播页

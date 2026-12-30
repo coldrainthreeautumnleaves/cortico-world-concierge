@@ -57,7 +57,7 @@ const COUNT_ONLY = /^[\s\d.,·•\-+xX×()（）%¥￥凸]+(?:[万亿wWkK](?:人
 const COUNT_LABEL = /^(在线人数|在线|观看人数|观看|点赞|评论数|评论|收藏|分享|粉丝|人气|获赞|关注)[:：]?\s*[\d.,·•\s]+(?:[万亿wWkK](?:人|次|条|个)?)?$/;
 /** 抖音界面上的按钮/栏目字，不是评论。 */
 const UI_LABELS = /^(点赞|收藏|分享|评论|转发|推荐|关注|首页|朋友|消息|我|拍摄|搜索|更多|直播|热门|同城|精选|粉丝|获赞|喜欢)$/;
-const looksLikeCountOrUi = (raw: string): boolean => {
+export const looksLikeCountOrUi = (raw: string): boolean => {
   const text = raw.trim();
   if (!text) return false;
   if (COUNT_ONLY.test(text) || COUNT_LABEL.test(text) || UI_LABELS.test(text)) return true;

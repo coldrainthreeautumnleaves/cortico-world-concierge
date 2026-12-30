@@ -640,6 +640,18 @@ export async function pollLiveWindowWatcherImpl(self: ConciergeWorld): Promise<v
       self.liveWindowLastVisible = tracked.visible.map(formatLiveCommentLine).slice(-14);
       self.liveWindowRawLines = ocrLines.map((line) => normalizeLiveText(line.text)).slice(0, 40);
 
+      // 抖音观看端：只有看到真正的直播迹象（带昵称的聊天行、礼物/关注/进场，或直播界面提示）才当直播间读；
+      // 否则按视频界面处理，不把视频右侧的文字/按钮当直播评论记录或投递（防止视频模式还没识别出来时误读）。
+      if (self.isDouyinViewerWindow(binding)) {
+        const liveEvidence =
+          tracked.visible.some((comment) => comment.sender !== '观众' || comment.kind !== 'chat') ||
+          ocrLines.some((line) => /直播中|在线观众|说点什么|发个弹幕|送礼物|关注主播|粉丝团|点亮|直播间|人气榜|小时榜|本场榜/.test(line.text));
+        if (!liveEvidence) {
+          self.liveWindowStatus = 'paused';
+          return;
+        }
+      }
+
       // 评论区没有文字/只有界面字时连续两次后做一次整窗 OCR：若是直播结束后的复盘页就暂停并标成 ended。
       const rawEmpty = ocrLines.length === 0;
       const looksEnded = detectLiveEndedPage(ocrLines);
