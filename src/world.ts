@@ -1235,7 +1235,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   }
 
   /**
-   * 自动陪聊回复语言：按「系统」页的「自动陪聊回复语言」设置，给这次自动搭话事件生成语言要求。
+   * 自动陪聊回复语言：按「音视频」面板的「自动陪聊回复语言」设置，给这次自动搭话事件生成语言要求。
    * zh=一律中文（默认）；en=一律英文；auto=跟随内容（听声的全英文片段用英文，其余用中文；陪看/游戏/弹幕按内容判断）。
    */
   replyLanguageRule(source: 'audio' | 'media' | 'game' | 'danmaku' | 'welcome' | 'self', englishOnly = false): string {

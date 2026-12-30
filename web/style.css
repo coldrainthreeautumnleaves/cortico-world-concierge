@@ -450,8 +450,7 @@
   grid-column: 1 / -1;
 }
 
-.concierge-panel .concierge-voice-card .concierge-switch-list,
-.concierge-panel .concierge-game-card .concierge-switch-list {
+.concierge-panel .concierge-voice-card .concierge-switch-list {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -470,11 +469,6 @@
 .concierge-panel .concierge-switch-row:not(.concierge-voice-picker-row):hover {
   border-color: var(--cg-border);
   background: color-mix(in srgb, var(--cg-accent) 3%, var(--cg-surface-2));
-}
-
-/* 系统页 5 项时最后一项占满整行，避免落单 */
-.concierge-panel .concierge-system-card .concierge-switch-row:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
 }
 
 .concierge-panel .concierge-switch-row .concierge-check {
@@ -1498,65 +1492,6 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   10. 系统页风险提示
-   ════════════════════════════════════════════════════════════════════════ */
-
-.concierge-panel .concierge-system-risk {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--cg-danger) 24%, var(--cg-border));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--cg-danger) 4%, var(--cg-surface));
-}
-
-.concierge-panel .concierge-system-risk-title {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: color-mix(in srgb, var(--cg-danger) 78%, var(--cg-ink));
-}
-
-.concierge-panel .concierge-system-risk-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: color-mix(in srgb, var(--cg-danger) 60%, var(--cg-muted));
-}
-
-.concierge-panel .concierge-system-warning {
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--cg-danger) 24%, var(--cg-border));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--cg-danger) 4%, var(--cg-surface));
-}
-
-.concierge-panel .concierge-system-warning-title {
-  margin: 0 0 5px;
-  font-size: 12.5px;
-  font-weight: 650;
-  color: color-mix(in srgb, var(--cg-danger) 78%, var(--cg-ink));
-}
-
-.concierge-panel .concierge-system-list {
-  margin: 0;
-  padding-left: 1.2em;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--cg-muted);
-}
-
-.concierge-panel .concierge-system-list li + li {
-  margin-top: 3px;
-}
-
-.concierge-panel .concierge-system-warning-note {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: var(--cg-dim);
-}
-
-/* ════════════════════════════════════════════════════════════════════════
    11. 弹窗
    ════════════════════════════════════════════════════════════════════════ */
 
@@ -1751,64 +1686,6 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   12. 陪看/文件展示（保留兼容）
-   ════════════════════════════════════════════════════════════════════════ */
-
-.concierge-panel .concierge-companion {
-  display: grid;
-  gap: 14px;
-}
-
-.concierge-panel .concierge-companion-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.concierge-panel .concierge-companion-hint {
-  font-size: 12px;
-  color: var(--cg-muted);
-}
-
-.concierge-panel .concierge-screen-frame {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--cg-border);
-  border-radius: 11px;
-  background: var(--cg-surface-2);
-}
-
-.concierge-panel .concierge-screen-img,
-.concierge-panel .concierge-file-img,
-.concierge-panel .concierge-file-video {
-  display: block;
-  max-width: 100%;
-  border-radius: 11px;
-}
-
-.concierge-panel .concierge-screen-placeholder,
-.concierge-panel .concierge-file-placeholder {
-  display: grid;
-  place-items: center;
-  min-height: 120px;
-  color: var(--cg-dim);
-  font-size: 12px;
-}
-
-.concierge-panel .concierge-file-stage {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--cg-border);
-  border-radius: 11px;
-  background: var(--cg-surface-2);
-}
-
-.concierge-panel .concierge-file-name {
-  font-size: 11.5px;
-  color: var(--cg-muted);
-}
-
-/* ════════════════════════════════════════════════════════════════════════
    13. 页签（宿主渲染，页面内只有 .concierge-panel 时生效）
    ════════════════════════════════════════════════════════════════════════ */
 
@@ -1880,10 +1757,6 @@ body:has(.concierge-panel) .pagetab.active {
 
   .concierge-panel .concierge-voice-picker-label {
     min-width: 0;
-  }
-
-  .concierge-panel .concierge-companion-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .concierge-panel .concierge-life-stats {

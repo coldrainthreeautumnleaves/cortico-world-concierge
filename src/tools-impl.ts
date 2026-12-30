@@ -139,7 +139,7 @@ export function lookToolImpl(self: ConciergeWorld): ToolDef {
 
 export function requireCompanionImpl(self: ConciergeWorld, kind: 'screen'): void {
     if (self.settings.companionScreen) return;
-    throw new Error(`「系统」标签里的「看屏幕」开关还没打开。请让用户打开这个开关后再试。`);
+    throw new Error(`「音视频」面板里的「看屏幕」开关还没打开。请让用户打开这个开关后再试。`);
   }
 
 export async function captureScreenFrameImpl(self: ConciergeWorld, maxWidth = 1600): Promise<ScreenFrame> {
