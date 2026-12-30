@@ -113,6 +113,19 @@ describe('Concierge World', () => {
     expect(ui.promptDocs?.[0]?.role).toBe('envPrompt');
   });
 
+  it('场景提示和自动回忆不算自动陪聊轮：用户消息带背景提示时仍算用户轮', () => {
+    const world = makeWorld();
+    (world as unknown as { host: unknown }).host = {
+      store: {
+        range: () => [
+          { type: 'desktop-pet.message', ts: new Date().toISOString(), text: '你好' },
+          { type: 'concierge.scene', ts: new Date().toISOString(), text: '场景提示' },
+        ],
+      },
+    };
+    expect(world.turnIsAuto()).toBe(false);
+  });
+
   it('describe.json 与定义一致', () => {
     const describeText = readFileSync(new URL('../describe.json', import.meta.url), 'utf8');
     const describe = JSON.parse(describeText) as {

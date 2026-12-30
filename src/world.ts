@@ -721,8 +721,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
         for (let i = events.length - 1; i >= 0; i -= 1) {
           const type = String(events[i]?.type ?? '');
           if (type === 'desktop-pet.message' || type === 'desktop-pet.speech' || type === 'console.message') return false;
-          // concierge.recall 是搭用户这一轮投递的记忆提示，不算自动陪聊事件。
-          if (type.startsWith('concierge.') && type !== 'concierge.recall') return true;
+          // concierge.recall / concierge.scene 是搭用户这一轮投递的背景提示，不算自动陪聊事件。
+          if (type.startsWith('concierge.') && type !== 'concierge.recall' && type !== 'concierge.scene') return true;
         }
       } catch {
         // 读不到事件库就按 pendingAutoRemarks 判断。
