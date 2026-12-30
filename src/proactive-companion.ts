@@ -3,7 +3,7 @@ import type { ConciergeWorld } from './world.ts';
 
 import { readFileSync } from 'node:fs';
 
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 import type { BlobInput } from 'cortico/core/types.ts';
 

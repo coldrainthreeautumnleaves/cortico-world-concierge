@@ -1,10 +1,8 @@
 /** Concierge：一份全局记忆 + 一个知识库，整个 Coopanion 共用；本地索引 + 自动回忆。 */
 
-import { stat } from 'node:fs/promises';
-
 import { readFileSync } from 'node:fs';
 
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 import type { Language } from 'cortico/core/language.ts';
 import type {
@@ -37,7 +35,6 @@ import { LiveCommentTracker, type LiveCommentKind } from './live-comments.ts';
 import { LiveCommentMemory } from './live-memory.ts';
 import { ENV_PROMPT_FILE, PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, PROACTIVE_TICK_MS, DANMAKU_POLL_INTERVAL_MS, GAME_POLL_INTERVAL_MS, SCENE_POLL_INTERVAL_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
 import { isChinese, mediaPollIntervalMs } from './util.ts';
-import { CONCIERGE_TOOL_DECLS } from './tools.ts';
 import {
   persistAutoMemoryStateImpl,
   clearAutoMemoryTimerImpl,
@@ -362,6 +359,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   scenePolling = false;
   /** 上一次场景标识：只有种类 / 应用 / 窗口变了才切换陪聊模式。 */
   lastSceneKey = '';
+  /** 上一次推送「不是游戏」场景提示的时间：短时间内连续进出游戏只附一条，避免重复提示。 */
+  lastSceneNoteAt = 0;
   /** 游戏画面兜底最多约每 1 分钟看一次（用户叫它看屏幕时另用 concierge_look）。 */
   lastGameScreenshotAt = 0;
   /** 上一次真正递给 Coo 的游戏画面灰度采样；用来判断之后的画面有没有明显变化。 */

@@ -1,8 +1,6 @@
 /** game-companion：从 world.ts 拆出的功能模块。 */
 import type { ConciergeWorld } from './world.ts';
 
-import { join } from 'node:path';
-
 import type { BlobInput } from 'cortico/core/types.ts';
 
 import { compareScreenSamples, isGameForeground, type ForegroundState, type ScreenSample } from './game.ts';

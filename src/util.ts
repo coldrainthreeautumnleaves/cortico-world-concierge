@@ -1,14 +1,9 @@
 /** world 的纯工具函数（格式化/截断/文本摘要等）。 */
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { Language } from 'cortico/core/language.ts';
 import { DEFAULT_LIVE_CROP, type LiveCrop } from './live-capture.ts';
 import type { PendingMemoryTurn } from './store.ts';
 import { AUDIO_WINDOW_MS, AUTO_MEMORY_IDLE_MINUTES, AUTO_MEMORY_MAX_CHARS, MEDIA_POLL_INTERVAL_MS } from './constants.ts';
-
-export const execFileAsync = promisify(execFile);
 
 export function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LIVE_CROP): LiveCrop {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -20,32 +15,6 @@ export function sanitizeLiveCrop(input: unknown, fallback: LiveCrop = DEFAULT_LI
   const height = Math.max(0.02, Math.min(1 - y, num(raw.height, fallback.height)));
   return { x, y, width, height };
 }
-
-export const IMAGE_MIME: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-};
-export const VIDEO_MIME: Record<string, string> = {
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.mkv': 'video/x-matroska',
-  '.avi': 'video/x-msvideo',
-  '.flv': 'video/x-flv',
-  '.wmv': 'video/x-ms-wmv',
-};
-export const AUDIO_MIME: Record<string, string> = {
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.flac': 'audio/flac',
-};
 
 export function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -101,30 +70,4 @@ export function renderAutoMemoryTurns(turns: PendingMemoryTurn[]): { text: strin
     break;
   }
   return { text, count };
-}
-
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-export function resolveFfmpeg(): string {
-  const configured = process.env.FFMPEG_PATH?.trim();
-  if (configured && existsSync(configured)) return configured;
-  if (process.platform === 'win32') {
-    for (const candidate of ['C:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe']) {
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return 'ffmpeg';
-}
-
-export function looksLikeText(bytes: Uint8Array): boolean {
-  const end = Math.min(bytes.length, 4096);
-  for (let i = 0; i < end; i += 1) {
-    if (bytes[i] === 0) return false;
-  }
-  return true;
 }

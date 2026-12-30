@@ -72,10 +72,15 @@ export async function pollSceneWatcherImpl(self: ConciergeWorld): Promise<void> 
  */
 function pushNotGameNoteImpl(self: ConciergeWorld, kind: 'startup' | 'left-game'): void {
   try {
+    const now = Date.now();
+    if (kind === 'left-game') {
+      if (now - self.lastSceneNoteAt < 3_000) return;
+      self.lastSceneNoteAt = now;
+    }
     self.host?.pushDeferred?.(
       {
-          type: 'concierge.scene',
-          origin: 'external',
+        type: 'concierge.scene',
+        origin: 'external',
         senderKey: 'concierge.scene',
         meta: { kind },
         render: () => {

@@ -1,8 +1,6 @@
 /** panel-api：从 world.ts 拆出的功能模块。 */
 import type { ConciergeWorld } from './world.ts';
 
-import { join } from 'node:path';
-
 import { DOC_TITLE_MAX_CHARS, splitForMemory } from './store.ts';
 import { bondLevel, dominantMoods, emotionSummary } from './proactive.ts';
 import { highlightTerms } from './search.ts';

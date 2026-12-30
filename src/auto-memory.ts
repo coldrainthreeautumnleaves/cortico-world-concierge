@@ -1,8 +1,6 @@
 /** auto-memory：从 world.ts 拆出的功能模块。 */
 import type { ConciergeWorld } from './world.ts';
 
-import { join } from 'node:path';
-
 import {
   buildDistillPrompt,
   distillTranscriptWithCoopanion,

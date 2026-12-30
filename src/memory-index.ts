@@ -3,8 +3,6 @@ import type { ConciergeWorld } from './world.ts';
 
 import { existsSync } from 'node:fs';
 
-import { join, resolve } from 'node:path';
-
 import { type MemoryEntry, type VectorIndexData } from './store.ts';
 
 import { buildIndex, searchIndex, type ConciergeIndex, type SearchHits } from './search.ts';
