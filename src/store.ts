@@ -103,6 +103,15 @@ export interface LifeMoment {
   text: string;
 }
 
+/** 各类「一起做过的事」的累计次数（不随最近列表截断）。 */
+export interface LifeActivityCounts {
+  audio: number;
+  media: number;
+  game: number;
+  danmaku: number;
+  touch: number;
+}
+
 export interface LifeState {
   emotion: EmotionState;
   /** 上次用户说话/触摸的时间。 */
@@ -125,6 +134,12 @@ export interface LifeState {
   firstSeenAt: number;
   /** 交情点数：用户说话/触摸、Coo 主动开口都会涨一点。 */
   bond: number;
+  /** 一起做过的事总次数（不随最近列表截断）。 */
+  sharedCount: number;
+  /** Coo 主动开口的次数。 */
+  proactiveSpokeCount: number;
+  /** 各类一起做过的事的次数。 */
+  activityCounts: LifeActivityCounts;
   /** 已经扫描到哪条宿主事件（避免重复算互动）。 */
   lastUserCursor: number;
 }
@@ -379,6 +394,9 @@ export class ConciergeStore {
       sleeping: false,
       firstSeenAt: now,
       bond: 0,
+      sharedCount: 0,
+      proactiveSpokeCount: 0,
+      activityCounts: { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 },
       lastUserCursor: -1,
     };
     try {
@@ -399,6 +417,32 @@ export class ConciergeStore {
           : [];
       const num = (value: unknown, fallbackValue = 0): number =>
         typeof value === 'number' && Number.isFinite(value) ? value : fallbackValue;
+      const sharedMoments = moments(raw.sharedMoments);
+      const screenMemory = moments(raw.screenMemory);
+      // 旧状态没有分类计数：从最近一起做过的事里推断一个起点，之后继续累加。
+      const inferActivity = (text: string): keyof LifeActivityCounts | null => {
+        if (/弹幕/.test(text)) return 'danmaku';
+        if (/游戏/.test(text)) return 'game';
+        if (/视频|直播/.test(text)) return 'media';
+        if (/听|歌|音乐/.test(text)) return 'audio';
+        if (/戳|摸|扔|拎|抱|蹭|喂/.test(text)) return 'touch';
+        return null;
+      };
+      const inferred: LifeActivityCounts = { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 };
+      for (const item of sharedMoments) {
+        const kind = inferActivity(item.text);
+        if (kind) inferred[kind] += 1;
+      }
+      const rawActivity = (raw.activityCounts && typeof raw.activityCounts === 'object'
+        ? raw.activityCounts
+        : {}) as Partial<LifeActivityCounts>;
+      const activityCounts: LifeActivityCounts = {
+        audio: Math.max(0, Math.round(num(rawActivity.audio, inferred.audio))),
+        media: Math.max(0, Math.round(num(rawActivity.media, inferred.media))),
+        game: Math.max(0, Math.round(num(rawActivity.game, inferred.game))),
+        danmaku: Math.max(0, Math.round(num(rawActivity.danmaku, inferred.danmaku))),
+        touch: Math.max(0, Math.round(num(rawActivity.touch, inferred.touch))),
+      };
       const dream =
         raw.dream && typeof raw.dream === 'object' && typeof raw.dream.text === 'string' && raw.dream.text.trim()
           ? { at: num(raw.dream.at), text: raw.dream.text }
@@ -415,12 +459,15 @@ export class ConciergeStore {
         lastProactiveAt: num(raw.lastProactiveAt),
         backoffRound: Math.max(0, Math.min(4, Math.round(num(raw.backoffRound)))),
         lastSpokeAt: num(raw.lastSpokeAt),
-        sharedMoments: moments(raw.sharedMoments),
-        screenMemory: moments(raw.screenMemory),
+        sharedMoments,
+        screenMemory,
         dream,
         sleeping: raw.sleeping === true,
         firstSeenAt: num(raw.firstSeenAt, now) || now,
         bond: Math.max(0, num(raw.bond)),
+        sharedCount: Math.max(0, Math.round(num(raw.sharedCount, sharedMoments.length))),
+        proactiveSpokeCount: Math.max(0, Math.round(num(raw.proactiveSpokeCount, raw.lastSpokeAt ? 1 : 0))),
+        activityCounts,
         lastUserCursor: num(raw.lastUserCursor, -1),
       };
     } catch {

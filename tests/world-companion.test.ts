@@ -378,6 +378,8 @@ describe('Concierge World', () => {
     expect(saved.settings.proactivePrompt).toBe('hello {time}');
     expect(saved.life).toBeTruthy();
     expect(saved.life.bondLevel).toBe('刚认识');
+    expect(saved.life.bondProgress).toMatchObject({ level: '刚认识', nextLevel: '有点熟了' });
+    expect(saved.life.activityCounts).toBeTruthy();
     await invoke(world, 'saveSettings', { proactiveEnabled: false, emotionEnabled: false });
     expect(internals.envPromptVars()['proactive']).toBe('');
     expect(internals.envPromptVars()['mood']).toBe('');
@@ -433,6 +435,31 @@ describe('Concierge World', () => {
     internals.trackAutoRemarkFromTap({ type: 'response.output_item.done', item: { type: 'function_call', name: 'end_turn' } });
     expect(internals.life.backoffRound).toBe(0);
     expect(internals.life.bond).toBe(bondBefore + 1);
+  });
+
+  it('主动陪伴：一起做过的事、主动开口和分类活动会累计', () => {
+    const world = makeWorld();
+    const internals = world as unknown as {
+      life: any;
+      store: { readLifeState(): any };
+      noteInteraction(kind: 'drop', now?: number): void;
+      markCompanionEventPushed(kind: 'audio'): void;
+      settleProactiveResult(spoke: boolean, now: number): void;
+    };
+    internals.life = internals.store.readLifeState();
+    const start = {
+      shared: internals.life.sharedCount,
+      audio: internals.life.activityCounts.audio,
+      touch: internals.life.activityCounts.touch,
+      spoke: internals.life.proactiveSpokeCount,
+    };
+    internals.noteInteraction('drop', Date.now());
+    internals.markCompanionEventPushed('audio');
+    internals.settleProactiveResult(true, Date.now());
+    expect(internals.life.sharedCount).toBe(start.shared + 2);
+    expect(internals.life.activityCounts.touch).toBe(start.touch + 1);
+    expect(internals.life.activityCounts.audio).toBe(start.audio + 1);
+    expect(internals.life.proactiveSpokeCount).toBe(start.spoke + 1);
   });
 
   it('主动陪伴：作息睡觉时不主动搭话，睡醒后递一条作息事件', async () => {

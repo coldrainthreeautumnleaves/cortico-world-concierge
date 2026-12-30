@@ -43,6 +43,7 @@ import { normalizeLiveWindowBinding } from '../src/store.ts';
 import {
   applyEmotionEvent,
   bondLevel,
+  bondProgress,
   clockLabel,
   decayEmotion,
   dominantMoods,
@@ -351,6 +352,8 @@ describe('Concierge World', () => {
     expect(bondLevel(40)).toBe('眼熟');
     expect(bondLevel(120)).toBe('朋友');
     expect(bondLevel(400)).toBe('老熟人');
+    expect(bondProgress(151)).toMatchObject({ level: '朋友', nextLevel: '老熟人', nextAt: 300, remaining: 149 });
+    expect(bondProgress(300)).toMatchObject({ level: '老熟人', nextLevel: null, remaining: 0, percent: 100 });
     const formatted = formatRecentMoments([
       { at: now, text: '一起打游戏' },
       { at: now + 60_000, text: '用户摸了摸你的头' },

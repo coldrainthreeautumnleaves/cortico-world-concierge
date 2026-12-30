@@ -146,6 +146,14 @@ function mountProactive(ctx) {
   const bondValue = statTile(S.proactiveBondLabel);
   const nextValue = statTile(S.proactiveNextLabel);
 
+  const bondProgress = node('div', 'concierge-life-progress');
+  const bondTrack = node('div', 'concierge-life-progress-track');
+  const bondFill = node('div', 'concierge-life-progress-fill');
+  bondTrack.append(bondFill);
+  const bondProgressText = node('span', 'concierge-life-progress-text', '');
+  bondProgress.append(bondTrack, bondProgressText);
+  const lifeSummary = node('p', 'concierge-life-summary', '');
+
   const lifeRows = node('div', 'concierge-life-rows');
   function lifeRow(label) {
     const row = node('div', 'concierge-life-row');
@@ -159,8 +167,52 @@ function mountProactive(ctx) {
   const screenValue = lifeRow(S.proactiveScreenMemoryLabel);
   const dreamValue = lifeRow(S.proactiveDreamLabel);
 
-  lifeCard.append(lifeHead, lifeStats, lifeRows);
+  lifeCard.append(lifeHead, lifeStats, bondProgress, lifeSummary, lifeRows);
   shell.append(lifeCard);
+
+  // 成就：由交情、一起做过的事、主动开口和陪伴天数累计解锁。
+  const achievementsCard = node('section', 'concierge-card concierge-achievements-card');
+  const achHead = node('div', 'concierge-card-head');
+  const achBadge = node('div', 'concierge-card-icon concierge-tone-memory');
+  achBadge.append(makeIcon('spark'));
+  const achHeading = node('div', 'concierge-card-heading');
+  achHeading.append(
+    node('h3', 'concierge-card-title', S.proactiveAchievementsTitle),
+    node('p', 'concierge-card-desc', S.proactiveAchievementsDesc),
+  );
+  achHead.append(achBadge, achHeading);
+  const achievementSummary = node('p', 'concierge-achievement-summary', '');
+  const achievementGrid = node('div', 'concierge-achievement-grid');
+  const achievementNext = node('p', 'concierge-achievement-next', '');
+  const achievements = [
+    { id: 'bond10', label: S.achBond10, target: 10, value: (life) => life.bond ?? 0 },
+    { id: 'bond30', label: S.achBond30, target: 30, value: (life) => life.bond ?? 0 },
+    { id: 'bond100', label: S.achBond100, target: 100, value: (life) => life.bond ?? 0 },
+    { id: 'bond300', label: S.achBond300, target: 300, value: (life) => life.bond ?? 0 },
+    { id: 'spoke1', label: S.achSpoke1, target: 1, value: (life) => life.proactiveSpokeCount ?? 0 },
+    { id: 'spoke10', label: S.achSpoke10, target: 10, value: (life) => life.proactiveSpokeCount ?? 0 },
+    { id: 'shared5', label: S.achShared5, target: 5, value: (life) => life.sharedCount ?? 0 },
+    { id: 'shared25', label: S.achShared25, target: 25, value: (life) => life.sharedCount ?? 0 },
+    { id: 'days7', label: S.achDays7, target: 7, value: (life) => daysTogether(life) },
+    { id: 'days30', label: S.achDays30, target: 30, value: (life) => daysTogether(life) },
+    { id: 'audio1', label: S.achAudio1, target: 1, value: (life) => life.activityCounts?.audio ?? 0 },
+    { id: 'media1', label: S.achMedia1, target: 1, value: (life) => life.activityCounts?.media ?? 0 },
+    { id: 'game1', label: S.achGame1, target: 1, value: (life) => life.activityCounts?.game ?? 0 },
+    { id: 'danmaku1', label: S.achDanmaku1, target: 1, value: (life) => life.activityCounts?.danmaku ?? 0 },
+    { id: 'touch5', label: S.achTouch5, target: 5, value: (life) => life.activityCounts?.touch ?? 0 },
+    { id: 'touch25', label: S.achTouch25, target: 25, value: (life) => life.activityCounts?.touch ?? 0 },
+  ];
+  const achievementEls = achievements.map((item) => {
+    const badge = node('div', 'concierge-achievement');
+    const mark = node('span', 'concierge-achievement-mark', '○');
+    const name = node('span', 'concierge-achievement-name', item.label);
+    const meta = node('span', 'concierge-achievement-meta', '—');
+    badge.append(mark, name, meta);
+    achievementGrid.append(badge);
+    return { badge, mark, meta, item };
+  });
+  achievementsCard.append(achHead, achievementSummary, achievementGrid, achievementNext);
+  shell.append(achievementsCard);
   root.append(shell);
 
   function clockOf(ms) {
@@ -171,6 +223,12 @@ function mountProactive(ctx) {
   function listText(items) {
     if (!Array.isArray(items) || items.length === 0) return S.proactiveNoneText;
     return items.slice().reverse().map((item) => `${clockOf(item.at)} ${item.text}`).join('；');
+  }
+
+  function daysTogether(life) {
+    const first = Number(life?.firstSeenAt) || 0;
+    if (first <= 0) return 1;
+    return Math.max(1, Math.floor((Date.now() - first) / 86_400_000) + 1);
   }
 
   function sync() {
@@ -188,6 +246,16 @@ function mountProactive(ctx) {
     const rowEls = [togetherValue, screenValue, dreamValue];
     if (!life) {
       for (const el of [...statEls, ...rowEls]) el.textContent = '—';
+      bondFill.style.width = '0%';
+      bondProgressText.textContent = '';
+      lifeSummary.textContent = '';
+      achievementSummary.textContent = '';
+      achievementNext.textContent = '';
+      for (const entry of achievementEls) {
+        entry.badge.classList.remove('unlocked');
+        entry.mark.textContent = '○';
+        entry.meta.textContent = '—';
+      }
       return;
     }
     const dominant =
@@ -202,6 +270,36 @@ function mountProactive(ctx) {
       : life.nextProactiveAt
         ? `${clockOf(life.nextProactiveAt)}${life.backoffRound > 0 ? ` · ${S.proactiveBackoffText} ${life.backoffRound}` : ''}`
         : S.proactiveWaitingText;
+    const bp = life.bondProgress ?? { percent: 0, nextLevel: null, remaining: 0 };
+    bondFill.style.width = `${Math.max(0, Math.min(100, Number(bp.percent) || 0))}%`;
+    bondProgressText.textContent = bp.nextLevel
+      ? S.proactiveNextLevel(bp.nextLevel, bp.remaining)
+      : S.proactiveMaxLevel;
+    const days = daysTogether(life);
+    const sharedCount = Number(life.sharedCount) || 0;
+    const spokeCount = Number(life.proactiveSpokeCount) || 0;
+    lifeSummary.textContent = S.proactiveLifeSummary(days, sharedCount, spokeCount);
+    let unlockedCount = 0;
+    let nextGoal = null;
+    for (const entry of achievementEls) {
+      const value = Math.max(0, Number(entry.item.value(life)) || 0);
+      const unlocked = value >= entry.item.target;
+      entry.badge.classList.toggle('unlocked', unlocked);
+      entry.mark.textContent = unlocked ? '✓' : '○';
+      entry.meta.textContent = unlocked
+        ? S.proactiveAchievementUnlocked
+        : S.proactiveAchievementProgress(Math.min(value, entry.item.target), entry.item.target);
+      if (unlocked) {
+        unlockedCount += 1;
+      } else {
+        const remaining = entry.item.target - value;
+        if (!nextGoal || remaining < nextGoal.remaining) nextGoal = { label: entry.item.label, remaining };
+      }
+    }
+    achievementSummary.textContent = S.proactiveAchievementSummary(unlockedCount, achievementEls.length);
+    achievementNext.textContent = nextGoal
+      ? S.proactiveNextAchievement(nextGoal.label, nextGoal.remaining)
+      : S.proactiveAllAchievements;
     togetherValue.textContent = listText(life.sharedMoments);
     screenValue.textContent = listText(life.screenMemory);
     dreamValue.textContent = life.dream && life.dream.text ? life.dream.text : S.proactiveNoneText;

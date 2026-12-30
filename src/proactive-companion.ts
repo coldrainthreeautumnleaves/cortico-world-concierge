@@ -102,6 +102,7 @@ export function recordMomentImpl(self: ConciergeWorld, text: string, now = Date.
     const clean = text.trim().slice(0, 80);
     if (!clean) return;
     life.sharedMoments = [...life.sharedMoments, { at: now, text: clean }].slice(-12);
+    life.sharedCount = (life.sharedCount ?? 0) + 1;
     self.persistLife();
   }
 
@@ -133,7 +134,14 @@ export function noteInteractionImpl(self: ConciergeWorld, kind: 'chat' | 'poke' 
             : kind === 'drop'
               ? `${self.userLabel()}把你拎起来又放下`
               : '';
-    if (moment) life.sharedMoments = [...life.sharedMoments, { at: now, text: moment }].slice(-12);
+    if (moment) {
+      life.sharedMoments = [...life.sharedMoments, { at: now, text: moment }].slice(-12);
+      life.sharedCount = (life.sharedCount ?? 0) + 1;
+      life.activityCounts = {
+        ...(life.activityCounts ?? { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 }),
+        touch: (life.activityCounts?.touch ?? 0) + 1,
+      };
+    }
     self.persistLife();
   }
 
@@ -347,6 +355,7 @@ export function settleProactiveResultImpl(self: ConciergeWorld, spoke: boolean, 
       life.backoffRound = 0;
       life.lastSpokeAt = now;
       life.bond = Math.min(9999, life.bond + 1);
+      life.proactiveSpokeCount = (life.proactiveSpokeCount ?? 0) + 1;
       if (self.settings.emotionEnabled) life.emotion = applyEmotionEvent(life.emotion, 'proactive', now);
     } else {
       life.backoffRound = Math.min(4, life.backoffRound + 1);
@@ -390,6 +399,11 @@ export function markCompanionEventPushedImpl(self: ConciergeWorld, kind: 'audio'
               ? '一起玩了会儿游戏'
               : '一起看了会儿弹幕';
       self.life.sharedMoments = [...self.life.sharedMoments, { at: now, text: moment }].slice(-12);
+      self.life.sharedCount = (self.life.sharedCount ?? 0) + 1;
+      self.life.activityCounts = {
+        ...(self.life.activityCounts ?? { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 }),
+        [kind]: (self.life.activityCounts?.[kind] ?? 0) + 1,
+      };
       self.persistLife();
     }
     // 自动陪聊是短回复：一律用关闭思考，回复更快。

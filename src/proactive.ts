@@ -248,13 +248,47 @@ export function dreamLine(now: number, recent: string[], random: number = Math.r
 }
 
 /** 交情等级：按一起互动/开口的次数粗分。 */
-export function bondLevel(bond: number): string {
+const BOND_TIERS = [
+  { level: '刚认识', min: 0 },
+  { level: '有点熟了', min: 10 },
+  { level: '眼熟', min: 30 },
+  { level: '朋友', min: 100 },
+  { level: '老熟人', min: 300 },
+] as const;
+
+export interface BondProgress {
+  level: string;
+  value: number;
+  nextLevel: string | null;
+  nextAt: number | null;
+  remaining: number;
+  percent: number;
+}
+
+export function bondProgress(bond: number): BondProgress {
   const value = Number.isFinite(bond) ? Math.max(0, bond) : 0;
-  if (value >= 300) return '老熟人';
-  if (value >= 100) return '朋友';
-  if (value >= 30) return '眼熟';
-  if (value >= 10) return '有点熟了';
-  return '刚认识';
+  let index = 0;
+  for (let i = 0; i < BOND_TIERS.length; i += 1) {
+    if (value >= BOND_TIERS[i].min) index = i;
+  }
+  const tier = BOND_TIERS[index];
+  const next = BOND_TIERS[index + 1] ?? null;
+  if (!next) {
+    return { level: tier.level, value, nextLevel: null, nextAt: null, remaining: 0, percent: 100 };
+  }
+  const percent = Math.min(100, Math.max(0, ((value - tier.min) / (next.min - tier.min)) * 100));
+  return {
+    level: tier.level,
+    value,
+    nextLevel: next.level,
+    nextAt: next.min,
+    remaining: Math.max(0, next.min - value),
+    percent: Math.round(percent),
+  };
+}
+
+export function bondLevel(bond: number): string {
+  return bondProgress(bond).level;
 }
 
 /** 把最近一起做的事 / 看过的画面排成一句话（最多 limit 条，按时间从新到旧）。 */

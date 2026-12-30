@@ -2,7 +2,7 @@
 import type { ConciergeWorld } from './world.ts';
 
 import { DOC_TITLE_MAX_CHARS, splitForMemory } from './store.ts';
-import { bondLevel, dominantMoods, emotionSummary } from './proactive.ts';
+import { bondLevel, bondProgress, dominantMoods, emotionSummary } from './proactive.ts';
 import { highlightTerms } from './search.ts';
 import { embedTexts } from './embeddings.ts';
 
@@ -66,6 +66,11 @@ export function panelStateImpl(self: ConciergeWorld): Record<string, unknown> {
             nextProactiveAt: self.nextProactiveAt(),
             bond: self.life.bond,
             bondLevel: bondLevel(self.life.bond),
+            bondProgress: bondProgress(self.life.bond),
+            firstSeenAt: self.life.firstSeenAt,
+            sharedCount: self.life.sharedCount,
+            proactiveSpokeCount: self.life.proactiveSpokeCount,
+            activityCounts: self.life.activityCounts,
             sharedMoments: self.life.sharedMoments.slice(-8),
             screenMemory: self.life.screenMemory.slice(-5),
             dream: self.life.dream,
