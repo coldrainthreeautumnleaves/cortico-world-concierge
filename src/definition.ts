@@ -34,7 +34,7 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
           zh: '自动回忆：每轮结束后按最后一句用户消息预取的记忆/资料线索，搭下一批投递。',
           en: 'Auto-recall: memory/knowledge clues retrieved from the last user message after a turn, piggybacking on the next batch.',
         },
-        trigger: 'piggyback',
+        trigger: 'preempt',
       },
       {
         type: 'concierge.danmaku',

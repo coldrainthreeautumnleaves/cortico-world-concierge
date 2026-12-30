@@ -104,7 +104,8 @@ describe('Concierge World', () => {
     const promptVars = world.envPromptVars();
     expect(promptVars['live.window']).toBe('未选择');
     expect(promptVars['live.state']).toBe('未绑定直播窗口');
-    expect(promptVars['live.memory']).toContain('还没有记住');
+    // 直播评论记忆不再进系统提示词（避免第三方文字绕过外部事件框定）
+    expect(promptVars['live.memory']).toBeUndefined();
     const ui = world.webUi('zh');
     expect(ui.label).toBe('聚合管理');
     expect(world.webUi('en').label).toBe('Concierge');

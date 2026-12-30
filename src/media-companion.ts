@@ -103,7 +103,7 @@ export function isMusicSessionImpl(self: ConciergeWorld, now: NowPlaying): boole
 export async function foregroundVideoContextImpl(
   self: ConciergeWorld,
 ): Promise<{ video: boolean; label: string; process: string; title: string }> {
-    if (self.settings.sceneAuto && self.currentScene && Date.now() - self.currentScene.at < 2_500) {
+    if (self.settings.sceneAuto && self.currentScene && Date.now() - self.currentScene.at < 1_200) {
       const scene = self.currentScene;
       const kind = scene.kind;
       return {
@@ -958,6 +958,7 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
   if (!isVideoAppForeground(fg)) {
   self.lastMediaFallbackKey = '';
   self.lastMediaFallbackSample = null;
+  self.backgroundMusicAt = 0;
   // 离开视频应用：旧视频的媒体上下文（最近识别到的媒体、是否视频场景）立刻作废，别再拿旧视频当当前内容；
   // 下次打开抖音等应用时重新从视频开始判断（不会因为旧的 video 标记把直播窗口评论一直挡住）。
   if (self.recentMediaKind === 'video') {

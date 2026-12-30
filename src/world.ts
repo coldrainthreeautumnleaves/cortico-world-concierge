@@ -493,9 +493,9 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       : '';
     return {
       'user.name': this.userLabel(),
-      'live.window': binding ? `${binding.title || binding.processName}（${binding.processName}）` : '未选择',
-      'live.state': state,
-      'live.memory': this.liveMemory.digest(10),
+    // 只放进程名，不放窗口标题（标题可能含第三方直播间/视频标题，不能进系统提示词）。
+    'live.window': binding ? binding.processName : '未选择',
+    'live.state': state,
       touchReply,
       proactive,
       mood,
@@ -578,9 +578,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       role: 'envPrompt',
       vars: [
         { name: 'user.name', description: zh ? '用户的名字（桌宠设置里的称呼；没设置时是「用户」）' : "The user's name (from the desktop pet setting; '用户' when unset)" },
-        { name: 'live.window', description: zh ? '绑定的直播窗口' : 'Bound live window' },
+        { name: 'live.window', description: zh ? '绑定的直播窗口进程名' : 'Process name of the bound live window' },
         { name: 'live.state', description: zh ? '直播评论采集/回复状态' : 'Live comment capture/reply state' },
-        { name: 'live.memory', description: zh ? '最近 10 条直播评论记忆（可改可删）' : 'Last 10 live comment memories (editable)' },
         { name: 'touchReply', description: zh ? '戳/摸/扔/拎起桌宠时的回应规则（开关关闭时为空）' : 'Rule for responding to pokes/pat/throw/pick-up (empty when the switch is off)' },
         { name: 'proactive', description: zh ? '主动搭话 / 作息事件的回应规则（关闭时为空）' : 'Rules for proactive and rhythm events (empty when disabled)' },
         { name: 'mood', description: zh ? 'Coo 当前的心情与精力（关闭情绪时为空）' : "Coo's current mood and energy (empty when moods are off)" },
