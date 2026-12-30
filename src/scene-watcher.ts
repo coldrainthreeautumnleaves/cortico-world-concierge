@@ -56,7 +56,9 @@ export async function pollSceneWatcherImpl(self: ConciergeWorld): Promise<void> 
     const next = classifyForegroundScene(fg, { liveKey, recentMediaKind: self.recentMediaKind });
     const previous = self.currentScene;
     self.currentScene = next;
-    if (next.key === self.lastSceneKey) return;
+    // 首次识别（previous 为空）一定要走 applySceneChangeImpl：普通桌面/其他场景的 key 是空串，
+    // 和初始 lastSceneKey 相同，不能因此跳过——启动时附带的「现在不是游戏」提示就靠这一次。
+    if (previous !== null && next.key === self.lastSceneKey) return;
     self.lastSceneKey = next.key;
     applySceneChangeImpl(self, previous, next);
   } finally {

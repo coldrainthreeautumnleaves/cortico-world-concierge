@@ -1300,6 +1300,57 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       await world.stop();
     }
   });
+
+  it('首次识别到的场景是「其他」时也会附上启动提示（不因 key 为空被跳过）', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      currentScene: { kind: string } | null;
+      clearSceneTimer: () => void;
+      clearMediaTimer: () => void;
+      pollSceneWatcher: () => Promise<void>;
+    };
+    internals.desktop = {
+      readForegroundState: async () => ({
+        active: true,
+        process: 'DeepSeek Harness',
+        title: '某个会话 — DeepSeek Harness',
+        fullscreen: false,
+        state: 0,
+        width: 1200,
+        height: 800,
+      }),
+      captureSample: async () => null,
+      captureScreen: async () => {
+        throw new Error('test should not capture');
+      },
+      close: () => {},
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { sceneAuto: true });
+    internals.clearSceneTimer();
+    internals.clearMediaTimer();
+    world.clearGameTimer();
+    try {
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('other');
+      const notes = host.deferred.filter((entry) => entry.type === 'concierge.scene');
+      expect(notes).toHaveLength(1);
+      expect(notes[0]?.meta?.kind).toBe('startup');
+      expect(notes[0]?.trigger).toBe('piggyback');
+      expect(String(notes[0]?.render())).toContain('前台现在不是游戏');
+      expect(String(notes[0]?.render())).toContain('DeepSeek Harness');
+      // 同一个「其他」场景再轮询一次不会重复推送
+      await internals.pollSceneWatcher();
+      expect(host.deferred.filter((entry) => entry.type === 'concierge.scene')).toHaveLength(1);
+    } finally {
+      internals.clearSceneTimer();
+      internals.clearMediaTimer();
+      world.clearGameTimer();
+      await world.stop();
+    }
+  });
 });
 
 describe('聊天顺序：用户消息先到，自动陪看让路', () => {
