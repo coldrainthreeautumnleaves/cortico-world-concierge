@@ -132,14 +132,13 @@ var ZH = {
   touchReplyDesc: "用户戳、摸、扔或拎起桌宠，或在对话里说摸你、抱抱、喂你、蹭蹭时，Coo 会用一两句话抱怨、撒娇或傲娇地回应（不只做动作不说话）。",
   mediaAdvancedTitle: "高级设置（听声转写 / 直播窗口评论）",
   asrTitle: "听声转写（语音识别）",
-  asrDesc: "Qwen3-ASR-1.7B；留空用默认接口与模型，密钥只存本机。",
+  asrDesc: "接口、模型、密钥独立配置，不使用索引设置；留空用默认接口与模型，密钥只存本机。",
   asrUrlLabel: "接口地址",
   asrUrlPlaceholder: "留空默认：https://api.siliconflow.cn/v1/audio/transcriptions",
   asrModelLabel: "模型",
   asrModelPlaceholder: "留空默认：Qwen/Qwen3-ASR-1.7B（免费可填 FunAudioLLM/SenseVoiceSmall）",
   asrKeyLabel: "密钥",
   asrKeyPlaceholder: "API Key（需要时自己填）",
-  asrKeyFallback: "已沿用索引设置的密钥（要换就填新的）",
   asrKeySaved: "已保存（留空不改）",
   asrSave: "保存听声设置",
   asrSaved: "听声转写设置已保存。",
@@ -408,14 +407,13 @@ var EN = {
   touchReplyDesc: "When you poke, pat, throw or pick up the pet, or mention petting, hugging, feeding or snuggling in chat, Coo answers with one or two tsundere lines (a complaint, a whiny protest or a shy retort) instead of staying silent or only acting.",
   mediaAdvancedTitle: "Advanced (speech recognition / live comments)",
   asrTitle: "Hearing transcription (speech recognition)",
-  asrDesc: "Qwen3-ASR-1.7B; leave blank for the default endpoint and model. The key stays on this computer.",
+  asrDesc: "Endpoint, model and key are configured separately and never reuse Index settings; leave blank for the default endpoint and model. The key stays on this computer.",
   asrUrlLabel: "Endpoint",
   asrUrlPlaceholder: "Default: https://api.siliconflow.cn/v1/audio/transcriptions",
   asrModelLabel: "Model",
   asrModelPlaceholder: "Default: Qwen/Qwen3-ASR-1.7B (free: FunAudioLLM/SenseVoiceSmall)",
   asrKeyLabel: "Key",
   asrKeyPlaceholder: "API key (fill in if needed)",
-  asrKeyFallback: "Using the key from Index settings (enter a new one to override)",
   asrKeySaved: "Saved (leave blank to keep)",
   asrSave: "Save hearing settings",
   asrSaved: "Hearing transcription settings saved.",
@@ -1451,7 +1449,7 @@ function mountMedia(ctx) {
     asrUrlInput.value = state.settings?.asrUrl ?? "";
     asrModelInput.value = state.settings?.asrModel ?? "";
     asrKeyInput.value = "";
-    asrKeyInput.placeholder = state.settings?.asrHasOwnKey ? S.asrKeySaved : state.settings?.asrHasKey ? S.asrKeyFallback : S.asrKeyPlaceholder;
+    asrKeyInput.placeholder = state.settings?.asrHasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
   }
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {

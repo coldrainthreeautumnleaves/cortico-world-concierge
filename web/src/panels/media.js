@@ -254,11 +254,7 @@ function mountMedia(ctx) {
     asrUrlInput.value = state.settings?.asrUrl ?? '';
     asrModelInput.value = state.settings?.asrModel ?? '';
     asrKeyInput.value = '';
-    asrKeyInput.placeholder = state.settings?.asrHasOwnKey
-      ? S.asrKeySaved
-      : state.settings?.asrHasKey
-        ? S.asrKeyFallback
-        : S.asrKeyPlaceholder;
+    asrKeyInput.placeholder = state.settings?.asrHasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
   }
 
   function syncPaceForm() {

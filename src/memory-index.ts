@@ -168,10 +168,9 @@ export function embeddingKeyImpl(self: ConciergeWorld): string {
 
 export function asrKeyImpl(self: ConciergeWorld): string {
     try {
-      const own = self.opts.secret?.(ASR_KEY_NAME) ?? '';
-      return own.trim() || self.embeddingKey();
+      return (self.opts.secret?.(ASR_KEY_NAME) ?? '').trim();
     } catch {
-      return self.embeddingKey();
+      return '';
     }
   }
 

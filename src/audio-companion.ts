@@ -12,13 +12,8 @@ import { clip, audioWindowMs } from './util.ts';
 export function audioTranscribeConfigImpl(self: ConciergeWorld): { url: string; model: string; key: string; language?: string } | null {
     const key = self.asrKey();
     if (!key) return null;
-    let url = self.settings.asrUrl.trim();
-    if (!url) {
-      const baseUrl = self.settings.embeddingUrl.replace(/\/+$/, '');
-      url = /\/embeddings$/.test(baseUrl)
-        ? baseUrl.replace(/\/embeddings$/, '/audio/transcriptions')
-        : 'https://api.siliconflow.cn/v1/audio/transcriptions';
-    }
+    // 听声转写只用自己的接口、模型和密钥，不与「索引设置」共用。
+    const url = self.settings.asrUrl.trim() || 'https://api.siliconflow.cn/v1/audio/transcriptions';
     // Qwen3-ASR 实测比 SenseVoiceSmall 更快、歌词/对话更准；可用环境变量换回或指定别的模型。
     const model =
       process.env.CONCIERGE_ASR_MODEL?.trim() ||

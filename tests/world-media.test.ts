@@ -761,7 +761,7 @@ describe('Concierge World', () => {
     expect(lost).not.toContain('旧的媒体记录');
   });
 
-  it('听声转写设置：可单独填接口、模型和密钥；密钥留空时沿用索引设置密钥', async () => {
+  it('听声转写设置：接口、模型和密钥独立配置，不沿用索引设置', async () => {
     const secrets: Record<string, string> = { CONCIERGE_EMBEDDING_KEY: 'embedding-key' };
     const ctx = fakeWorldContext(CONCIERGE, { scratchDir }) as unknown as {
       secret: (name: string) => string;
@@ -774,16 +774,25 @@ describe('Concierge World', () => {
     const world = CONCIERGE.create(ctx as never) as ConciergeWorld;
     await world.start(new FakeHost());
     try {
-      const before = (world as unknown as {
+      const readConfig = () => (world as unknown as {
         audioTranscribeConfig: () => { url: string; model: string; key: string } | null;
       }).audioTranscribeConfig();
-      expect(before).toEqual({
+      // 索引设置里的地址和密钥不会被听声转写借用。
+      await invoke(world, 'saveSettings', {
+        embeddingUrl: 'https://api.example.com/v1/embeddings',
+        embeddingModel: 'index-embedding-model',
+      });
+      expect(readConfig()).toBeNull();
+
+      let state: any = await invoke(world, 'saveSettings', { asrKey: 'own-asr-key' });
+      expect(state.settings.asrHasOwnKey).toBe(true);
+      expect(readConfig()).toEqual({
         url: 'https://api.siliconflow.cn/v1/audio/transcriptions',
         model: 'Qwen/Qwen3-ASR-1.7B',
-        key: 'embedding-key',
+        key: 'own-asr-key',
       });
 
-      let state: any = await invoke(world, 'saveSettings', {
+      state = await invoke(world, 'saveSettings', {
         asrUrl: 'https://api.example.com/v1/audio/transcriptions',
         asrModel: 'FunAudioLLM/SenseVoiceSmall',
         asrKey: 'own-asr-key',
@@ -791,10 +800,7 @@ describe('Concierge World', () => {
       expect(state.settings.asrUrl).toBe('https://api.example.com/v1/audio/transcriptions');
       expect(state.settings.asrModel).toBe('FunAudioLLM/SenseVoiceSmall');
       expect(state.settings.asrHasOwnKey).toBe(true);
-      const after = (world as unknown as {
-        audioTranscribeConfig: () => { url: string; model: string; key: string } | null;
-      }).audioTranscribeConfig();
-      expect(after).toEqual({
+      expect(readConfig()).toEqual({
         url: 'https://api.example.com/v1/audio/transcriptions',
         model: 'FunAudioLLM/SenseVoiceSmall',
         key: 'own-asr-key',
