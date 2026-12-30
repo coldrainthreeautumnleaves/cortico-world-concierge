@@ -270,12 +270,13 @@ var ZH = {
   proactiveSave: "保存",
   proactiveSaved: "已保存。",
   proactiveStatusTitle: "现在的状态",
-  proactiveStatusDesc: "心情、精力、交情进度、下次主动搭话，以及最近一起做过的事；下面还有一起攒下来的成就。",
+  proactiveStatusDesc: "心情、精力、交情进度、下次主动搭话，以及最近一起做过的事；成就收在右上角的弹窗里。",
   proactiveNextLevel: (level, remaining) => `距离「${level}」还差 ${remaining} 点交情`,
   proactiveMaxLevel: "已达到最高交情等级",
   proactiveLifeSummary: (days, shared, spoke) => `陪伴第 ${days} 天 · 一起做过 ${shared} 件事 · 主动开口 ${spoke} 次`,
   proactiveAchievementsTitle: "成就",
-  proactiveAchievementsDesc: "一起攒下来的里程碑，解锁后会一直留着。",
+  proactiveAchievementsDesc: "解锁时 Coo 会自然回应；一起攒下来的里程碑，解锁后会一直留着。",
+  proactiveAchievementsButton: (unlocked, total) => `成就 ${unlocked}/${total}`,
   proactiveAchievementUnlocked: "已解锁",
   proactiveAchievementProgress: (current, target) => `${current}/${target}`,
   proactiveAchievementSummary: (unlocked, total) => `已解锁 ${unlocked} / ${total} 个成就`,
@@ -580,12 +581,13 @@ var EN = {
   proactiveSave: "Save",
   proactiveSaved: "Saved.",
   proactiveStatusTitle: "Current state",
-  proactiveStatusDesc: "Mood, energy, bond progress, the next proactive talk, and what you did together recently; achievements you built together are below.",
+  proactiveStatusDesc: "Mood, energy, bond progress, the next proactive talk, and what you did together recently; achievements live in the popup at the top right.",
   proactiveNextLevel: (level, remaining) => `Next level 「${level}」: ${remaining} bond to go`,
   proactiveMaxLevel: "Top bond level reached",
   proactiveLifeSummary: (days, shared, spoke) => `Day ${days} together · ${shared} things done together · ${spoke} proactive remarks`,
   proactiveAchievementsTitle: "Achievements",
-  proactiveAchievementsDesc: "Milestones you build together; once unlocked they stay.",
+  proactiveAchievementsDesc: "Coo reacts when one unlocks; milestones you build together stay once unlocked.",
+  proactiveAchievementsButton: (unlocked, total) => `Achievements ${unlocked}/${total}`,
   proactiveAchievementUnlocked: "Unlocked",
   proactiveAchievementProgress: (current, target) => `${current}/${target}`,
   proactiveAchievementSummary: (unlocked, total) => `${unlocked} / ${total} achievements unlocked`,
@@ -2244,7 +2246,12 @@ function mountProactive(ctx) {
     node("h3", "concierge-card-title", S.proactiveStatusTitle),
     node("p", "concierge-card-desc", S.proactiveStatusDesc)
   );
-  lifeHead.append(lifeBadge, lifeHeading);
+  const achievementsOpen = ui.button(S.proactiveAchievementsButton(0, 16), {
+    size: "sm",
+    onClick: () => openAchievements()
+  });
+  achievementsOpen.classList.add("concierge-achievements-open");
+  lifeHead.append(lifeBadge, lifeHeading, achievementsOpen);
   const lifeStats = node("div", "concierge-life-stats");
   function statTile(label) {
     const tile = node("div", "concierge-life-stat");
@@ -2279,19 +2286,32 @@ function mountProactive(ctx) {
   const dreamValue = lifeRow(S.proactiveDreamLabel);
   lifeCard.append(lifeHead, lifeStats, bondProgress, lifeSummary, lifeRows);
   shell.append(lifeCard);
-  const achievementsCard = node("section", "concierge-card concierge-achievements-card");
-  const achHead = node("div", "concierge-card-head");
-  const achBadge = node("div", "concierge-card-icon concierge-tone-memory");
-  achBadge.append(makeIcon("spark"));
-  const achHeading = node("div", "concierge-card-heading");
-  achHeading.append(
-    node("h3", "concierge-card-title", S.proactiveAchievementsTitle),
-    node("p", "concierge-card-desc", S.proactiveAchievementsDesc)
+  const achievementsDialog = node("dialog", "concierge-dialog concierge-achievements-dialog");
+  achievementsDialog.setAttribute("aria-label", S.proactiveAchievementsTitle);
+  const achPanel = node("div", "concierge-dialog-panel");
+  const achHead = node("div", "concierge-dialog-head");
+  const achTitles = node("div", "concierge-dialog-titles");
+  achTitles.append(
+    node("h3", "concierge-dialog-title", S.proactiveAchievementsTitle),
+    node("p", "concierge-dialog-desc", S.proactiveAchievementsDesc)
   );
-  achHead.append(achBadge, achHeading);
+  const achClose = node("button", "concierge-dialog-close", "×");
+  achClose.type = "button";
+  achClose.setAttribute("aria-label", S.dialogClose);
+  achClose.addEventListener("click", () => achievementsDialog.close());
+  achHead.append(achTitles, achClose);
+  const achBody = node("div", "concierge-dialog-body");
   const achievementSummary = node("p", "concierge-achievement-summary", "");
   const achievementGrid = node("div", "concierge-achievement-grid");
   const achievementNext = node("p", "concierge-achievement-next", "");
+  achBody.append(achievementSummary, achievementGrid, achievementNext);
+  const achFooter = node("div", "concierge-dialog-footer");
+  achFooter.append(ui.button(S.dialogClose, { size: "sm", onClick: () => achievementsDialog.close() }));
+  achPanel.append(achHead, achBody, achFooter);
+  achievementsDialog.append(achPanel);
+  achievementsDialog.addEventListener("click", (event) => {
+    if (event.target === achievementsDialog) achievementsDialog.close();
+  });
   const achievements = [
     { id: "bond10", label: S.achBond10, target: 10, value: (life) => life.bond ?? 0 },
     { id: "bond30", label: S.achBond30, target: 30, value: (life) => life.bond ?? 0 },
@@ -2319,9 +2339,10 @@ function mountProactive(ctx) {
     achievementGrid.append(badge);
     return { badge, mark: mark2, meta, item };
   });
-  achievementsCard.append(achHead, achievementSummary, achievementGrid, achievementNext);
-  shell.append(achievementsCard);
-  root.append(shell);
+  root.append(shell, achievementsDialog);
+  function openAchievements() {
+    achievementsDialog.showModal();
+  }
   function clockOf(ms) {
     if (!ms) return "";
     const d = new Date(ms);
@@ -2354,6 +2375,7 @@ function mountProactive(ctx) {
       bondFill.style.width = "0%";
       bondProgressText.textContent = "";
       lifeSummary.textContent = "";
+      achievementsOpen.textContent = S.proactiveAchievementsButton(0, achievementEls.length);
       achievementSummary.textContent = "";
       achievementNext.textContent = "";
       for (const entry of achievementEls) {
@@ -2390,6 +2412,7 @@ function mountProactive(ctx) {
         if (!nextGoal || remaining < nextGoal.remaining) nextGoal = { label: entry.item.label, remaining };
       }
     }
+    achievementsOpen.textContent = S.proactiveAchievementsButton(unlockedCount, achievementEls.length);
     achievementSummary.textContent = S.proactiveAchievementSummary(unlockedCount, achievementEls.length);
     achievementNext.textContent = nextGoal ? S.proactiveNextAchievement(nextGoal.label, nextGoal.remaining) : S.proactiveAllAchievements;
     togetherValue.textContent = listText(life.sharedMoments);

@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import type { BlobInput } from 'cortico/core/types.ts';
 
 import { applyEmotionEvent, clockLabel as lifeClock, decayEmotion, dreamLine, emotionSummary, formatRecentMoments, inClockWindow, proactiveBackoffFactor, proactiveDue } from './proactive.ts';
+import { achievementState } from './achievements.ts';
 
 import { PROACTIVE_TICK_MS, DEFAULT_COMPANION_INTERVAL_SECONDS, DEFAULT_PROACTIVE_INTERVAL_MINUTES, PROACTIVITY_QUIET_MS, PROACTIVITY_CACHE_MS, SELF_ON_SCREEN_RULE } from './constants.ts';
 
@@ -104,6 +105,34 @@ export function recordMomentImpl(self: ConciergeWorld, text: string, now = Date.
     life.sharedMoments = [...life.sharedMoments, { at: now, text: clean }].slice(-12);
     life.sharedCount = (life.sharedCount ?? 0) + 1;
     self.persistLife();
+    syncAchievementsImpl(self, now);
+  }
+
+/** 检查有没有新解锁的成就；有的话记下来，并让 Coo 自然回应一次（安静/睡觉/主动陪伴关闭时不打扰）。 */
+export function syncAchievementsImpl(self: ConciergeWorld, now = Date.now(), trigger: 'flush' | 'piggyback' = 'flush'): void {
+    const life = self.life;
+    if (!life) return;
+    const states = achievementState(life, now);
+    const known = new Set(Array.isArray(life.unlockedAchievements) ? life.unlockedAchievements : []);
+    const unlocked = states.filter((item) => item.unlocked);
+    const newly = unlocked.filter((item) => !known.has(item.id));
+    if (newly.length === 0) return;
+    life.unlockedAchievements = unlocked.map((item) => item.id);
+    self.persistLife();
+    const host = self.host;
+    if (!host || !self.settings.proactiveEnabled || life.sleeping) return;
+    const titles = newly.map((item) => `「${item.title}」`).join('、');
+    const text = `【成就解锁】你和用户一起解锁了成就${titles}。这是你们一起攒下来的里程碑，不是系统通知；可以自然地说一句庆祝或感想（一两句，简短口语，别像播报，也别列成就清单），用 pet_say 和 end_turn 一起回应。`;
+    host.pushDeferred?.(
+      {
+        type: 'concierge.self',
+        origin: 'external',
+        senderKey: 'concierge.achievement',
+        meta: { kind: 'achievement', achievements: newly.map((item) => item.id) },
+        render: () => text,
+      },
+      { trigger },
+    );
   }
 
 export function recordScreenImpl(self: ConciergeWorld, title: string, now = Date.now()): void {
@@ -143,6 +172,7 @@ export function noteInteractionImpl(self: ConciergeWorld, kind: 'chat' | 'poke' 
       };
     }
     self.persistLife();
+    syncAchievementsImpl(self, now);
   }
 
 export function scanLifeEventsImpl(self: ConciergeWorld, now: number): void {
@@ -361,6 +391,7 @@ export function settleProactiveResultImpl(self: ConciergeWorld, spoke: boolean, 
       life.backoffRound = Math.min(4, life.backoffRound + 1);
     }
     self.persistLife();
+    syncAchievementsImpl(self, now);
   }
 
 export function replyLanguageRuleImpl(self: ConciergeWorld, source: 'audio' | 'media' | 'game' | 'danmaku' | 'welcome' | 'self', englishOnly = false): string {
@@ -405,6 +436,7 @@ export function markCompanionEventPushedImpl(self: ConciergeWorld, kind: 'audio'
         [kind]: (self.life.activityCounts?.[kind] ?? 0) + 1,
       };
       self.persistLife();
+      syncAchievementsImpl(self, now, 'piggyback');
     }
     // 自动陪聊是短回复：一律用关闭思考，回复更快。
     if (self.settings.smartThinking) void self.applyHostThinking(false);

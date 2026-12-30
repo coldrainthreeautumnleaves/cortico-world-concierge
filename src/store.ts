@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EMOTION_AXES, initialEmotion, type EmotionAxis, type EmotionState } from './proactive.ts';
+import { achievementState } from './achievements.ts';
 import { applySettingsPatch, parseSettings, type ConciergeSettings } from './settings.ts';
 
 export { CONCIERGE_DEFAULT_SETTINGS, normalizeLiveWindowBinding } from './settings.ts';
@@ -140,6 +141,8 @@ export interface LifeState {
   proactiveSpokeCount: number;
   /** 各类一起做过的事的次数。 */
   activityCounts: LifeActivityCounts;
+  /** 已经解锁并庆祝过的成就 id，避免重复提醒。 */
+  unlockedAchievements: string[];
   /** 已经扫描到哪条宿主事件（避免重复算互动）。 */
   lastUserCursor: number;
 }
@@ -397,6 +400,7 @@ export class ConciergeStore {
       sharedCount: 0,
       proactiveSpokeCount: 0,
       activityCounts: { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 },
+      unlockedAchievements: [],
       lastUserCursor: -1,
     };
     try {
@@ -447,7 +451,7 @@ export class ConciergeStore {
         raw.dream && typeof raw.dream === 'object' && typeof raw.dream.text === 'string' && raw.dream.text.trim()
           ? { at: num(raw.dream.at), text: raw.dream.text }
           : null;
-      return {
+      const state: LifeState = {
         emotion: {
           axes,
           energy: typeof raw.emotion?.energy === 'number' && Number.isFinite(raw.emotion.energy)
@@ -468,8 +472,18 @@ export class ConciergeStore {
         sharedCount: Math.max(0, Math.round(num(raw.sharedCount, sharedMoments.length))),
         proactiveSpokeCount: Math.max(0, Math.round(num(raw.proactiveSpokeCount, raw.lastSpokeAt ? 1 : 0))),
         activityCounts,
+        unlockedAchievements: Array.isArray(raw.unlockedAchievements)
+          ? raw.unlockedAchievements.filter((id): id is string => typeof id === 'string')
+          : [],
         lastUserCursor: num(raw.lastUserCursor, -1),
       };
+      // 旧状态第一次读到新字段时，把当前已经达到的成就记为已解锁，避免启动时集中补发庆祝。
+      if (!Array.isArray(raw.unlockedAchievements)) {
+        state.unlockedAchievements = achievementState(state, now)
+          .filter((item) => item.unlocked)
+          .map((item) => item.id);
+      }
+      return state;
     } catch {
       return fallback;
     }

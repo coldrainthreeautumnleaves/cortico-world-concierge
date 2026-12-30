@@ -130,7 +130,12 @@ function mountProactive(ctx) {
     node('h3', 'concierge-card-title', S.proactiveStatusTitle),
     node('p', 'concierge-card-desc', S.proactiveStatusDesc),
   );
-  lifeHead.append(lifeBadge, lifeHeading);
+  const achievementsOpen = ui.button(S.proactiveAchievementsButton(0, 16), {
+    size: 'sm',
+    onClick: () => openAchievements(),
+  });
+  achievementsOpen.classList.add('concierge-achievements-open');
+  lifeHead.append(lifeBadge, lifeHeading, achievementsOpen);
 
   const lifeStats = node('div', 'concierge-life-stats');
   function statTile(label) {
@@ -170,20 +175,33 @@ function mountProactive(ctx) {
   lifeCard.append(lifeHead, lifeStats, bondProgress, lifeSummary, lifeRows);
   shell.append(lifeCard);
 
-  // 成就：由交情、一起做过的事、主动开口和陪伴天数累计解锁。
-  const achievementsCard = node('section', 'concierge-card concierge-achievements-card');
-  const achHead = node('div', 'concierge-card-head');
-  const achBadge = node('div', 'concierge-card-icon concierge-tone-memory');
-  achBadge.append(makeIcon('spark'));
-  const achHeading = node('div', 'concierge-card-heading');
-  achHeading.append(
-    node('h3', 'concierge-card-title', S.proactiveAchievementsTitle),
-    node('p', 'concierge-card-desc', S.proactiveAchievementsDesc),
+  // 成就：放在当前标签页的弹窗里，由交情、一起做过的事、主动开口和陪伴天数累计解锁。
+  const achievementsDialog = node('dialog', 'concierge-dialog concierge-achievements-dialog');
+  achievementsDialog.setAttribute('aria-label', S.proactiveAchievementsTitle);
+  const achPanel = node('div', 'concierge-dialog-panel');
+  const achHead = node('div', 'concierge-dialog-head');
+  const achTitles = node('div', 'concierge-dialog-titles');
+  achTitles.append(
+    node('h3', 'concierge-dialog-title', S.proactiveAchievementsTitle),
+    node('p', 'concierge-dialog-desc', S.proactiveAchievementsDesc),
   );
-  achHead.append(achBadge, achHeading);
+  const achClose = node('button', 'concierge-dialog-close', '×');
+  achClose.type = 'button';
+  achClose.setAttribute('aria-label', S.dialogClose);
+  achClose.addEventListener('click', () => achievementsDialog.close());
+  achHead.append(achTitles, achClose);
+  const achBody = node('div', 'concierge-dialog-body');
   const achievementSummary = node('p', 'concierge-achievement-summary', '');
   const achievementGrid = node('div', 'concierge-achievement-grid');
   const achievementNext = node('p', 'concierge-achievement-next', '');
+  achBody.append(achievementSummary, achievementGrid, achievementNext);
+  const achFooter = node('div', 'concierge-dialog-footer');
+  achFooter.append(ui.button(S.dialogClose, { size: 'sm', onClick: () => achievementsDialog.close() }));
+  achPanel.append(achHead, achBody, achFooter);
+  achievementsDialog.append(achPanel);
+  achievementsDialog.addEventListener('click', (event) => {
+    if (event.target === achievementsDialog) achievementsDialog.close();
+  });
   const achievements = [
     { id: 'bond10', label: S.achBond10, target: 10, value: (life) => life.bond ?? 0 },
     { id: 'bond30', label: S.achBond30, target: 30, value: (life) => life.bond ?? 0 },
@@ -211,9 +229,11 @@ function mountProactive(ctx) {
     achievementGrid.append(badge);
     return { badge, mark, meta, item };
   });
-  achievementsCard.append(achHead, achievementSummary, achievementGrid, achievementNext);
-  shell.append(achievementsCard);
-  root.append(shell);
+  root.append(shell, achievementsDialog);
+
+  function openAchievements() {
+    achievementsDialog.showModal();
+  }
 
   function clockOf(ms) {
     if (!ms) return '';
@@ -249,6 +269,7 @@ function mountProactive(ctx) {
       bondFill.style.width = '0%';
       bondProgressText.textContent = '';
       lifeSummary.textContent = '';
+      achievementsOpen.textContent = S.proactiveAchievementsButton(0, achievementEls.length);
       achievementSummary.textContent = '';
       achievementNext.textContent = '';
       for (const entry of achievementEls) {
@@ -296,6 +317,7 @@ function mountProactive(ctx) {
         if (!nextGoal || remaining < nextGoal.remaining) nextGoal = { label: entry.item.label, remaining };
       }
     }
+    achievementsOpen.textContent = S.proactiveAchievementsButton(unlockedCount, achievementEls.length);
     achievementSummary.textContent = S.proactiveAchievementSummary(unlockedCount, achievementEls.length);
     achievementNext.textContent = nextGoal
       ? S.proactiveNextAchievement(nextGoal.label, nextGoal.remaining)

@@ -1486,6 +1486,16 @@
   gap: 8px;
 }
 
+.concierge-panel .concierge-achievements-open {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.concierge-panel dialog.concierge-achievements-dialog {
+  width: min(680px, calc(100vw - 40px));
+}
+
 .concierge-panel .concierge-achievement {
   display: flex;
   flex-direction: column;

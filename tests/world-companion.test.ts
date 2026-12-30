@@ -462,6 +462,35 @@ describe('Concierge World', () => {
     expect(internals.life.proactiveSpokeCount).toBe(start.spoke + 1);
   });
 
+  it('主动陪伴：新成就解锁会记下并让 Coo 回应一次，已解锁不重复', () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    const internals = world as unknown as {
+      host: FakeHost;
+      life: any;
+      store: { readLifeState(): any };
+      noteInteraction(kind: 'drop', now?: number): void;
+    };
+    internals.host = host;
+    internals.life = internals.store.readLifeState();
+    internals.life.bond = 9;
+    internals.life.unlockedAchievements = [];
+    internals.life.proactiveSpokeCount = 0;
+    internals.life.sharedCount = 0;
+    internals.life.activityCounts = { audio: 0, media: 0, game: 0, danmaku: 0, touch: 0 };
+    internals.life.sleeping = false;
+    internals.noteInteraction('drop', Date.now());
+    const achievementEvents = () =>
+      host.deferred.filter((event: any) => event.type === 'concierge.self' && event.meta?.kind === 'achievement');
+    expect(achievementEvents()).toHaveLength(1);
+    expect(achievementEvents()[0].trigger).toBe('flush');
+    expect(String(achievementEvents()[0].render())).toContain('成就解锁');
+    expect(internals.life.unlockedAchievements).toContain('bond10');
+    const count = achievementEvents().length;
+    internals.noteInteraction('drop', Date.now());
+    expect(achievementEvents()).toHaveLength(count);
+  });
+
   it('主动陪伴：作息睡觉时不主动搭话，睡醒后递一条作息事件', async () => {
     const world = makeWorld();
     const host = new FakeHost();
