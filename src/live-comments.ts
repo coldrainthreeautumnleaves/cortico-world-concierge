@@ -51,6 +51,20 @@ const COUNTER = /^[\s\d¥￥凸·•.,\-+xX×()（）%]*$/;
 const COUNTER_MARK = /[¥￥凸×%]/;
 const INPUT = /^(请输入|说点什么)/;
 const CLOCK = /^[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?$/;
+/** 纯数字 / 数字加单位（如「1 · 8 万」「31 · 3 万」「2375」）：抖音视频右侧的点赞、评论、收藏等界面数字，不是直播评论。 */
+const COUNT_ONLY = /^[\s\d.,·•\-+xX×()（）%¥￥凸]+(?:[万亿wWkK](?:人|次|条|个)?)?$/;
+/** 带标签的计数行（如「在线人数 1.8万」）。 */
+const COUNT_LABEL = /^(在线人数|在线|观看人数|观看|点赞|评论数|评论|收藏|分享|粉丝|人气|获赞|关注)[:：]?\s*[\d.,·•\s]+(?:[万亿wWkK](?:人|次|条|个)?)?$/;
+/** 抖音界面上的按钮/栏目字，不是评论。 */
+const UI_LABELS = /^(点赞|收藏|分享|评论|转发|推荐|关注|首页|朋友|消息|我|拍摄|搜索|更多|直播|热门|同城|精选|粉丝|获赞|喜欢)$/;
+const looksLikeCountOrUi = (raw: string): boolean => {
+  const text = raw.trim();
+  if (!text) return false;
+  if (COUNT_ONLY.test(text) || COUNT_LABEL.test(text) || UI_LABELS.test(text)) return true;
+  const match = /^.{1,40}?[:：]\s*(.+)$/.exec(text);
+  if (match && (COUNT_ONLY.test(match[1]!.trim()) || COUNT_LABEL.test(match[1]!.trim()))) return true;
+  return false;
+};
 const chatPrefix = (text: string): boolean => !CLOCK.test(text) && /^.{1,40}[:：]\s*.+$/.test(text);
 
 interface PreparedLine extends LiveOcrLine {
@@ -123,6 +137,8 @@ export function parseLiveComments(lines: LiveOcrLine[]): LiveComment[] {
   let lastRowHeight: number | undefined;
   for (const line of prepared) {
     const raw = line.raw;
+    // 抖音视频页右侧的点赞/评论/收藏数等界面数字，不是直播评论：直接丢掉，别喂给 Coo。
+    if (looksLikeCountOrUi(raw)) continue;
     const passes =
       chatPrefix(raw) ||
       (!CHROME.test(raw) &&

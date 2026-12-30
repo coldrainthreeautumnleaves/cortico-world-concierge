@@ -37,7 +37,8 @@ import {
 import { captureLoopbackWav16k } from './audio.ts';
 import { recognizeSongFromWav, type RecognizedSong } from './recognize.ts';
 
-import { MEDIA_RECOGNIZE_REFRESH_MS, VISION_MIN_PUSH_GAP_MS, VISION_SAMPLE_INTERVAL_MS, MEDIA_SCREENSHOT_INTERVAL_MS, MUSIC_APP_HINT, VIDEO_APP_HINT, SITE_MEDIA_TITLE, GENERIC_MUSIC_APP_TITLE, INSTRUMENTAL_TITLE_HINT, SELF_ON_SCREEN_RULE } from './constants.ts';
+import { MEDIA_RECOGNIZE_REFRESH_MS, VISION_MIN_PUSH_GAP_MS, VISION_SAMPLE_INTERVAL_MS, MEDIA_SCREENSHOT_INTERVAL_MS, MUSIC_APP_HINT, VIDEO_APP_HINT, SITE_MEDIA_TITLE, GENERIC_MUSIC_APP_TITLE, INSTRUMENTAL_TITLE_HINT, SELF_ON_SCREEN_RULE, SCENE_SWITCH_MEAN, SCENE_SWITCH_RATIO } from './constants.ts';
+import { isVideoAppForeground } from './scene.ts';
 import { recordOf, clip, mediaPollIntervalMs } from './util.ts';
 import { TOOL_DECL_BY_NAME } from './tools.ts';
 
@@ -90,6 +91,32 @@ export function nowPlayingKindImpl(self: ConciergeWorld, now: NowPlaying, recogn
 
 export function mediaVideoLikeImpl(self: ConciergeWorld, mediaKind: 'live' | 'video' | 'song', foundLyric: boolean): boolean {
     return mediaKind === 'video' || (mediaKind === 'live' && !foundLyric);
+  }
+
+/** 系统媒体会话里正在放的是不是音乐（音乐软件，或非视频 App 的歌名/歌手会话）。 */
+export function isMusicSessionImpl(self: ConciergeWorld, now: NowPlaying): boolean {
+    const app = now.appId.trim();
+    if (VIDEO_APP_HINT.test(app)) return false;
+    if (MUSIC_APP_HINT.test(app)) return true;
+    return self.nowPlayingLooksLikeSong(now);
+  }
+
+/** 前台是不是视频/直播应用；是的话返回用于提示的应用名（优先用场景识别结果，关掉场景识别时读前台窗口）。 */
+export async function foregroundVideoContextImpl(self: ConciergeWorld): Promise<{ video: boolean; label: string }> {
+    if (self.settings.sceneAuto && self.currentScene) {
+      const kind = self.currentScene.kind;
+      return {
+        video: kind === 'video' || kind === 'live',
+        label: self.currentScene.label || self.currentScene.process || '视频',
+      };
+    }
+    try {
+      const fg = await self.desktop.readForegroundState();
+      if (isVideoAppForeground(fg)) return { video: true, label: fg?.title || fg?.process || '视频' };
+    } catch {
+      // 读不到前台就按不是视频处理。
+    }
+    return { video: false, label: '' };
   }
 
 export async function findNowPlayingLyricsImpl(self: ConciergeWorld, now: NowPlaying): Promise<{ song: SongInfo; lyric: LyricData } | null> {
@@ -465,6 +492,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       if (!self.host || !self.settings.mediaEnabled || !self.settings.mediaCompanion) return;
       if (!now || !now.title) {
         self.mediaSessionPlaying = false;
+        self.backgroundMusicAt = 0;
         if (self.mediaSessionLostAt === 0) self.mediaSessionLostAt = Date.now();
         self.lastObservedMediaPositionAt = 0;
         self.mediaSessionStale = false;
@@ -481,6 +509,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       }
       if (now.status !== 'Playing') {
         self.mediaSessionPlaying = false;
+        self.backgroundMusicAt = 0;
         if (self.mediaSessionLostAt === 0) self.mediaSessionLostAt = Date.now();
         self.lastObservedMediaPositionAt = 0;
         self.mediaSessionStale = false;
@@ -492,6 +521,32 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
         await self.pollMediaVisionFallback();
         return;
       }
+      // 前台在看视频（抖音等），系统媒体会话却是另一个音乐软件在放歌：那是后台音乐，不是当前视频的内容。
+      // 不按歌来陪聊/识曲，改由前台画面兜底；听声上下文也会据此忽略后台音乐。
+      if (self.isMusicSession(now)) {
+        const fgVideo = await self.foregroundVideoContext();
+        if (fgVideo.video) {
+          self.backgroundMusicAt = Date.now();
+          self.mediaSessionPlaying = false;
+          self.mediaSessionLostAt = 0;
+          if (self.recentMediaKind === 'song' || self.recentMediaVerifiedSong) {
+            self.recentMediaKind = 'video';
+            self.recentMediaTitle = fgVideo.label;
+            self.recentMediaKey = '';
+            self.recentMediaVerifiedSong = '';
+            self.recentMediaLyricHint = '';
+            self.lastRecognizedSong = null;
+            self.lastRecognizeKey = '';
+            self.lastRecognizeAt = 0;
+            self.mediaSwitchedAt = 0;
+            self.previousMediaTitle = '';
+            self.recentMediaAt = Date.now();
+          }
+          await self.pollMediaVisionFallback();
+          return;
+        }
+      }
+      self.backgroundMusicAt = 0;
       self.mediaSessionPlaying = true;
       self.mediaSessionLostAt = 0;
       const roughKind = self.nowPlayingKind(now);
@@ -543,6 +598,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
       // 实时画面分析：视频/直播即使没换内容，画面明显变化（换场景、转场、弹幕大爆发等）也抓一张递给 Coo；
       // 纯音乐不做画面采样（听歌为主，最多每分钟兜底看一眼播放器）。
       let visualChanged = false;
+      let visualChange: { changed: boolean; score: number; changedRatio: number } | null = null;
       let visualSample: ScreenSample | null = null;
       const visionNow = Date.now();
       if (
@@ -562,18 +618,25 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
           self.lastMediaVisionSample = null;
         }
         if (visualSample) {
-          visualChanged = compareScreenSamples(self.lastMediaVisionSample, visualSample).changed;
+          visualChange = compareScreenSamples(self.lastMediaVisionSample, visualSample);
+          visualChanged = visualChange.changed;
         }
       }
       // 换视频的转场/加载白屏：别把它当当前画面递出去，等真正的画面出现再算变化。
       if (visualChanged && isBlankScreenSample(visualSample)) return;
       if (!isNew && !visualChanged) return;
-      // 自动轮在途 + 换内容/画面明显变化（新歌/新视频）：打断旧一轮，带着新内容重新问，别让旧视频的回复冒出来。
+      // 画面变化够大（换了一个视频/场景）：不管在不在自动陪聊间隔内，都立刻停掉旧自动朗读；
+      // 新歌/新视频/换内容则直接允许打断在途自动轮，别等 10 秒冷却（等的话旧一轮会把上一个视频的回复说完）。
+      const majorVisual = Boolean(
+        visualChange?.changed &&
+          (visualChange.score >= SCENE_SWITCH_MEAN || visualChange.changedRatio >= SCENE_SWITCH_RATIO),
+      );
+      const contentSwitch = isNew || majorVisual;
+      if (contentSwitch) self.dropStaleSpeechForSwitch();
       const preempt =
         autoRound &&
-        (isNew || visualChanged) &&
         Date.now() - self.lastMediaPreemptAt >= 4_000 &&
-        self.holdRemainingMs('media') <= 0;
+        (contentSwitch || (visualChanged && self.holdRemainingMs('media') <= 0));
       if (busy && !preempt) return;
       if (!preempt) {
         if (self.companionCooldownActive('media')) return;
@@ -832,8 +895,10 @@ export function resetMediaContentContextImpl(self: ConciergeWorld, now: number, 
     self.recentVisionFrame = null;
     // 还没递出去的旧弹幕候选也别再递了，免得新视频开口还在接旧弹幕。
     self.pendingDanmaku = [];
-    // 旧视频/旧歌最后几秒的音频还在缓冲或转写：立刻作废，别等它转写完再按旧内容接话。
-    self.dropAudioForContentSwitch();
+  // 旧视频/旧歌最后几秒的音频还在缓冲或转写：立刻作废，别等它转写完再按旧内容接话。
+  self.dropAudioForContentSwitch();
+  // 旧视频/旧歌还在排队或正在读的自动朗读也立刻作废，别让旧内容的声音在新内容里继续说。
+  self.dropStaleSpeechForSwitch();
   }
 
 export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise<void> {
@@ -887,8 +952,15 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
     const fallbackDue = now - self.lastMediaScreenshotAt >= MEDIA_SCREENSHOT_INTERVAL_MS;
     if (!change.changed && !fallbackDue) return;
     if (busy && !change.changed) return;
-    // 自动轮在途 + 画面明显变化（换视频/换场景）：打断旧一轮，带着新画面重新问，避免旧视频的回复冒出来。
-    const preempt = autoRound && change.changed && now - self.lastMediaPreemptAt >= 4_000 && self.holdRemainingMs('media') <= 0;
+    // 画面变化够大（换了一个视频/场景）：不管在不在自动陪聊间隔内，都立刻停掉旧自动朗读；
+    // 自动轮在途时也允许打断旧一轮（不受自动陪聊间隔限制），带着新画面重新问，避免旧视频的回复冒出来。
+    const majorChange = change.changed && (change.score >= SCENE_SWITCH_MEAN || change.changedRatio >= SCENE_SWITCH_RATIO);
+    if (majorChange) self.dropStaleSpeechForSwitch();
+    const preempt =
+      autoRound &&
+      change.changed &&
+      now - self.lastMediaPreemptAt >= 4_000 &&
+      (majorChange || self.holdRemainingMs('media') <= 0);
     if (!preempt) {
       if (now - self.lastMediaScreenshotAt < VISION_MIN_PUSH_GAP_MS) return;
       if (self.preparingKinds.has('media')) return;

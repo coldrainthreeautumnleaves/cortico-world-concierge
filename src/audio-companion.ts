@@ -317,6 +317,15 @@ export async function ensureVisionFrameForHeardImpl(self: ConciergeWorld): Promi
 
 export function heardMediaContextLinesImpl(self: ConciergeWorld, hasFreshVision = false): string[] {
     const lines: string[] = [];
+    // 前台在看视频（抖音等），系统媒体会话里却是后台音乐软件在放歌：那不是当前视频的内容，
+    // 不要提歌名/歌词/换歌，按画面和听到的声音回应（避免把沐语等后台音乐和抖音视频混在一起说）。
+    const bgFresh = self.backgroundMusicAt > 0 && Date.now() - self.backgroundMusicAt < 10_000;
+    if (bgFresh && self.currentScene && (self.currentScene.kind === 'video' || self.currentScene.kind === 'live')) {
+      lines.push(
+        `前台正在看「${self.currentScene.label || self.currentScene.process || '视频'}」视频；系统媒体会话里在放的是后台音乐软件的声音，不是当前视频的内容。不要提歌名、歌词或换歌，先看画面，按视频画面和听到的声音自然回应。`,
+      );
+      return lines;
+    }
     const fresh = Date.now() - self.recentMediaAt < 10 * 60_000;
     const game = self.recentForegroundGame;
     const gameFresh = Boolean(game && Date.now() - game.at < GAME_CONTEXT_FRESH_MS);
@@ -399,8 +408,30 @@ export async function refreshMediaContextForHeardImpl(self: ConciergeWorld): Pro
       // 读不到媒体会话时仍要往下检查前台，别让一次瞬时读取失败丢掉游戏声音上下文。
       now = null;
     }
+    // 前台是视频（抖音等），媒体会话却是音乐软件：把歌当后台音乐忽略，别让旧歌名/歌词污染听声上下文。
+    if (now && now.title && now.status === 'Playing' && self.isMusicSession(now)) {
+      const fgVideo = await self.foregroundVideoContext();
+      if (fgVideo.video) {
+        self.backgroundMusicAt = Date.now();
+        self.recentMediaVerifiedSong = '';
+        self.recentMediaLyricHint = '';
+        self.lastRecognizedSong = null;
+        self.lastRecognizeKey = '';
+        self.lastRecognizeAt = 0;
+        self.mediaSwitchedAt = 0;
+        self.previousMediaTitle = '';
+        self.recentMediaKind = 'video';
+        self.recentMediaTitle = fgVideo.label;
+        self.recentMediaKey = '';
+        self.recentMediaAt = Date.now();
+        self.mediaSessionPlaying = false;
+        self.mediaSessionLostAt = 0;
+        now = null;
+      }
+    }
     try {
       if (!now || !now.title || now.status !== 'Playing') {
+        if (!self.backgroundMusicAt || Date.now() - self.backgroundMusicAt > 10_000) self.backgroundMusicAt = 0;
         // 媒体会话没在播放/没报告：之前识曲到的歌和歌词可能已经是上一个视频/上一首歌的，别继续当"当前歌曲"。
         self.recentMediaVerifiedSong = '';
         self.recentMediaLyricHint = '';
@@ -447,6 +478,7 @@ export async function refreshMediaContextForHeardImpl(self: ConciergeWorld): Pro
       self.recentMediaTitle = `${now.title}${now.artist ? ` — ${now.artist}` : ''}`;
       self.recentMediaKind = self.nowPlayingKind(now);
       self.recentMediaAt = Date.now();
+      self.backgroundMusicAt = 0;
     } catch {
       // 更新媒体/前台上下文失败不影响听声本身。
     }

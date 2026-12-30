@@ -58,6 +58,9 @@ export const SCENE_POLL_INTERVAL_MS = 2_000;
 export const GAME_ACTIVE_POLL_INTERVAL_MS = 800;
 /** 所有陪聊功能共用：两次画面变化抓拍之间至少隔这么久，画面一直动也不会连续刷屏。 */
 export const VISION_MIN_PUSH_GAP_MS = 10_000;
+/** 画面变化达到这个程度才算「换了一个视频/场景」：立刻停掉旧自动朗读，并允许打断在途自动轮，不再等自动陪聊间隔。 */
+export const SCENE_SWITCH_MEAN = 18;
+export const SCENE_SWITCH_RATIO = 0.35;
 /** 低分辨率画面采样间隔：约每 0.8 秒看一次画面有没有明显变化。 */
 export const VISION_SAMPLE_INTERVAL_MS = 800;
 /** 视频/直播/音乐兜底看屏幕：自动最多约每 1 分钟看一次（用户叫它看时用 concierge_look）。 */

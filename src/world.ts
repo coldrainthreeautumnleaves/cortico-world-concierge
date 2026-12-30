@@ -79,6 +79,8 @@ import {
   dropAudioForContentSwitchImpl,
   resetMediaContentContextImpl,
   pollMediaVisionFallbackImpl,
+  isMusicSessionImpl,
+  foregroundVideoContextImpl,
 } from './media-companion.ts';
 import {
   audioTranscribeConfigImpl,
@@ -335,6 +337,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   recentMediaVerifiedSong = '';
   recentMediaLyricHint = '';
   recentMediaCommentCount = 0;
+  /** 最近一次发现「前台在看视频、系统媒体会话却是后台音乐软件」的时间：听声/陪看都别把后台歌当成当前视频内容。 */
+  backgroundMusicAt = 0;
   /** 已经检测到切换，但当时正在冷却/忙碌没推出去；保留到下一次机会，别让新内容被当成旧的。 */
   pendingMediaSwitch = false;
   /** 系统媒体会话现在是否报告正在播放；抖音等 App 常常不报告，音频却在响。 */
@@ -1109,6 +1113,16 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
    */
   pollMediaVisionFallback(): Promise<void> {
     return pollMediaVisionFallbackImpl(this);
+  }
+
+  /** 系统媒体会话里正在放的是不是音乐（音乐软件，或非视频 App 的歌名/歌手会话）。 */
+  isMusicSession(now: NowPlaying): boolean {
+    return isMusicSessionImpl(this, now);
+  }
+
+  /** 前台是不是视频/直播应用；是的话返回用于提示的应用名（优先用场景识别结果，关掉场景识别时读前台窗口）。 */
+  foregroundVideoContext(): Promise<{ video: boolean; label: string }> {
+    return foregroundVideoContextImpl(this);
   }
 
   clearGameTimer(): void {

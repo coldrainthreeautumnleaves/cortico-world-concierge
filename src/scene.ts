@@ -44,11 +44,12 @@ const MUSIC_PROCESS_NAMES = [
   'sodamusic',
   'migu',
   'ttplayer',
+  'muyu',
 ];
 
 /** 音乐窗口标题特征（浏览器里的在线音乐页，或进程名认不出的音乐客户端）。 */
 const MUSIC_TITLE =
-  /QQ音乐|网易云音乐|酷狗音乐|酷我音乐|Spotify|Apple\s*Music|iTunes|汽水音乐|咪咕音乐|YouTube\s*Music|洛雪音乐|MusicFree|Listen1|YesPlayMusic|千千静听/i;
+  /QQ音乐|网易云音乐|酷狗音乐|酷我音乐|Spotify|Apple\s*Music|iTunes|汽水音乐|咪咕音乐|YouTube\s*Music|洛雪音乐|MusicFree|Listen1|YesPlayMusic|千千静听|沐语|Muyu/i;
 
 /** 视频类客户端进程。 */
 const VIDEO_PROCESS =
@@ -77,6 +78,16 @@ export function sceneModeName(kind: SceneKind): string {
 
 export function isBrowserProcess(processName: string): boolean {
   return BROWSER_PROCESS.test(processName.trim().toLowerCase());
+}
+
+/** 前台是不是视频/直播类应用（抖音、B站、爱奇艺、播放器，或浏览器里的视频/直播页）。 */
+export function isVideoAppForeground(fg: ForegroundState | null | undefined): boolean {
+  if (!fg || !fg.active) return false;
+  const proc = fg.process.trim().toLowerCase();
+  const title = fg.title || '';
+  if (VIDEO_PROCESS.test(proc)) return true;
+  if (BROWSER_PROCESS.test(proc) && BROWSER_VIDEO_TITLE.test(title)) return true;
+  return false;
 }
 
 export function isMusicProcess(processName: string): boolean {

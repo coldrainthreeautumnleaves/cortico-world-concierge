@@ -497,6 +497,26 @@ describe('Concierge World', () => {
     );
   });
 
+  it('直播评论：抖音视频页右侧的点赞/评论/收藏数字与按钮字不算评论', () => {
+    const lines = [
+      { text: '1 · 8 万', x: 80, y: 80, width: 100, height: 26 },
+      { text: '31 · 3 万', x: 80, y: 120, width: 100, height: 26 },
+      { text: '2375', x: 80, y: 160, width: 60, height: 26 },
+      { text: '5 · 5 万', x: 80, y: 200, width: 100, height: 26 },
+      { text: '1.8万', x: 80, y: 240, width: 80, height: 26 },
+      { text: '在线人数 1.8万', x: 80, y: 270, width: 200, height: 26 },
+      { text: '观众：5 · 5 万', x: 80, y: 300, width: 200, height: 26 },
+      { text: '观众：1 · 3 万', x: 80, y: 330, width: 200, height: 26 },
+      { text: '点赞', x: 80, y: 360, width: 60, height: 26 },
+      { text: '收藏', x: 80, y: 390, width: 60, height: 26 },
+      { text: '南筏：今天打本吗？', x: 80, y: 440, width: 400, height: 26 },
+      { text: '666', x: 80, y: 480, width: 60, height: 26 },
+    ];
+    const comments = parseLiveComments(lines);
+    expect(comments.map((c) => c.text)).toEqual(['今天打本吗?']);
+    expect(comments.some((c) => /万|2375|点赞|收藏|666/.test(c.text))).toBe(false);
+  });
+
   it('直播评论跟踪：首帧只做基线，新评论连续两帧出现才确认，已确认的不重复投递', () => {
     const base = [
       { text: '南筏：今天打本吗？', x: 84, y: 80, width: 500, height: 28 },

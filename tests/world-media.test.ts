@@ -1461,3 +1461,136 @@ describe('新视频作废旧视频回复', () => {
     await world.stop();
   });
 });
+
+describe('观看抖音：换视频 / 后台音乐老毛病回归', () => {
+  it('后台音乐软件在放歌、前台是抖音视频：不把歌当当前媒体，也不让旧歌名进听声上下文', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      readCurrentMediaForCompanion: () => Promise<unknown>;
+      pollMediaCompanion: () => Promise<void>;
+      clearMediaTimer: () => void;
+      refreshMediaContextForHeard: () => Promise<void>;
+      heardMediaContextLines: (fresh?: boolean) => string[];
+      backgroundMusicAt: number;
+      recentMediaKind: string;
+      currentScene: Record<string, unknown> | null;
+    };
+    const song = {
+      title: '下个，路口，见',
+      artist: '李宇春',
+      album: '李宇春',
+      status: 'Playing',
+      positionSeconds: 10,
+      durationSeconds: 200,
+      appId: 'Muyu.exe',
+    };
+    internals.desktop = {
+      readForegroundState: async () => ({
+        active: true,
+        process: 'douyin_widget',
+        title: '抖音-记录美好生活',
+        fullscreen: false,
+        state: 0,
+        width: 1200,
+        height: 800,
+      }),
+      captureSample: async () => {
+        throw new Error('no capture');
+      },
+      captureScreen: async () => {
+        throw new Error('no capture');
+      },
+      close: () => {},
+    };
+    internals.readCurrentMediaForCompanion = async () => song;
+    internals.currentScene = {
+      kind: 'video',
+      label: '抖音-记录美好生活',
+      process: 'douyin_widget',
+      title: '抖音-记录美好生活',
+      key: 'video\u0000douyin_widget\u0000抖音-记录美好生活',
+      at: Date.now(),
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, companionIntervalSeconds: 0 });
+    internals.clearMediaTimer();
+    try {
+      await internals.pollMediaCompanion();
+      internals.clearMediaTimer();
+      // 没有为后台歌曲递媒体事件；记录为后台音乐
+      expect(host.events.filter((e: any) => e.type === 'concierge.media')).toHaveLength(0);
+      expect(internals.backgroundMusicAt).toBeGreaterThan(0);
+      expect(internals.recentMediaKind).not.toBe('song');
+      // 听声上下文不出现歌名/歌手，改为提示后台音乐、按视频画面回应
+      await internals.refreshMediaContextForHeard();
+      const text = internals.heardMediaContextLines(true).join('\n');
+      expect(text).toContain('后台音乐');
+      expect(text).not.toContain('下个，路口，见');
+      expect(text).not.toContain('李宇春');
+    } finally {
+      internals.clearMediaTimer();
+      await world.stop();
+    }
+  });
+
+  it('换视频：默认 10 秒间隔内、旧自动轮还在途，也立刻停旧朗读并用 preempt 递新画面', async () => {
+    const world = makeWorld();
+    const host = new FakeHost();
+    host.modelFacts.accepts = () => true;
+    const internals = world as unknown as {
+      desktop: Record<string, unknown>;
+      lastMediaFallbackKey: string;
+      lastMediaFallbackSample: unknown;
+      lastMediaFallbackSampleAt: number;
+      lastMediaScreenshotAt: number;
+      lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
+      pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
+      voicePending: Array<{ text: string; auto: boolean }>;
+      voiceRunning: Promise<void> | null;
+      voiceCurrentAuto: boolean;
+      voiceStartedAt: number;
+      pollMediaVisionFallback: () => Promise<void>;
+      clearMediaTimer: () => void;
+    };
+    await world.start(host);
+    await invoke(world, 'saveSettings', { mediaCompanion: true, companionScreen: true, companionIntervalSeconds: 10 });
+    internals.clearMediaTimer();
+    const screenFrame = {
+      bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      width: 960,
+      height: 540,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      originX: 0,
+      originY: 0,
+    };
+    internals.desktop = {
+      readForegroundState: async () => ({ active: true, process: 'douyin', title: '抖音' }),
+      captureSample: async () => ({ width: 4, height: 4, gray: Array.from({ length: 16 }, () => 200) }),
+      captureScreen: async () => screenFrame,
+      close: () => {},
+    };
+    internals.lastMediaFallbackKey = 'douyin\u0000抖音';
+    internals.lastMediaFallbackSample = { width: 4, height: 4, gray: Array.from({ length: 16 }, () => 10) };
+    internals.lastMediaFallbackSampleAt = 0;
+    internals.lastMediaScreenshotAt = Date.now() - 5_000;
+    // 刚递过上一条媒体事件（默认 10 秒间隔还没到）
+    internals.lastRemarkAt.media = Date.now();
+    world.onRunPhase({ state: 'model', running: [], enteredAt: new Date().toISOString() });
+    internals.pendingAutoRemarks.set('media', { pushedAt: Date.now(), spoke: false });
+    internals.voiceRunning = new Promise<void>(() => {});
+    internals.voiceCurrentAuto = true;
+    internals.voiceStartedAt = Date.now() - 5_000;
+    internals.voicePending = [{ text: '旧视频还没读的话', auto: true }];
+    await internals.pollMediaVisionFallback();
+    internals.clearMediaTimer();
+    const media = host.events.filter((e: any) => e.type === 'concierge.media');
+    expect(media).toHaveLength(1);
+    expect(host.pushOpts[host.pushOpts.length - 1]).toMatchObject({ trigger: 'preempt' });
+    expect(internals.voicePending.filter((item) => item.auto)).toHaveLength(0);
+    await world.stop();
+  });
+});
