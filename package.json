@@ -54,13 +54,7 @@
       "video",
       "streaming",
       "game",
-      "computer-use",
-      "internet",
-      "internal-state",
-      "high-cost",
-      "unsafe",
-      "sensitive-data",
-      "injection-risk"
+      "internet"
     ],
     "locales": {
       "zh": {

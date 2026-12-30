@@ -129,7 +129,7 @@ export async function pollGameCompanionImpl(self: ConciergeWorld): Promise<void>
             type: 'concierge.game',
             ts: new Date().toISOString(),
             source: self.id,
-            origin: 'internal',
+            origin: 'external',
             ephemeral: true,
             senderKey: 'concierge.game-companion',
             text: lines.join('\n'),

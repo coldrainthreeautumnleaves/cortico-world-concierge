@@ -47,14 +47,8 @@ export interface ConciergeSettings {
   asrUrl: string;
   /** 听声转写模型；留空默认 Qwen/Qwen3-ASR-1.7B（免费可用 FunAudioLLM/SenseVoiceSmall）。 */
   asrModel: string;
-  /** 陪看能力开关：看屏幕 / 看图片视频 / 查本地文件 / 操控鼠标键盘。 */
+  /** 陪看能力开关：是否允许 Coo 看当前屏幕（截图 + 本机 OCR）。 */
   companionScreen: boolean;
-  companionMedia: boolean;
-  companionFiles: boolean;
-  /** 最高风险的系统级操作：修改/移动/删除文件、卸载应用、清理临时文件。默认关，开启需红色确认。 */
-  systemAdmin: boolean;
-  /** 允许 Coo 通过 concierge_control 移动/点击鼠标、按键和输入文字。默认关。 */
-  companionControl: boolean;
   /** 允许 Coo 在会话里搜歌、解析音乐链接、取歌词、读取正在播放。 */
   mediaEnabled: boolean;
   /** 换歌时主动把当前歌曲和歌词交给 Coo，让它像朋友一样有情绪地陪听。 */
@@ -167,10 +161,6 @@ const SETTINGS_SCHEMA = {
   asrUrl: text('', true),
   asrModel: text('', true),
   companionScreen: bool(true),
-  companionMedia: bool(true),
-  companionFiles: bool(true),
-  systemAdmin: bool(false),
-  companionControl: bool(false),
   mediaEnabled: bool(true),
   mediaCompanion: bool(false),
   sceneAuto: bool(true),

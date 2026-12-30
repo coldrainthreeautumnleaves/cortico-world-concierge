@@ -104,20 +104,10 @@ var ZH = {
   dialogClose: "关闭",
   editorEyebrow: "知识库资料",
   editorTitlePlaceholder: "给这份资料起个标题",
-  companionTitle: "陪看",
-  companionSub: "打开要用的开关，然后在会话里让 Coo 看屏幕、看图片视频、找文件或操控电脑。",
-  companionSwitchesTitle: "开关",
-  companionSwitchesDesc: "关掉后 Coo 在会话里就不能用对应能力。",
   companionScreenLabel: "看屏幕",
   companionScreenDesc: "Coo 可以看当前屏幕的画面。",
-  companionMediaLabel: "看图片和视频",
-  companionMediaDesc: "Coo 可以看本地图片、本地视频某一秒的画面。",
-  companionFilesLabel: "查看本地文件",
-  companionFilesDesc: "Coo 可以列目录、读文本文件。",
-  companionControlLabel: "操控鼠标键盘",
-  companionControlDesc: "Coo 可以移动、点击、拖拽鼠标，滚动，打字，按快捷键。",
   systemTitle: "系统",
-  systemSub: "陪看能力与系统级操作开关；系统级操作默认关闭，开启需确认。",
+  systemSub: "陪看能力开关：是否允许 Coo 看当前屏幕（截图 + 本机 OCR）。鼠标键盘和本地文件操作由 Coopanion 桌宠自带的电脑操作负责。",
   systemSwitchesTitle: "开关",
   systemSwitchesDesc: "",
   replyLanguageLabel: "自动陪聊回复语言",
@@ -126,20 +116,6 @@ var ZH = {
   replyLanguageEn: "English",
   replyLanguageAuto: "跟随内容（英文内容用英文接）",
   replyLanguageSaved: "自动陪聊回复语言已保存。",
-  systemAdminLabel: "系统级操作",
-  systemAdminDesc: "允许 Coo 改/移/删文件、卸载应用、清理临时文件；关闭时一律拒绝。",
-  systemRiskTitle: "高风险操作",
-  systemRiskDesc: "可能修改、移动或删除这台电脑上的任意文件，卸载应用，清理系统临时文件；操作可能无法恢复。",
-  systemConfirmTitle: "开启系统级操作？",
-  systemConfirmIntro: "开启后，Coo 在会话里可以执行这些系统级操作：",
-  systemConfirmBullets: [
-    "修改、覆盖、追加或创建任意文件",
-    "移动、复制或删除文件和文件夹（删除默认移到回收站）",
-    "卸载应用、清理临时目录中超过指定天数的文件"
-  ],
-  systemConfirmFooter: "只有你本人在这里确认后才会开启。开启后，Coo 每次动这些能力前仍应先向你说明并得到同意。",
-  systemConfirmDanger: "我知道风险，仍要开启",
-  systemDisabled: "系统级操作已关闭。",
   mediaTitle: "音视频",
   mediaSub: "陪 Coo 听歌、看视频、看弹幕。",
   mediaSwitchesTitle: "开关",
@@ -412,20 +388,10 @@ var EN = {
   dialogClose: "Close",
   editorEyebrow: "Knowledge document",
   editorTitlePlaceholder: "Give this document a title",
-  companionTitle: "Together",
-  companionSub: "Turn on what Coo may use, then ask it in the conversation to watch the screen, view images and videos, browse files, or control the computer.",
-  companionSwitchesTitle: "Switches",
-  companionSwitchesDesc: "When off, Coo cannot use that ability in the conversation.",
   companionScreenLabel: "See the screen",
   companionScreenDesc: "Coo can look at the current screen.",
-  companionMediaLabel: "View images and videos",
-  companionMediaDesc: "Coo can view local images and a frame from a local video.",
-  companionFilesLabel: "Browse local files",
-  companionFilesDesc: "Coo can list folders and read text files.",
-  companionControlLabel: "Control mouse and keyboard",
-  companionControlDesc: "Coo can move, click and drag the mouse, scroll, type and press shortcuts.",
   systemTitle: "System",
-  systemSub: "Switches for companion viewing and system-level operations; system-level operations are off by default and need confirmation.",
+  systemSub: "Companion viewing switch: whether Coo may look at the current screen (screenshot + local OCR). Mouse/keyboard and local file operations are handled by Coopanion's built-in computer use.",
   systemSwitchesTitle: "Switches",
   systemSwitchesDesc: "",
   replyLanguageLabel: "Automatic-companion reply language",
@@ -434,20 +400,6 @@ var EN = {
   replyLanguageEn: "English",
   replyLanguageAuto: "Follow content (English content gets an English reply)",
   replyLanguageSaved: "Automatic-companion reply language saved.",
-  systemAdminLabel: "System-level operations",
-  systemAdminDesc: "Lets Coo edit/move/delete files, uninstall apps and clean temp files; refused when off.",
-  systemRiskTitle: "High-risk operations",
-  systemRiskDesc: "This may edit, move or delete any file on this computer, uninstall apps and clean temporary files; actions may be hard to undo.",
-  systemConfirmTitle: "Enable system-level operations?",
-  systemConfirmIntro: "Once enabled, Coo can use these system-level operations in the conversation:",
-  systemConfirmBullets: [
-    "Edit, overwrite, append to or create any file",
-    "Move, copy or delete files and folders (deletion goes to the Recycle Bin by default)",
-    "Uninstall apps and clean temporary files older than the chosen number of days"
-  ],
-  systemConfirmFooter: "It only turns on after you confirm here. Even after that, Coo should explain what it will do and get your consent before each of these actions.",
-  systemConfirmDanger: "I understand the risk — enable it",
-  systemDisabled: "System-level operations are off.",
   mediaTitle: "Audio & Video",
   mediaSub: "Listen to music, watch videos and read danmaku with Coo.",
   mediaSwitchesTitle: "Switches",
@@ -1280,7 +1232,7 @@ function mountSystem(ctx) {
   const S = String(ctx.language ?? "").startsWith("zh") ? ZH : EN;
   const { ui, root } = ctx;
   root.classList.add("concierge-panel");
-  let state = { settings: { systemAdmin: false } };
+  let state = { settings: { companionScreen: true } };
   const shell = node("div", "concierge-shell concierge-system");
   const hero = node("header", "concierge-hero");
   const heroTop = node("div", "concierge-hero-top");
@@ -1308,117 +1260,27 @@ function mountSystem(ctx) {
   );
   head.append(badge, heading);
   const list = node("div", "concierge-switch-list");
-  const companionRows = [
-    { key: "companionScreen", label: S.companionScreenLabel, desc: S.companionScreenDesc },
-    { key: "companionMedia", label: S.companionMediaLabel, desc: S.companionMediaDesc },
-    { key: "companionFiles", label: S.companionFilesLabel, desc: S.companionFilesDesc },
-    { key: "companionControl", label: S.companionControlLabel, desc: S.companionControlDesc }
-  ];
-  const companionBoxes = {};
-  for (const item of companionRows) {
-    const itemRow = node("div", "concierge-switch-row");
-    const itemBox = ui.checkbox(item.label, {
-      checked: false,
-      onChange: (checked) => void saveCompanionSwitch(item.key, checked)
-    });
-    itemBox.el.classList.add("concierge-check");
-    companionBoxes[item.key] = itemBox;
-    itemRow.append(itemBox.el, node("p", "concierge-switch-desc", item.desc));
-    list.append(itemRow);
-  }
   const row = node("div", "concierge-switch-row");
-  const systemBox = ui.checkbox(S.systemAdminLabel, {
+  const box = ui.checkbox(S.companionScreenLabel, {
     checked: false,
-    onChange: (checked) => {
-      if (!checked) {
-        void saveSystem(false);
-        return;
-      }
-      systemBox.setChecked(false);
-      openConfirm();
-    }
+    onChange: (checked) => void saveSwitch(checked)
   });
-  systemBox.el.classList.add("concierge-check");
-  row.append(systemBox.el, node("p", "concierge-switch-desc", S.systemAdminDesc));
+  box.el.classList.add("concierge-check");
+  row.append(box.el, node("p", "concierge-switch-desc", S.companionScreenDesc));
   list.append(row);
-  const risk = node("div", "concierge-system-risk");
-  risk.append(
-    node("strong", "concierge-system-risk-title", S.systemRiskTitle),
-    node("p", "concierge-system-risk-desc", S.systemRiskDesc)
-  );
-  card.append(head, list, risk);
+  card.append(head, list);
   shell.append(hero, status, card);
   root.append(shell);
-  const dialog = node("dialog", "concierge-dialog concierge-system-confirm");
-  dialog.setAttribute("aria-label", S.systemConfirmTitle);
-  const panel = node("div", "concierge-dialog-panel");
-  const dialogHead = node("div", "concierge-dialog-head");
-  const dialogTitles = node("div", "concierge-dialog-titles");
-  dialogTitles.append(
-    node("h3", "concierge-dialog-title", S.systemConfirmTitle),
-    node("p", "concierge-dialog-desc", S.systemConfirmIntro)
-  );
-  const close = node("button", "concierge-dialog-close", "×");
-  close.type = "button";
-  close.setAttribute("aria-label", S.dialogClose);
-  close.addEventListener("click", () => dialog.close());
-  dialogHead.append(dialogTitles, close);
-  const dialogBody = node("div", "concierge-dialog-body");
-  const warning = node("div", "concierge-system-warning");
-  warning.append(node("strong", "concierge-system-warning-title", `⚠ ${S.systemRiskTitle}`));
-  const bullets = node("ul", "concierge-system-list");
-  for (const item of S.systemConfirmBullets) bullets.append(node("li", "", item));
-  warning.append(bullets, node("p", "concierge-system-warning-note", S.systemConfirmFooter));
-  dialogBody.append(warning);
-  const dialogFooter = node("div", "concierge-dialog-footer");
-  const cancel = ui.button(S.cancel, { size: "sm", onClick: () => dialog.close() });
-  cancel.classList.add("concierge-ghost");
-  const confirm = ui.button(S.systemConfirmDanger, { variant: "danger", onClick: () => void confirmSystem() });
-  dialogFooter.append(cancel, confirm);
-  panel.append(dialogHead, dialogBody, dialogFooter);
-  dialog.append(panel);
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
-  });
-  root.append(dialog);
   function setStatus(text, bad) {
     status.textContent = text;
     status.classList.toggle("bad", Boolean(bad));
   }
   function renderSwitch() {
-    systemBox.setChecked(Boolean(state.settings?.systemAdmin));
-    for (const item of companionRows) {
-      companionBoxes[item.key].setChecked(Boolean(state.settings?.[item.key]));
-    }
+    box.setChecked(Boolean(state.settings?.companionScreen));
   }
-  function openConfirm() {
-    if (!dialog.open) dialog.showModal();
-  }
-  async function confirmSystem() {
+  async function saveSwitch(checked) {
     try {
-      state = await ctx.invoke("saveSettings", [{ systemAdmin: true }]);
-      dialog.close();
-      renderSwitch();
-      setStatus("");
-    } catch (error) {
-      dialog.close();
-      renderSwitch();
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-  async function saveSystem(value) {
-    try {
-      state = await ctx.invoke("saveSettings", [{ systemAdmin: value }]);
-      renderSwitch();
-      setStatus(value ? "" : S.systemDisabled);
-    } catch (error) {
-      renderSwitch();
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-  async function saveCompanionSwitch(key, checked) {
-    try {
-      state = await ctx.invoke("saveSettings", [{ [key]: checked }]);
+      state = await ctx.invoke("saveSettings", [{ companionScreen: checked }]);
       renderSwitch();
       setStatus("");
     } catch (error) {

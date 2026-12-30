@@ -367,7 +367,7 @@ export async function autoRecallImpl(self: ConciergeWorld): Promise<void> {
         type: 'concierge.recall',
         ts: new Date().toISOString(),
         source: self.id,
-        origin: 'internal',
+        origin: 'external',
         senderKey: 'concierge.auto-recall',
         text: lines.join('\n'),
         meta: {

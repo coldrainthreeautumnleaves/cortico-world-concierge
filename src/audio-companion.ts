@@ -236,7 +236,7 @@ export async function flushAudioChunksImpl(self: ConciergeWorld): Promise<void> 
             type: 'concierge.heard',
             ts: new Date().toISOString(),
             source: self.id,
-            origin: 'internal',
+            origin: 'external',
             ephemeral: true,
             senderKey: 'concierge.audio-listening',
             text: [

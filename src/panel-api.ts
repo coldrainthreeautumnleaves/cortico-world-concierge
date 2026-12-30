@@ -13,7 +13,7 @@ import { interruptSpeech } from './tts.ts';
 import { type LiveWindowInfo } from './live-capture.ts';
 import { defaultLiveCropForWindow, detectLiveEndedPage, formatLiveCommentLine, liveKindLabel, normalizeLiveText, parseLiveComments } from './live-comments.ts';
 
-import { PANEL_ID, COMPANION_PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, EMBEDDING_KEY_NAME, ASR_KEY_NAME } from './constants.ts';
+import { PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, EMBEDDING_KEY_NAME, ASR_KEY_NAME } from './constants.ts';
 import { sanitizeLiveCrop, recordOf } from './util.ts';
 
 export function panelStateImpl(self: ConciergeWorld): Record<string, unknown> {
@@ -143,7 +143,6 @@ export function importPayloadImpl(self: ConciergeWorld, value: unknown): { memor
 export async function panelInvokeImpl(self: ConciergeWorld, panel: string, method: string, args: unknown[]): Promise<unknown> {
     if (
       panel !== PANEL_ID &&
-      panel !== COMPANION_PANEL_ID &&
       panel !== SYSTEM_PANEL_ID &&
       panel !== MEDIA_PANEL_ID &&
       panel !== VOICE_PANEL_ID &&
@@ -431,7 +430,7 @@ export async function panelInvokeImpl(self: ConciergeWorld, panel: string, metho
               type: 'concierge.danmaku',
               ts: new Date().toISOString(),
               source: self.id,
-              origin: 'internal',
+              origin: 'external',
               ephemeral: true,
               senderKey: 'concierge.danmaku-watch',
               text: [

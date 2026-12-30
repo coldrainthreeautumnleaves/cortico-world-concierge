@@ -49,88 +49,12 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
   {
     name: 'concierge_look',
     description:
-      '看当前电脑屏幕，或看本地的一张图片、本地视频某一秒的画面。看屏幕时会同时返回本机 OCR 识别出的屏幕文字（含偏左/偏中/偏右的位置），可用来读直播聊天栏/弹幕、字幕和界面文字；如果附了截图也一起看，OCR 有错字时以画面为准。用户说“看看我的屏幕 / 这张图是什么意思 / 这个视频 / 弹幕在说什么 / 帮我看看哪里有问题”时用它。按实际看到的内容回答；看不清就说不清，不要编。',
+      '看当前电脑屏幕。会同时返回本机 OCR 识别出的屏幕文字（含偏左/偏中/偏右的位置），可用来读直播聊天栏/弹幕、字幕和界面文字；如果附了截图也一起看，OCR 有错字时以画面为准。用户说“看看我的屏幕 / 弹幕在说什么 / 帮我看看哪里有问题”时用它。按实际看到的内容回答；看不清就说不清，不要编。',
     tags: ['read', 'snapshot'],
     parameters: {
       type: 'object',
       additionalProperties: false,
-      properties: {
-        target: {
-          type: 'string',
-          enum: ['screen', 'file'],
-          description: 'screen=当前整个屏幕（默认）；file=本地文件（图片或视频）',
-        },
-        path: { type: 'string', description: 'target=file 时的本地文件路径。' },
-        at: { type: 'number', minimum: 0, description: '视频取第几秒的画面，默认 0。' },
-      },
-    },
-  },
-  {
-    name: 'concierge_files',
-    description:
-      '查看这台电脑的本地文件：列目录，或读一个文本文件。用户让你找文件、看本机文档、看图片/视频在哪时用。图片和视频的内容用 concierge_look 看；这里只列目录和读文本。',
-    tags: ['read'],
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', enum: ['list', 'read'], description: 'list=列目录（默认）；read=读文本文件' },
-        path: { type: 'string', description: '目录或文件路径；list 不填时列出用户主目录。' },
-        limit: { type: 'integer', minimum: 1, maximum: 300, description: 'list 最多返回多少项，默认 200。' },
-        maxChars: { type: 'integer', minimum: 100, maximum: 30000, description: 'read 最多返回多少字符，默认 12000。' },
-      },
-    },
-  },
-  {
-    name: 'concierge_control',
-    description:
-      '操控这台电脑的鼠标和键盘：移动/点击/拖拽鼠标、滚动、输入文字、按快捷键。只有用户明确让你操作电脑时才用；必须先在「系统」标签打开「操控鼠标键盘」开关。坐标使用最近一次 concierge_look 屏幕截图的像素坐标。删除、发送、付款、登录/验证码等先让用户自己来或先征得同意。',
-    tags: ['act'],
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['move', 'click', 'double_click', 'right_click', 'drag', 'scroll', 'type', 'key'],
-        },
-        x: { type: 'integer', minimum: 0, description: '截图里的横坐标' },
-        y: { type: 'integer', minimum: 0, description: '截图里的纵坐标' },
-        toX: { type: 'integer', minimum: 0, description: 'drag 的终点横坐标' },
-        toY: { type: 'integer', minimum: 0, description: 'drag 的终点纵坐标' },
-        text: { type: 'string', maxLength: 4000, description: 'action=type 时输入的文字' },
-        keys: { type: 'string', description: 'action=key 时的按键，例如 ctrl+s、enter、ctrl+a delete' },
-        amount: { type: 'integer', minimum: -30, maximum: 30, description: 'action=scroll 的格数，正数向下' },
-      },
-      required: ['action'],
-    },
-  },
-  {
-    name: 'concierge_system',
-    description:
-      '系统级操作：写入/追加/复制/移动/删除文件和文件夹、卸载应用、清理临时文件。必须先在「系统」标签用红色确认弹窗开启「系统级操作」，默认关闭。只在用户明确要求时使用；每次删除、覆盖、移动、卸载或清理前先在对话里说明具体对象和后果并得到用户确认。',
-    tags: ['act'],
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['write', 'append', 'make_dir', 'copy', 'move', 'delete', 'uninstall_app', 'clean_temp'],
-        },
-        path: { type: 'string', description: '目标文件或文件夹的路径；copy/move 时为源路径' },
-        to: { type: 'string', description: 'copy/move 的目标路径' },
-        content: { type: 'string', maxLength: 2000000, description: 'write/append 的文本内容' },
-        app: { type: 'string', description: 'uninstall_app 时要卸载的应用名' },
-        id: { type: 'string', description: 'uninstall_app 时可选：winget 的精确应用 id' },
-        olderThanDays: {
-          type: 'number',
-          minimum: 0,
-          maximum: 365,
-          description: 'clean_temp 时只清理超过多少天的临时文件，默认 7',
-        },
-      },
-      required: ['action'],
+      properties: {},
     },
   },
   {
@@ -156,21 +80,6 @@ export const CONCIERGE_TOOL_DECLS: ReadonlyArray<Omit<ToolDef, 'handler'>> = [
         window: { type: 'number', minimum: 1, maximum: 120, description: 'danmaku 用：at 前后多少秒，默认 8 秒' },
       },
       required: ['action'],
-    },
-  },
-  {
-    name: 'concierge_review',
-    description:
-      '只读检查本地文档或音视频剪辑素材：action=document 看 Markdown/文本的结构、标题和待办/未闭合代码块；action=media 用 ffprobe 检查时长、分辨率、音轨和字幕轨。用户让你检查文档/视频、看看哪里要注意时用它。要修改或整理文件必须先把建议说清楚并得到用户同意，再用 concierge_system 动手。',
-    tags: ['read'],
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        action: { type: 'string', enum: ['document', 'media'], description: 'document=文本/Markdown 文档；media=音视频文件' },
-        path: { type: 'string', description: '要检查的本地文件路径' },
-      },
-      required: ['action', 'path'],
     },
   },
   {

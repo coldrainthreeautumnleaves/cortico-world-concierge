@@ -237,30 +237,6 @@ export class DesktopController {
     return Number.isFinite(value) && value >= 0 ? value : 0;
   }
 
-  moveMouse(x: number, y: number): Promise<void> {
-    return this.request<void>({ action: 'move', x, y }, 10_000);
-  }
-
-  clickMouse(x: number, y: number, button: 'left' | 'right' | 'middle', count = 1): Promise<void> {
-    return this.request<void>({ action: 'click', x, y, button, count }, 12_000);
-  }
-
-  dragMouse(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
-    return this.request<void>({ action: 'drag', x: fromX, y: fromY, toX, toY }, 20_000);
-  }
-
-  scrollMouse(amount: number, x?: number, y?: number): Promise<void> {
-    return this.request<void>({ action: 'scroll', amount, x, y }, 20_000);
-  }
-
-  typeText(text: string): Promise<void> {
-    return this.request<void>({ action: 'type', text }, 30_000);
-  }
-
-  sendKeys(sendKeys: string): Promise<void> {
-    return this.request<void>({ action: 'key', sendKeys }, 20_000);
-  }
-
   close(): void {
     const child = this.child;
     this.child = null;
@@ -276,64 +252,4 @@ export class DesktopController {
       child.kill();
     }
   }
-}
-
-const KEY_NAMES: Record<string, string> = {
-  enter: '{ENTER}',
-  return: '{ENTER}',
-  tab: '{TAB}',
-  esc: '{ESC}',
-  escape: '{ESC}',
-  backspace: '{BACKSPACE}',
-  delete: '{DELETE}',
-  del: '{DELETE}',
-  insert: '{INSERT}',
-  up: '{UP}',
-  down: '{DOWN}',
-  left: '{LEFT}',
-  right: '{RIGHT}',
-  home: '{HOME}',
-  end: '{END}',
-  pageup: '{PGUP}',
-  pagedown: '{PGDN}',
-  space: ' ',
-  f1: '{F1}',
-  f2: '{F2}',
-  f3: '{F3}',
-  f4: '{F4}',
-  f5: '{F5}',
-  f6: '{F6}',
-  f7: '{F7}',
-  f8: '{F8}',
-  f9: '{F9}',
-  f10: '{F10}',
-  f11: '{F11}',
-  f12: '{F12}',
-};
-
-/** "ctrl+s" / "enter" / "ctrl+a delete" → Windows Forms SendKeys syntax. */
-export function keysToSendKeys(keys: string): string {
-  const chords = keys.trim().split(/\s+/).filter(Boolean);
-  if (chords.length === 0) throw new Error('keys 不能为空。');
-  return chords
-    .map((chord) =>
-      chord
-        .split('+')
-        .map((raw) => {
-          const key = raw.trim().toLowerCase();
-          if (!key) throw new Error(`无法识别按键组合：${chord}`);
-          if (key === 'ctrl' || key === 'control') return '^';
-          if (key === 'alt') return '%';
-          if (key === 'shift') return '+';
-          if (key === 'win' || key === 'meta' || key === 'cmd') {
-            throw new Error('SendKeys 不支持 Win 键，请使用 ctrl/alt/shift 组合。');
-          }
-          if (KEY_NAMES[key]) return KEY_NAMES[key];
-          if (/^[a-z0-9]$/.test(key)) return key;
-          if (key.length === 1) return `{${key}}`;
-          throw new Error(`无法识别按键：${raw}`);
-        })
-        .join(''),
-    )
-    .join(' ');
 }

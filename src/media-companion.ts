@@ -845,7 +845,7 @@ export async function pollMediaCompanionImpl(self: ConciergeWorld): Promise<void
             type: 'concierge.media',
             ts: new Date().toISOString(),
             source: self.id,
-            origin: 'internal',
+            origin: 'external',
             ephemeral: true,
             senderKey: 'concierge.media-companion',
             text: lines.join('\n'),
@@ -1050,10 +1050,10 @@ export async function pollMediaVisionFallbackImpl(self: ConciergeWorld): Promise
       ];
       await self.host.pushEvent(
         {
-          type: 'concierge.media',
-          ts: new Date().toISOString(),
-          source: self.id,
-          origin: 'internal',
+            type: 'concierge.media',
+            ts: new Date().toISOString(),
+            source: self.id,
+            origin: 'external',
           ephemeral: true,
           senderKey: 'concierge.media-companion',
           text: lines.join('\n'),

@@ -334,10 +334,10 @@ export async function deliverPendingDanmakuImpl(self: ConciergeWorld, source: 's
     try {
       await self.host.pushEvent(
         {
-          type: 'concierge.danmaku',
-          ts: new Date().toISOString(),
-          source: self.id,
-          origin: 'internal',
+              type: 'concierge.danmaku',
+              ts: new Date().toISOString(),
+              source: self.id,
+              origin: 'external',
           ephemeral: true,
           senderKey: 'concierge.danmaku-watch',
           text: [

@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 
 export const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const PANEL_ID = 'notebook';
-export const COMPANION_PANEL_ID = 'companion';
 export const SYSTEM_PANEL_ID = 'system';
 export const MEDIA_PANEL_ID = 'media';
 export const VOICE_PANEL_ID = 'voice';

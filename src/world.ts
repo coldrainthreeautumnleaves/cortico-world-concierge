@@ -187,29 +187,14 @@ import {
 } from './panel-api.ts';
 import {
   webSearchToolImpl,
-  reviewToolImpl,
   searchToolImpl,
   rememberToolImpl,
   addKnowledgeToolImpl,
   imageOutcomeImpl,
   lookToolImpl,
-  filesToolImpl,
-  controlToolImpl,
-  clampIntImpl,
   requireCompanionImpl,
   captureScreenFrameImpl,
   ocrScreenFrameImpl,
-  screenshotPointImpl,
-  lookAtFileImpl,
-  listLocalDirectoryImpl,
-  readLocalTextImpl,
-  requireSystemAdminImpl,
-  absolutePathImpl,
-  guardDestructivePathImpl,
-  recyclePathImpl,
-  cleanTempFilesImpl,
-  uninstallApplicationImpl,
-  systemToolImpl,
 } from './tools-impl.ts';
 import {
   captureSpokenMemoryFromTapImpl,
@@ -468,9 +453,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
         this.speakBubbleFromTap(event);
       },
   };
-  /** 陪看：桌面截图/鼠标键盘桥；最近一次屏幕截图用来换算控制坐标。 */
+  /** 陪看：桌面截图桥。 */
   readonly desktop = new DesktopController();
-  lastScreen: ScreenFrame | null = null;
 
   constructor(options: ConciergeWorldOptions) {
     this.opts = options;
@@ -525,11 +509,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
       this.rememberTool(),
       this.addKnowledgeTool(),
       this.lookTool(),
-      this.filesTool(),
-      this.controlTool(),
-      this.systemTool(),
       this.mediaTool(),
-      this.reviewTool(),
       this.webSearchTool(),
     ];
   }
@@ -554,8 +534,8 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
           id: SYSTEM_PANEL_ID,
           title: zh ? '系统' : 'System',
           description: zh
-            ? '陪看与系统级操作开关：看屏幕/图片视频/本地文件、操控鼠标键盘，以及修改/移动/删除文件、卸载应用、清理。高风险操作默认关闭，开启需红色确认。'
-            : 'Switches for companion viewing and system-level operations: screen/images/videos/files, mouse and keyboard, plus editing/moving/deleting files, uninstalling apps and cleanup. High-risk operations are off by default and require red confirmation.',
+            ? '陪看能力开关：是否允许 Coo 看当前屏幕（截图 + 本机 OCR）。鼠标键盘和本地文件操作不在本扩展里，由 Coopanion 桌宠自带的电脑操作负责。'
+            : 'Companion viewing switch: whether Coo may look at the current screen (screenshot + local OCR). Mouse/keyboard and local file operations are not part of this extension; use Coopanion desktop pet\'s built-in computer use.',
         },
         {
           id: MEDIA_PANEL_ID,
@@ -684,7 +664,6 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     this.clearProactiveTimer();
     stopNowPlayingWatch();
     this.host = undefined;
-    this.lastScreen = null;
     this.desktop.close();
   }
 
@@ -937,10 +916,6 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
 
   formatVideoResult(video: VideoInfo, danmaku: DanmakuResult | null): string {
     return formatVideoResultImpl(this, video, danmaku);
-  }
-
-  reviewTool(): ToolDef {
-    return reviewToolImpl(this);
   }
 
   clearMediaTimer(): void {
@@ -1555,19 +1530,7 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
     return lookToolImpl(this);
   }
 
-  filesTool(): ToolDef {
-    return filesToolImpl(this);
-  }
-
-  controlTool(): ToolDef {
-    return controlToolImpl(this);
-  }
-
-  clampInt(value: unknown, min: number, max: number, fallback: number): number {
-    return clampIntImpl(this, value, min, max, fallback);
-  }
-
-  requireCompanion(kind: 'screen' | 'media' | 'files' | 'control'): void {
+  requireCompanion(kind: 'screen'): void {
     requireCompanionImpl(this, kind);
   }
 
@@ -1578,50 +1541,6 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
   /** 对刚拍的屏幕帧做本地 OCR；失败不影响截图本身，只返回不可用说明。 */
   ocrScreenFrame(frame: ScreenFrame, maxLines: number): Promise<string> {
     return ocrScreenFrameImpl(this, frame, maxLines);
-  }
-
-  screenshotPoint(xValue: unknown, yValue: unknown): { x: number; y: number } {
-    return screenshotPointImpl(this, xValue, yValue);
-  }
-
-  lookAtFile(rawPath: string, at: number): Promise<ToolOutcome> {
-    return lookAtFileImpl(this, rawPath, at);
-  }
-
-  listLocalDirectory(rawPath: string, limit: number): Promise<string> {
-    return listLocalDirectoryImpl(this, rawPath, limit);
-  }
-
-  readLocalText(rawPath: string, maxChars: number): Promise<string> {
-    return readLocalTextImpl(this, rawPath, maxChars);
-  }
-
-  requireSystemAdmin(): void {
-    requireSystemAdminImpl(this);
-  }
-
-  absolutePath(value: unknown, name = 'path'): string {
-    return absolutePathImpl(this, value, name);
-  }
-
-  guardDestructivePath(target: string): void {
-    guardDestructivePathImpl(this, target);
-  }
-
-  recyclePath(target: string): Promise<string> {
-    return recyclePathImpl(this, target);
-  }
-
-  cleanTempFiles(daysRaw: unknown): Promise<string> {
-    return cleanTempFilesImpl(this, daysRaw);
-  }
-
-  uninstallApplication(args: Record<string, unknown>): Promise<string> {
-    return uninstallApplicationImpl(this, args);
-  }
-
-  systemTool(): ToolDef {
-    return systemToolImpl(this);
   }
 
   panelState(): Record<string, unknown> {

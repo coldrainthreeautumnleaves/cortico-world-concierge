@@ -74,8 +74,8 @@ function pushNotGameNoteImpl(self: ConciergeWorld, kind: 'startup' | 'left-game'
   try {
     self.host?.pushDeferred?.(
       {
-        type: 'concierge.scene',
-        origin: 'internal',
+          type: 'concierge.scene',
+          origin: 'external',
         senderKey: 'concierge.scene',
         meta: { kind },
         render: () => {

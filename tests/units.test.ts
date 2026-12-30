@@ -98,11 +98,7 @@ describe('Concierge World', () => {
       'concierge_remember',
       'concierge_add_knowledge',
       'concierge_look',
-      'concierge_files',
-      'concierge_control',
-      'concierge_system',
       'concierge_media',
-      'concierge_review',
       'concierge_web_search',
     ]);
     const promptVars = world.envPromptVars();
@@ -133,11 +129,13 @@ describe('Concierge World', () => {
     expect(prompt?.content).toContain('concierge_remember');
     expect(prompt?.content).toContain('concierge_add_knowledge');
     expect(prompt?.content).toContain('concierge_look');
-    expect(prompt?.content).toContain('concierge_files');
-    expect(prompt?.content).toContain('concierge_control');
-    expect(prompt?.content).toContain('concierge_system');
     expect(prompt?.content).toContain('concierge_media');
-    expect(prompt?.content).toContain('concierge_review');
+    expect(prompt?.content).toContain('concierge_web_search');
+    // 键鼠控制、系统级文件操作、本地文件工具已移除（键鼠交给官方 CUA）
+    expect(prompt?.content).not.toContain('concierge_control');
+    expect(prompt?.content).not.toContain('concierge_system');
+    expect(prompt?.content).not.toContain('concierge_files');
+    expect(prompt?.content).not.toContain('concierge_review');
   });
 
   it('npm 简介是英文，扩展市场的中文简介在 cortico.locales.zh 里', () => {
