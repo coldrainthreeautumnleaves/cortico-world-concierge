@@ -68,6 +68,30 @@ export async function pollSceneWatcherImpl(self: ConciergeWorld): Promise<void> 
 export function applySceneChangeImpl(self: ConciergeWorld, previous: SceneInfo | null, next: SceneInfo): void {
   const prevKind: SceneKind = previous?.kind ?? 'other';
   if (prevKind === next.kind) return;
+  // 离开游戏：立刻清掉游戏上下文，并给下一批事件附一条「已经离开游戏」的背景提示，
+  // 免得 Coo 还沿用之前「正在玩」的游戏事件，在摸头/戳一戳时说出「看得清你打游戏」。
+  if (prevKind === 'game' && next.kind !== 'game') {
+    self.recentForegroundGame = null;
+    try {
+      self.host?.pushDeferred?.(
+        {
+          type: 'concierge.scene',
+          origin: 'internal',
+          senderKey: 'concierge.scene',
+          meta: { kind: 'left-game' },
+          render: () => {
+            const scene = self.currentScene;
+            if (!scene || scene.kind === 'game') return null;
+            const label = scene.label || '桌面';
+            return `【场景变化 · 仅背景信息】前台已经离开游戏，现在是「${label}」${scene.process ? `（程序 ${scene.process}）` : ''}（${sceneLabel(scene.kind)}场景）。之前聊过的游戏画面已经结束：不要再说「你正在打游戏 / 在玩游戏 / 打游戏中」，也不要接着游戏里的话题，除非又收到新的游戏画面事件。不用为这条提示专门开口，也不要提起它。`;
+          },
+        },
+        { trigger: 'piggyback' },
+      );
+    } catch {
+      // 推送场景提示是辅助信息，失败不影响场景切换本身。
+    }
+  }
   // 换场景：上个场景还在排队 / 正在读的自动陪聊气泡作废，别让旧场景的话串到新模式里（用户自己的互动朗读不动）。
   if (prevKind !== 'other' && next.kind !== 'other') self.dropStaleSpeechForSwitch();
   // 离开直播场景：丢掉旧评论跟踪和待发窗口评论，回来重新做基线，别把离开前的评论当成新的。

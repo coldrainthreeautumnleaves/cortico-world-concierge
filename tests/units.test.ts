@@ -671,6 +671,11 @@ describe('Concierge World', () => {
     expect(isGameForeground({ ...base, process: 'DeepSeek Harness', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'bilibili', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, process: 'electron.app.douyin', fullscreen: true })).toBe(false);
+    // 系统截图工具 / 启动器 / 覆盖层：即使报 D3D 全屏状态也不算游戏
+    expect(isGameForeground({ ...base, process: 'SnippingTool', title: '截图工具覆盖', state: 3 })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'ScreenClippingHost', state: 3 })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'PlatformProcess', title: 'UIPlatform', state: 3 })).toBe(false);
+    expect(isGameForeground({ ...base, process: 'SomeApp', title: '截图工具覆盖', fullscreen: true })).toBe(false);
     expect(isGameForeground({ ...base, active: false })).toBe(false);
   });
 

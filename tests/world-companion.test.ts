@@ -906,7 +906,8 @@ describe('称呼与提示词', () => {
     await internals.pollGameCompanion();
     internals.clearGameTimer();
     const event = host.events.find((entry: any) => entry.type === 'concierge.game');
-    expect(event?.text).toContain('小冷正在玩「原神」');
+    expect(event?.text).toContain('前台全屏应用是「原神」');
+    expect(event?.text).toContain('先看画面判断现在是不是真的在游戏里');
     expect(event?.text).toContain('那是你自己（Coo）');
     await world.stop();
   });

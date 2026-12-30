@@ -4,7 +4,16 @@ import type { EventEnvelope, PushOptions, WorldHost } from 'cortico/core/types.t
 export class FakeHost implements WorldHost {
   events: EventEnvelope[] = [];
   pushOpts: Array<PushOptions | undefined> = [];
-  pushDeferred(): void {}
+  deferred: Array<{
+    type: string;
+    senderKey?: string;
+    meta?: Record<string, unknown>;
+    render: () => unknown;
+    trigger?: string;
+  }> = [];
+  pushDeferred(e: { type: string; senderKey?: string; meta?: Record<string, unknown>; render: () => unknown }, opts?: { trigger?: string }): void {
+    this.deferred.push({ ...e, trigger: opts?.trigger });
+  }
   store = {
     get: () => undefined,
     latestCursor: () => 0,

@@ -90,6 +90,24 @@ const NOT_GAMES = new Set([
   'powerpnt',
   'deepseek harness',
   'douyin_widget',
+  // 系统截图 / 覆盖层 / 启动器不是游戏：它们也可能占满全屏并让 SHQueryUserNotificationState 报 D3D 全屏。
+  'snippingtool',
+  'screenclippinghost',
+  'screensketch',
+  'snipsketch',
+  'platformprocess',
+  'uiplatform',
+  'msedgewebview2',
+  'applicationframehost',
+  'shellexperiencehost',
+  'searchhost',
+  'startmenuexperiencehost',
+  'lockapp',
+  'systemsettings',
+  'taskmgr',
+  'pickerhost',
+  'gamebar',
+  'xboxgamebar',
 ]);
 
 /** 已知不是游戏的应用进程前缀（主进程/子进程名称可能带后缀，如 douyin_widget）。 */
@@ -107,7 +125,21 @@ const NOT_GAME_PREFIXES = [
   'coopanion',
   'deepseek harness',
   'cortico',
+  'snippingtool',
+  'screenclipping',
+  'screensketch',
+  'snipsketch',
+  'platformprocess',
+  'uiplatform',
+  'gamebar',
+  'xboxgamebar',
+  'launcher',
+  'installer',
+  'updater',
 ];
+
+/** 截图工具 / 覆盖层 / 启动器的窗口标题：即使进程名认不出也不算游戏。 */
+const NOT_GAME_TITLE = /截图工具|截图覆盖|Snipping Tool|Screen Clipping|屏幕截图|截图与草图|Snip\s*&\s*Sketch|Snip and Sketch/i;
 
 export async function readForegroundState(): Promise<ForegroundState | null> {
   if (process.platform !== 'win32') return null;
@@ -146,6 +178,7 @@ export function isGameForeground(state: ForegroundState): boolean {
   ) {
     return false;
   }
+  if (NOT_GAME_TITLE.test(state.title || '')) return false;
   if (state.state === 3) return true;
   return state.fullscreen && Boolean(process || state.title);
 }

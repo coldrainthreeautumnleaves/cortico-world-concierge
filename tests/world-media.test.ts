@@ -1122,6 +1122,7 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       voicePending: Array<{ text: string; auto: boolean }>;
       liveWindowStatus: string;
       recentMediaKind: string;
+      recentForegroundGame: unknown;
       lastRemarkAt: Record<'audio' | 'media' | 'game' | 'danmaku', number>;
       pendingAutoRemarks: Map<string, { pushedAt: number; spoke: boolean }>;
       readCurrentMediaForCompanion: () => Promise<unknown>;
@@ -1228,10 +1229,26 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       expect(host.events.filter((entry) => entry.type === 'concierge.media')).toHaveLength(0);
       expect(mediaReads).toBe(0);
       // ④ 切到网易云音乐 → 音乐场景：调度陪听（歌词 / 识曲），直播窗口继续让位
+      internals.recentForegroundGame = { title: 'ELDEN RING', process: 'eldenring', at: Date.now() };
       fg = { ...fg, process: 'cloudmusic', title: '网易云音乐', fullscreen: false };
       await internals.pollSceneWatcher();
       expect(internals.currentScene?.kind).toBe('music');
       expect(scheduled).toContain('media');
+      // 离开游戏：清掉游戏上下文，并给下一批附一条「已经离开游戏」的背景提示（piggyback，不单独叫醒）
+      expect(internals.recentForegroundGame).toBeNull();
+      const leaveNotes = host.deferred.filter((entry) => entry.type === 'concierge.scene');
+      expect(leaveNotes).toHaveLength(1);
+      expect(leaveNotes[0]?.trigger).toBe('piggyback');
+      expect(String(leaveNotes[0]?.render())).toContain('前台已经离开游戏');
+      expect(String(leaveNotes[0]?.render())).toContain('不要再说');
+      // 送达时如果又回到了游戏里，这条提示自动作废（不会说「已经离开游戏」）
+      fg = { ...fg, process: 'eldenring', title: 'ELDEN RING', fullscreen: true };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('game');
+      expect(leaveNotes[0]?.render()).toBeNull();
+      fg = { ...fg, process: 'cloudmusic', title: '网易云音乐', fullscreen: false };
+      await internals.pollSceneWatcher();
+      expect(internals.currentScene?.kind).toBe('music');
       internals.liveWindowStatus = 'watching';
       await internals.pollLiveWindowWatcher();
       expect(internals.liveWindowStatus).toBe('paused');

@@ -63,10 +63,18 @@ export const CONCIERGE: WorldDefinition<ConciergeConfigSection> = {
       {
         type: 'concierge.game',
         description: {
-          zh: '游戏陪玩：前台全屏游戏时画面明显变化（或静帧兜底）时抓图递给 Coo。',
-          en: 'Game companion: when a fullscreen game is in the foreground, a fresh screenshot is handed to Coo on noticeable screen changes (or as a fallback glance).',
+          zh: '游戏陪玩：前台全屏应用画面明显变化（或静帧兜底）时抓图递给 Coo，由它看画面判断是不是真的在游戏里。',
+          en: 'Game companion: when a fullscreen app is in the foreground, a fresh screenshot is handed to Coo on noticeable screen changes (or as a fallback glance) so it can tell whether this is really gameplay.',
         },
         trigger: 'flush',
+      },
+      {
+        type: 'concierge.scene',
+        description: {
+          zh: '场景变化提示：离开游戏等场景后，随下一批附带的背景信息，提醒 Coo 当前已经不在游戏里。',
+          en: 'Scene change note: background info piggybacked on the next batch after leaving a game, so Coo knows the game is over.',
+        },
+        trigger: 'piggyback',
       },
       {
         type: 'concierge.welcome',
