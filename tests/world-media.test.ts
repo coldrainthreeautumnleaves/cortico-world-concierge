@@ -1204,6 +1204,12 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       expect(state.scene).toMatchObject({ auto: true, kind: 'video', process: 'douyin_widget' });
       const media = tool(world, 'concierge_media');
       expect(await media.handler({ action: 'scene' }, call)).toContain('当前场景：视频');
+      // 首次识别时前台不是游戏：随下一批附一条「现在不是游戏」的背景提示（不单独叫醒）
+      const startupNotes = host.deferred.filter((entry) => entry.type === 'concierge.scene' && entry.meta?.kind === 'startup');
+      expect(startupNotes).toHaveLength(1);
+      expect(startupNotes[0]?.trigger).toBe('piggyback');
+      expect(String(startupNotes[0]?.render())).toContain('前台现在不是游戏');
+      expect(String(startupNotes[0]?.render())).toContain('视频场景');
       // ② 切到抖音直播 → 直播场景，立刻调度直播窗口跟随 / 读评论
       internals.recentMediaKind = 'live';
       await internals.pollSceneWatcher();
@@ -1215,6 +1221,8 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       fg = { ...fg, process: 'eldenring', title: 'ELDEN RING', fullscreen: true };
       await internals.pollSceneWatcher();
       expect(internals.currentScene?.kind).toBe('game');
+      // 回到游戏后，之前那条「不是游戏」的提示在送达时自动作废
+      expect(startupNotes[0]?.render()).toBeNull();
       expect(internals.liveWindowStatus).toBe('paused');
       expect(internals.pendingDanmaku.filter((item) => item.source === 'window')).toHaveLength(0);
       expect(scheduled).toContain('game');
@@ -1236,10 +1244,10 @@ describe('场景自动识别：自动切换陪聊模式', () => {
       expect(scheduled).toContain('media');
       // 离开游戏：清掉游戏上下文，并给下一批附一条「已经离开游戏」的背景提示（piggyback，不单独叫醒）
       expect(internals.recentForegroundGame).toBeNull();
-      const leaveNotes = host.deferred.filter((entry) => entry.type === 'concierge.scene');
+      const leaveNotes = host.deferred.filter((entry) => entry.type === 'concierge.scene' && entry.meta?.kind === 'left-game');
       expect(leaveNotes).toHaveLength(1);
       expect(leaveNotes[0]?.trigger).toBe('piggyback');
-      expect(String(leaveNotes[0]?.render())).toContain('前台已经离开游戏');
+      expect(String(leaveNotes[0]?.render())).toContain('前台现在不是游戏');
       expect(String(leaveNotes[0]?.render())).toContain('不要再说');
       // 送达时如果又回到了游戏里，这条提示自动作废（不会说「已经离开游戏」）
       fg = { ...fg, process: 'eldenring', title: 'ELDEN RING', fullscreen: true };
