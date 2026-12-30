@@ -62,6 +62,7 @@ var ZH = {
   embeddingRebuilt: (n) => `向量索引已重建：${n} 条。`,
   memoryTitle: "记忆",
   memoryDesc: "一句话一条，记住关于你的事。",
+  memoryKeywordsLabel: "关键词",
   addMemoryButton: "添加记忆",
   memoryPlaceholder: "记一条，比如：我喜欢喝美式",
   remember: "记下",
@@ -373,6 +374,7 @@ var EN = {
   embeddingRebuilt: (n) => `Vector index rebuilt: ${n} items.`,
   memoryTitle: "Memories",
   memoryDesc: "One sentence each, facts about you.",
+  memoryKeywordsLabel: "Keywords",
   addMemoryButton: "Add memory",
   memoryPlaceholder: "Remember something, e.g. I like black coffee",
   remember: "Remember",
@@ -932,10 +934,36 @@ function mountNotebook(ctx) {
     button.classList.add("concierge-ghost");
     return button;
   }
+  function appendMemoryBody(container, text) {
+    const lines = String(text ?? "").split(/\r?\n/);
+    for (const line of lines) {
+      const heading = /^#{1,3}\s+(.+)$/.exec(line);
+      if (heading) {
+        container.append(node("div", "concierge-memory-heading", heading[1]));
+        continue;
+      }
+      const keywords = /^关键词[：:]\s*(.+)$/.exec(line);
+      if (keywords) {
+        const row = node("div", "concierge-memory-keywords");
+        row.append(node("span", "concierge-memory-keywords-label", S.memoryKeywordsLabel));
+        const chips = node("span", "concierge-memory-keyword-chips");
+        for (const word of keywords[1].split(/[、,，]\s*/).map((item) => item.trim()).filter(Boolean)) {
+          chips.append(node("span", "concierge-memory-keyword", word));
+        }
+        row.append(chips);
+        container.append(row);
+        continue;
+      }
+      if (line.trim() === "") continue;
+      container.append(node("div", "concierge-memory-line", line));
+    }
+  }
   function memoryRow(memory) {
     const row = node("div", "concierge-item concierge-memory-item");
     if (editingMemoryId !== memory.id) {
-      row.append(node("div", "concierge-text", memory.text));
+      const text = node("div", "concierge-text");
+      appendMemoryBody(text, memory.text);
+      row.append(text);
       if (memory.updatedAt) {
         row.append(node("div", "concierge-item-meta", S.updated(shortTime(memory.updatedAt))));
       }

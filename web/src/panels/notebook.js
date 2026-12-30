@@ -286,10 +286,38 @@ function mountNotebook(ctx) {
     return button;
   }
 
+  /** 记忆是 Markdown 风格文本：把标题和关键词排好，其余按原样保留，避免整块原始符号直接堆在卡片里。 */
+  function appendMemoryBody(container, text) {
+    const lines = String(text ?? '').split(/\r?\n/);
+    for (const line of lines) {
+      const heading = /^#{1,3}\s+(.+)$/.exec(line);
+      if (heading) {
+        container.append(node('div', 'concierge-memory-heading', heading[1]));
+        continue;
+      }
+      const keywords = /^关键词[：:]\s*(.+)$/.exec(line);
+      if (keywords) {
+        const row = node('div', 'concierge-memory-keywords');
+        row.append(node('span', 'concierge-memory-keywords-label', S.memoryKeywordsLabel));
+        const chips = node('span', 'concierge-memory-keyword-chips');
+        for (const word of keywords[1].split(/[、,，]\s*/).map((item) => item.trim()).filter(Boolean)) {
+          chips.append(node('span', 'concierge-memory-keyword', word));
+        }
+        row.append(chips);
+        container.append(row);
+        continue;
+      }
+      if (line.trim() === '') continue;
+      container.append(node('div', 'concierge-memory-line', line));
+    }
+  }
+
   function memoryRow(memory) {
     const row = node('div', 'concierge-item concierge-memory-item');
     if (editingMemoryId !== memory.id) {
-      row.append(node('div', 'concierge-text', memory.text));
+      const text = node('div', 'concierge-text');
+      appendMemoryBody(text, memory.text);
+      row.append(text);
       if (memory.updatedAt) {
         row.append(node('div', 'concierge-item-meta', S.updated(shortTime(memory.updatedAt))));
       }
