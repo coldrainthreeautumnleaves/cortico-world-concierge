@@ -733,6 +733,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.concierge-panel .concierge-asr-status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cg-muted);
+  overflow-wrap: anywhere;
+}
+
 .concierge-panel .concierge-embed-desc {
   margin: 0 0 8px;
   font-size: 11.5px;

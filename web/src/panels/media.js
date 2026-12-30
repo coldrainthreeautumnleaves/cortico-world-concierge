@@ -122,6 +122,7 @@ function mountMedia(ctx) {
     ui.field(S.asrModelLabel, asrModelInput),
     ui.field(S.asrKeyLabel, asrKeyInput),
   );
+  const asrStatus = node('p', 'concierge-asr-status', S.asrStatusLoading);
   const asrActions = ui.rowbar();
   const asrSaveButton = ui.button(S.asrSave, {
     size: 'sm',
@@ -129,7 +130,7 @@ function mountMedia(ctx) {
     onClick: () => void saveAsr(),
   });
   asrActions.append(asrSaveButton);
-  asrCard.append(asrHead, asrFields, asrActions);
+  asrCard.append(asrHead, asrFields, asrStatus, asrActions);
 
   const liveCard = node('section', 'concierge-card concierge-live-card');
   const liveHead = node('div', 'concierge-card-head');
@@ -251,10 +252,20 @@ function mountMedia(ctx) {
   }
 
   function syncAsrForm() {
+    const savedUrl = (state.settings?.asrUrl ?? '').trim();
+    const savedModel = (state.settings?.asrModel ?? '').trim();
+    const hasOwnKey = Boolean(state.settings?.asrHasOwnKey);
     asrUrlInput.value = state.settings?.asrUrl ?? '';
     asrModelInput.value = state.settings?.asrModel ?? '';
     asrKeyInput.value = '';
-    asrKeyInput.placeholder = state.settings?.asrHasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
+    asrUrlInput.placeholder = savedUrl ? S.asrUrlSavedPlaceholder : S.asrUrlPlaceholder;
+    asrModelInput.placeholder = savedModel ? S.asrModelSavedPlaceholder : S.asrModelPlaceholder;
+    asrKeyInput.placeholder = hasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
+    asrStatus.textContent = [
+      savedUrl ? S.asrStatusUrlCustom : S.asrStatusUrlDefault,
+      savedModel ? S.asrStatusModel(savedModel) : S.asrStatusModelDefault,
+      hasOwnKey ? S.asrStatusKeySaved : S.asrStatusKeyMissing,
+    ].join(' · ');
   }
 
   function syncPaceForm() {

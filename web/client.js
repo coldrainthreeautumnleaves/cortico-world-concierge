@@ -132,14 +132,23 @@ var ZH = {
   touchReplyDesc: "用户戳、摸、扔或拎起桌宠，或在对话里说摸你、抱抱、喂你、蹭蹭时，Coo 会用一两句话抱怨、撒娇或傲娇地回应（不只做动作不说话）。",
   mediaAdvancedTitle: "高级设置（听声转写 / 直播窗口评论）",
   asrTitle: "听声转写（语音识别）",
-  asrDesc: "接口、模型、密钥独立配置，不使用索引设置；留空用默认接口与模型，密钥只存本机。",
+  asrDesc: "接口、模型、密钥独立配置；地址/模型留空用内置默认，密钥留空保留已保存的密钥，填新的即更换。",
   asrUrlLabel: "接口地址",
-  asrUrlPlaceholder: "留空默认：https://api.siliconflow.cn/v1/audio/transcriptions",
+  asrUrlPlaceholder: "内置默认：https://api.siliconflow.cn/v1/audio/transcriptions",
+  asrUrlSavedPlaceholder: "已保存自定义地址（清空保存则恢复内置默认）",
   asrModelLabel: "模型",
-  asrModelPlaceholder: "留空默认：Qwen/Qwen3-ASR-1.7B（免费可填 FunAudioLLM/SenseVoiceSmall）",
+  asrModelPlaceholder: "内置默认：Qwen/Qwen3-ASR-1.7B（免费可填 FunAudioLLM/SenseVoiceSmall）",
+  asrModelSavedPlaceholder: "已保存模型（清空保存则恢复内置默认）",
   asrKeyLabel: "密钥",
-  asrKeyPlaceholder: "API Key（需要时自己填）",
-  asrKeySaved: "已保存（留空不改）",
+  asrKeyPlaceholder: "未填写（不填则不调用转写）",
+  asrKeySaved: "已保存（留空不改，填新的可更换）",
+  asrStatusLoading: "正在读取听声设置…",
+  asrStatusUrlDefault: "地址：内置默认",
+  asrStatusUrlCustom: "地址：已保存自定义地址",
+  asrStatusModelDefault: "模型：内置默认 Qwen/Qwen3-ASR-1.7B",
+  asrStatusModel: (model) => `模型：${model}`,
+  asrStatusKeySaved: "密钥：已保存（填新的可更换）",
+  asrStatusKeyMissing: "密钥：未填写（不转写）",
   asrSave: "保存听声设置",
   asrSaved: "听声转写设置已保存。",
   liveTitle: "直播窗口评论（窗口抓取）",
@@ -407,14 +416,23 @@ var EN = {
   touchReplyDesc: "When you poke, pat, throw or pick up the pet, or mention petting, hugging, feeding or snuggling in chat, Coo answers with one or two tsundere lines (a complaint, a whiny protest or a shy retort) instead of staying silent or only acting.",
   mediaAdvancedTitle: "Advanced (speech recognition / live comments)",
   asrTitle: "Hearing transcription (speech recognition)",
-  asrDesc: "Endpoint, model and key are configured separately and never reuse Index settings; leave blank for the default endpoint and model. The key stays on this computer.",
+  asrDesc: "Endpoint, model and key are configured independently; blank endpoint/model use the built-in defaults, a blank key keeps the saved one, and entering a new key replaces it.",
   asrUrlLabel: "Endpoint",
-  asrUrlPlaceholder: "Default: https://api.siliconflow.cn/v1/audio/transcriptions",
+  asrUrlPlaceholder: "Built-in default: https://api.siliconflow.cn/v1/audio/transcriptions",
+  asrUrlSavedPlaceholder: "Custom endpoint saved (clear and save to restore the built-in default)",
   asrModelLabel: "Model",
-  asrModelPlaceholder: "Default: Qwen/Qwen3-ASR-1.7B (free: FunAudioLLM/SenseVoiceSmall)",
+  asrModelPlaceholder: "Built-in default: Qwen/Qwen3-ASR-1.7B (free: FunAudioLLM/SenseVoiceSmall)",
+  asrModelSavedPlaceholder: "Model saved (clear and save to restore the built-in default)",
   asrKeyLabel: "Key",
-  asrKeyPlaceholder: "API key (fill in if needed)",
-  asrKeySaved: "Saved (leave blank to keep)",
+  asrKeyPlaceholder: "Not set (no transcription without a key)",
+  asrKeySaved: "Saved (leave blank to keep; enter a new one to replace)",
+  asrStatusLoading: "Reading hearing settings…",
+  asrStatusUrlDefault: "Endpoint: built-in default",
+  asrStatusUrlCustom: "Endpoint: custom (saved)",
+  asrStatusModelDefault: "Model: built-in default Qwen/Qwen3-ASR-1.7B",
+  asrStatusModel: (model) => `Model: ${model}`,
+  asrStatusKeySaved: "Key: saved (enter a new one to replace)",
+  asrStatusKeyMissing: "Key: not set (no transcription)",
   asrSave: "Save hearing settings",
   asrSaved: "Hearing transcription settings saved.",
   liveTitle: "Live window comments (window capture)",
@@ -1321,6 +1339,7 @@ function mountMedia(ctx) {
     ui.field(S.asrModelLabel, asrModelInput),
     ui.field(S.asrKeyLabel, asrKeyInput)
   );
+  const asrStatus = node("p", "concierge-asr-status", S.asrStatusLoading);
   const asrActions = ui.rowbar();
   const asrSaveButton = ui.button(S.asrSave, {
     size: "sm",
@@ -1328,7 +1347,7 @@ function mountMedia(ctx) {
     onClick: () => void saveAsr()
   });
   asrActions.append(asrSaveButton);
-  asrCard.append(asrHead, asrFields, asrActions);
+  asrCard.append(asrHead, asrFields, asrStatus, asrActions);
   const liveCard = node("section", "concierge-card concierge-live-card");
   const liveHead = node("div", "concierge-card-head");
   const liveBadge = node("div", "concierge-card-icon concierge-tone-memory");
@@ -1446,10 +1465,20 @@ function mountMedia(ctx) {
     status.classList.toggle("bad", Boolean(bad));
   }
   function syncAsrForm() {
+    const savedUrl = (state.settings?.asrUrl ?? "").trim();
+    const savedModel = (state.settings?.asrModel ?? "").trim();
+    const hasOwnKey = Boolean(state.settings?.asrHasOwnKey);
     asrUrlInput.value = state.settings?.asrUrl ?? "";
     asrModelInput.value = state.settings?.asrModel ?? "";
     asrKeyInput.value = "";
-    asrKeyInput.placeholder = state.settings?.asrHasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
+    asrUrlInput.placeholder = savedUrl ? S.asrUrlSavedPlaceholder : S.asrUrlPlaceholder;
+    asrModelInput.placeholder = savedModel ? S.asrModelSavedPlaceholder : S.asrModelPlaceholder;
+    asrKeyInput.placeholder = hasOwnKey ? S.asrKeySaved : S.asrKeyPlaceholder;
+    asrStatus.textContent = [
+      savedUrl ? S.asrStatusUrlCustom : S.asrStatusUrlDefault,
+      savedModel ? S.asrStatusModel(savedModel) : S.asrStatusModelDefault,
+      hasOwnKey ? S.asrStatusKeySaved : S.asrStatusKeyMissing
+    ].join(" · ");
   }
   function syncPaceForm() {
     if (paceInput && document.activeElement !== paceInput) {
