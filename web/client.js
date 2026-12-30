@@ -106,10 +106,6 @@ var ZH = {
   editorTitlePlaceholder: "给这份资料起个标题",
   companionScreenLabel: "看屏幕",
   companionScreenDesc: "Coo 可以看当前屏幕的画面。",
-  systemTitle: "系统",
-  systemSub: "陪看能力开关：是否允许 Coo 看当前屏幕（截图 + 本机 OCR）。鼠标键盘和本地文件操作由 Coopanion 桌宠自带的电脑操作负责。",
-  systemSwitchesTitle: "开关",
-  systemSwitchesDesc: "",
   replyLanguageLabel: "自动陪聊回复语言",
   replyLanguageDesc: "自动陪聊（听声 / 陪看 / 游戏 / 弹幕）用的语言；主对话语言仍由 Coopanion 设置决定。",
   replyLanguageZh: "中文",
@@ -117,7 +113,7 @@ var ZH = {
   replyLanguageAuto: "跟随内容（英文内容用英文接）",
   replyLanguageSaved: "自动陪聊回复语言已保存。",
   mediaTitle: "音视频",
-  mediaSub: "陪 Coo 听歌、看视频、看弹幕。",
+  mediaSub: "陪 Coo 看屏幕、听歌、看视频、看弹幕、打游戏。",
   mediaSwitchesTitle: "开关",
   mediaSwitchesDesc: "",
   mediaEnabledLabel: "音视频解析",
@@ -241,12 +237,8 @@ var ZH = {
     { value: "1.75", label: "1.75× · 快" },
     { value: "2", label: "2.0× · 极快" }
   ],
-  gameTitle: "游戏",
-  gameSub: "全屏游戏时陪玩：画面明显变化就抓图给 Coo 看，静帧约每分钟兜底。",
-  gameSwitchesTitle: "开关",
-  gameSwitchesDesc: "",
   gameEnabledLabel: "打游戏陪伴",
-  gameEnabledDesc: "需要「系统」里的「看屏幕」也开着；以听声为主，自动搭话间隔与其他陪聊共用。",
+  gameEnabledDesc: "需要上面的「看屏幕」也开着；以听声为主，自动搭话间隔与其他陪聊共用。",
   proactiveTitle: "主动",
   proactiveSub: "安静一阵自己开口、主动看一眼屏幕、自己的作息与情绪、记得最近一起做过的事。",
   proactiveSwitchesTitle: "主动陪伴",
@@ -255,7 +247,7 @@ var ZH = {
   proactiveIntervalLabel: "安静多久后主动搭话",
   proactiveEnabledDesc: "安静一阵后叫醒 Coo，看一眼屏幕，由它自己决定开不开口；连续没开口会自动等更久（退避）。",
   proactiveScreenLabel: "主动看一眼屏幕",
-  proactiveScreenDesc: "主动搭话时附一张当前屏幕截图（需要「系统」页的看屏幕开着）。",
+  proactiveScreenDesc: "主动搭话时附一张当前屏幕截图（需要「音视频」页的看屏幕开着）。",
   rhythmEnabledLabel: "作息",
   rhythmEnabledDesc: "按睡觉时段睡觉、做梦、醒来；睡觉时不主动搭话，醒来可以自然说一句。",
   emotionEnabledLabel: "情绪",
@@ -390,10 +382,6 @@ var EN = {
   editorTitlePlaceholder: "Give this document a title",
   companionScreenLabel: "See the screen",
   companionScreenDesc: "Coo can look at the current screen.",
-  systemTitle: "System",
-  systemSub: "Companion viewing switch: whether Coo may look at the current screen (screenshot + local OCR). Mouse/keyboard and local file operations are handled by Coopanion's built-in computer use.",
-  systemSwitchesTitle: "Switches",
-  systemSwitchesDesc: "",
   replyLanguageLabel: "Automatic-companion reply language",
   replyLanguageDesc: "Language for automatic companion remarks (hearing, watch-along, games, danmaku). Main chat language is still set by Coopanion.",
   replyLanguageZh: "中文",
@@ -401,7 +389,7 @@ var EN = {
   replyLanguageAuto: "Follow content (English content gets an English reply)",
   replyLanguageSaved: "Automatic-companion reply language saved.",
   mediaTitle: "Audio & Video",
-  mediaSub: "Listen to music, watch videos and read danmaku with Coo.",
+  mediaSub: "Watch the screen, listen to music, watch videos and danmaku, and play games with Coo.",
   mediaSwitchesTitle: "Switches",
   mediaSwitchesDesc: "",
   mediaEnabledLabel: "Audio & video lookup",
@@ -525,12 +513,8 @@ var EN = {
     { value: "1.75", label: "1.75× · fast" },
     { value: "2", label: "2.0× · very fast" }
   ],
-  gameTitle: "Games",
-  gameSub: "Game companion: when a fullscreen game is in front, hands Coo a fresh frame on noticeable screen changes, with a ~1 min fallback glance.",
-  gameSwitchesTitle: "Switches",
-  gameSwitchesDesc: "",
   gameEnabledLabel: "Game companion",
-  gameEnabledDesc: "Requires 「See the screen」 in System; sound-first, sharing the automatic-remark interval with other companion features.",
+  gameEnabledDesc: "Requires 「See the screen」 above; sound-first, sharing the automatic-remark interval with other companion features.",
   proactiveTitle: "Proactive",
   proactiveSub: "Speaks up after quiet time, glances at the screen, has its own rhythm and moods, and remembers what you did together recently.",
   proactiveSwitchesTitle: "Proactive companionship",
@@ -539,7 +523,7 @@ var EN = {
   proactiveIntervalLabel: "Quiet time before speaking up",
   proactiveEnabledDesc: "After a quiet stretch, wakes Coo for a screen glance and lets it decide whether to speak; consecutive silent rounds make it wait longer (backoff).",
   proactiveScreenLabel: "Glance at the screen",
-  proactiveScreenDesc: "Attaches a current screenshot when speaking up (requires 「See the screen」 in System).",
+  proactiveScreenDesc: "Attaches a current screenshot when speaking up (requires 「See the screen」 in Audio & Video).",
   rhythmEnabledLabel: "Daily rhythm",
   rhythmEnabledDesc: "Sleeps, dreams and wakes on a schedule; no proactive talk while asleep, and a natural line after waking.",
   emotionEnabledLabel: "Moods",
@@ -1227,79 +1211,6 @@ function mountNotebook(ctx) {
   void load();
 }
 
-// web/src/panels/system.js
-function mountSystem(ctx) {
-  const S = String(ctx.language ?? "").startsWith("zh") ? ZH : EN;
-  const { ui, root } = ctx;
-  root.classList.add("concierge-panel");
-  let state = { settings: { companionScreen: true } };
-  const shell = node("div", "concierge-shell concierge-system");
-  const hero = node("header", "concierge-hero");
-  const heroTop = node("div", "concierge-hero-top");
-  const brand = node("div", "concierge-brand");
-  const mark = node("div", "concierge-mark");
-  mark.append(makeIcon("shield"));
-  const brandText = node("div", "concierge-brand-text");
-  brandText.append(
-    node("div", "concierge-eyebrow", "CONCIERGE · SYSTEM"),
-    node("h2", "concierge-heading", S.systemTitle),
-    node("p", "concierge-sub", S.systemSub)
-  );
-  brand.append(mark, brandText);
-  heroTop.append(brand);
-  hero.append(heroTop);
-  const status = ui.msgline("");
-  const card = node("section", "concierge-card concierge-switch-card concierge-system-card");
-  const head = node("div", "concierge-card-head");
-  const badge = node("div", "concierge-card-icon concierge-tone-memory");
-  badge.append(makeIcon("shield"));
-  const heading = node("div", "concierge-card-heading");
-  heading.append(
-    node("h3", "concierge-card-title", S.systemSwitchesTitle),
-    node("p", "concierge-card-desc", S.systemSwitchesDesc)
-  );
-  head.append(badge, heading);
-  const list = node("div", "concierge-switch-list");
-  const row = node("div", "concierge-switch-row");
-  const box = ui.checkbox(S.companionScreenLabel, {
-    checked: false,
-    onChange: (checked) => void saveSwitch(checked)
-  });
-  box.el.classList.add("concierge-check");
-  row.append(box.el, node("p", "concierge-switch-desc", S.companionScreenDesc));
-  list.append(row);
-  card.append(head, list);
-  shell.append(hero, status, card);
-  root.append(shell);
-  function setStatus(text, bad) {
-    status.textContent = text;
-    status.classList.toggle("bad", Boolean(bad));
-  }
-  function renderSwitch() {
-    box.setChecked(Boolean(state.settings?.companionScreen));
-  }
-  async function saveSwitch(checked) {
-    try {
-      state = await ctx.invoke("saveSettings", [{ companionScreen: checked }]);
-      renderSwitch();
-      setStatus("");
-    } catch (error) {
-      renderSwitch();
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-  async function load() {
-    try {
-      state = await ctx.invoke("load");
-      renderSwitch();
-    } catch (error) {
-      setStatus(S.loadError + errorText(error), true);
-    }
-  }
-  pruneEmptyCopy(root);
-  void load();
-}
-
 // web/src/panels/media.js
 function mountMedia(ctx) {
   const S = String(ctx.language ?? "").startsWith("zh") ? ZH : EN;
@@ -1334,10 +1245,12 @@ function mountMedia(ctx) {
   head.append(badge, heading);
   const list = node("div", "concierge-switch-list");
   const rows = [
+    { key: "companionScreen", label: S.companionScreenLabel, desc: S.companionScreenDesc },
     { key: "mediaEnabled", label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
     { key: "mediaCompanion", label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
     { key: "sceneAuto", label: S.sceneAutoLabel, desc: S.sceneAutoDesc },
     { key: "audioListening", label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
+    { key: "gameCompanion", label: S.gameEnabledLabel, desc: S.gameEnabledDesc },
     { key: "smartThinking", label: S.smartThinkingLabel, desc: S.smartThinkingDesc },
     { key: "awayGreeting", label: S.awayGreetingLabel, desc: S.awayGreetingDesc },
     { key: "touchReply", label: S.touchReplyLabel, desc: S.touchReplyDesc }
@@ -2135,76 +2048,6 @@ function mountVoice(ctx) {
   void load();
 }
 
-// web/src/panels/game.js
-function mountGame(ctx) {
-  const S = String(ctx.language ?? "").startsWith("zh") ? ZH : EN;
-  const { ui, root } = ctx;
-  root.classList.add("concierge-panel");
-  let state = { settings: { gameCompanion: false } };
-  const shell = node("div", "concierge-shell concierge-system concierge-game-panel");
-  const hero = node("header", "concierge-hero");
-  const heroTop = node("div", "concierge-hero-top");
-  const brand = node("div", "concierge-brand");
-  const mark = node("div", "concierge-mark");
-  mark.append(makeIcon("gamepad"));
-  const brandText = node("div", "concierge-brand-text");
-  brandText.append(
-    node("div", "concierge-eyebrow", "CONCIERGE · GAMES"),
-    node("h2", "concierge-heading", S.gameTitle),
-    node("p", "concierge-sub", S.gameSub)
-  );
-  brand.append(mark, brandText);
-  heroTop.append(brand);
-  hero.append(heroTop);
-  const status = ui.msgline("");
-  const card = node("section", "concierge-card concierge-switch-card concierge-game-card");
-  const head = node("div", "concierge-card-head");
-  const badge = node("div", "concierge-card-icon concierge-tone-memory");
-  badge.append(makeIcon("gamepad"));
-  const heading = node("div", "concierge-card-heading");
-  heading.append(
-    node("h3", "concierge-card-title", S.gameSwitchesTitle),
-    node("p", "concierge-card-desc", S.gameSwitchesDesc)
-  );
-  head.append(badge, heading);
-  const list = node("div", "concierge-switch-list");
-  const row = node("div", "concierge-switch-row");
-  const box = ui.checkbox(S.gameEnabledLabel, {
-    checked: true,
-    onChange: (checked) => void saveSwitch(checked)
-  });
-  box.el.classList.add("concierge-check");
-  row.append(box.el, node("p", "concierge-switch-desc", S.gameEnabledDesc));
-  list.append(row);
-  card.append(head, list);
-  shell.append(hero, status, card);
-  root.append(shell);
-  function setStatus(text, bad) {
-    status.textContent = text;
-    status.classList.toggle("bad", Boolean(bad));
-  }
-  async function saveSwitch(checked) {
-    try {
-      state = await ctx.invoke("saveSettings", [{ gameCompanion: checked }]);
-      box.setChecked(Boolean(state.settings?.gameCompanion));
-      setStatus("");
-    } catch (error) {
-      box.setChecked(!checked);
-      setStatus(S.opError + errorText(error), true);
-    }
-  }
-  async function load() {
-    try {
-      state = await ctx.invoke("load");
-      box.setChecked(Boolean(state.settings?.gameCompanion));
-    } catch (error) {
-      setStatus(S.loadError + errorText(error), true);
-    }
-  }
-  pruneEmptyCopy(root);
-  void load();
-}
-
 // web/src/panels/proactive.js
 function mountProactive(ctx) {
   const S = String(ctx.language ?? "").startsWith("zh") ? ZH : EN;
@@ -2438,10 +2281,8 @@ function mountProactive(ctx) {
 var index_default = {
   panels: {
     notebook: { mount: mountNotebook },
-    system: { mount: mountSystem },
     media: { mount: mountMedia },
     voice: { mount: mountVoice },
-    game: { mount: mountGame },
     proactive: { mount: mountProactive }
   }
 };

@@ -33,7 +33,7 @@ import { type RecognizedSong } from './recognize.ts';
 import { LiveWindowWorker, type LiveCrop, type LiveWindowInfo } from './live-capture.ts';
 import { LiveCommentTracker, type LiveCommentKind } from './live-comments.ts';
 import { LiveCommentMemory } from './live-memory.ts';
-import { ENV_PROMPT_FILE, PANEL_ID, SYSTEM_PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, GAME_PANEL_ID, PROACTIVE_PANEL_ID, PROACTIVE_TICK_MS, DANMAKU_POLL_INTERVAL_MS, GAME_POLL_INTERVAL_MS, SCENE_POLL_INTERVAL_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
+import { ENV_PROMPT_FILE, PANEL_ID, MEDIA_PANEL_ID, VOICE_PANEL_ID, PROACTIVE_PANEL_ID, PROACTIVE_TICK_MS, DANMAKU_POLL_INTERVAL_MS, GAME_POLL_INTERVAL_MS, SCENE_POLL_INTERVAL_MS, AWAY_POLL_INTERVAL_MS } from './constants.ts';
 import { isChinese, mediaPollIntervalMs } from './util.ts';
 import {
   persistAutoMemoryStateImpl,
@@ -530,18 +530,11 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
             : 'One shared memory: per-entry facts; the knowledge base is derived from all memories by the index.',
         },
         {
-          id: SYSTEM_PANEL_ID,
-          title: zh ? '系统' : 'System',
-          description: zh
-            ? '陪看能力开关：是否允许 Coo 看当前屏幕（截图 + 本机 OCR）。鼠标键盘和本地文件操作不在本扩展里，由 Coopanion 桌宠自带的电脑操作负责。'
-            : 'Companion viewing switch: whether Coo may look at the current screen (screenshot + local OCR). Mouse/keyboard and local file operations are not part of this extension; use Coopanion desktop pet\'s built-in computer use.',
-        },
-        {
           id: MEDIA_PANEL_ID,
           title: zh ? '音视频' : 'Audio & Video',
           description: zh
-            ? '陪听陪看：搜歌/视频、歌词和弹幕、解析链接、读取正在播放；视频会直接看当前屏幕画面，让 Coo 像朋友一样有情绪地陪你听和看。'
-            : 'Listen and watch together: music/video search, lyrics and danmaku, link parsing, now playing — videos come with a screenshot of the screen so Coo can react like an emotional friend.',
+            ? '看屏幕、陪听陪看与游戏陪伴：看屏幕（截图 + 本机 OCR）、搜歌/视频、歌词和弹幕、解析链接、读取正在播放；视频会直接看当前屏幕画面，全屏游戏时实时抓拍陪玩。'
+            : 'Screen viewing, listen/watch and game companionship: look at the screen (screenshot + local OCR), search music/videos, lyrics and danmaku, parse links, read now playing; videos come with a screenshot and fullscreen games get real-time frames.',
         },
         {
           id: VOICE_PANEL_ID,
@@ -549,13 +542,6 @@ currentMemoryTurn: { user: string; assistant: string[]; at: string } | null = nu
           description: zh
             ? '气泡朗读：把 Coo 回复气泡里的文字用本机中文语音实时读出来。'
             : 'Bubble voice: read Coo\'s reply bubbles aloud with the local Chinese speech voice.',
-        },
-        {
-          id: GAME_PANEL_ID,
-          title: zh ? '游戏' : 'Games',
-          description: zh
-            ? '打游戏陪伴：检测到全屏游戏时定时看当前画面，像朋友一样夸操作、吐槽失误、提醒支招、聊剧情。'
-            : 'Game companion: while a fullscreen game is in the foreground, look at the screen and react like a friend.',
         },
         {
           id: PROACTIVE_PANEL_ID,

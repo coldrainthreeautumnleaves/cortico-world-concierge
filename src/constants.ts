@@ -3,10 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 export const ENV_PROMPT_FILE = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 export const PANEL_ID = 'notebook';
-export const SYSTEM_PANEL_ID = 'system';
 export const MEDIA_PANEL_ID = 'media';
 export const VOICE_PANEL_ID = 'voice';
-export const GAME_PANEL_ID = 'game';
 export const PROACTIVE_PANEL_ID = 'proactive';
 /** 主动陪伴（主动搭话 / 作息）的检查节奏（毫秒）。 */
 export const PROACTIVE_TICK_MS = 30_000;

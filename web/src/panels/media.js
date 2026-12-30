@@ -38,10 +38,12 @@ function mountMedia(ctx) {
 
   const list = node('div', 'concierge-switch-list');
   const rows = [
+    { key: 'companionScreen', label: S.companionScreenLabel, desc: S.companionScreenDesc },
     { key: 'mediaEnabled', label: S.mediaEnabledLabel, desc: S.mediaEnabledDesc },
     { key: 'mediaCompanion', label: S.mediaCompanionLabel, desc: S.mediaCompanionDesc },
     { key: 'sceneAuto', label: S.sceneAutoLabel, desc: S.sceneAutoDesc },
     { key: 'audioListening', label: S.mediaAudioLabel, desc: S.mediaAudioDesc },
+    { key: 'gameCompanion', label: S.gameEnabledLabel, desc: S.gameEnabledDesc },
     { key: 'smartThinking', label: S.smartThinkingLabel, desc: S.smartThinkingDesc },
     { key: 'awayGreeting', label: S.awayGreetingLabel, desc: S.awayGreetingDesc },
     { key: 'touchReply', label: S.touchReplyLabel, desc: S.touchReplyDesc },

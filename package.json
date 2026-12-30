@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-concierge",
-  "version": "0.27.7",
+  "version": "0.27.8",
   "type": "module",
   "description": "Concierge: a toolbox for the Coopanion desktop pet — local memory & knowledge base, sound-first listen/watch companionship (system-audio hearing, song recognition, lyrics, live comments & Bilibili danmaku), screen OCR, game companionship, proactive companionship (moods, daily rhythm, speaking up after quiet time), and bubble TTS. Data stays on this computer.",
   "license": "MIT",
